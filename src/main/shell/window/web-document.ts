@@ -17,7 +17,6 @@ const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</s
 const WITHHELD_RESPONSE_HEADERS = [
   'set-cookie',
   'content-encoding',
-  'content-length',
   'transfer-encoding',
   'connection',
   'keep-alive',
@@ -129,6 +128,9 @@ export async function forwardWebRequest(request: Request, host: string, cookie: 
   const response = await fetch(target, init)
   const outgoing = new Headers(response.headers)
   for (const name of WITHHELD_RESPONSE_HEADERS) outgoing.delete(name)
+  // fetch decodes encoded bodies, so their original length no longer matches the stream.
+  // Unencoded media needs its length for Chromium to allow range-based seeking.
+  if (response.headers.has('content-encoding')) outgoing.delete('content-length')
   if (PLUGIN_BUNDLE_PATH.test(source.pathname)) outgoing.set('cache-control', 'no-store')
   return new Response(response.body, { status: response.status, headers: outgoing })
 }
