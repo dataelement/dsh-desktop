@@ -29,7 +29,7 @@ it('seeks past buffered audio through the real dsh-app protocol without bufferin
       cwd: root,
       env,
       encoding: 'utf8',
-      timeout: 30_000,
+      timeout: 50_000,
       killSignal: 'SIGKILL',
       maxBuffer: 2_000_000
     })
@@ -38,6 +38,7 @@ it('seeks past buffered audio through the real dsh-app protocol without bufferin
     expect(result.error, evidence).toBeUndefined()
     expect(result.signal, evidence).toBeNull()
     expect(result.status, evidence).toBe(0)
+    expect(result.stdout, evidence).toContain('PASS http-control')
     expect(result.stdout, evidence).toContain('PASS media-seek')
     expect(result.stdout, evidence).toContain('PASS decoded-gzip')
     console.log(result.stdout.trim())
@@ -45,4 +46,4 @@ it('seeks past buffered audio through the real dsh-app protocol without bufferin
     if (cleanExit) await rm(root, { recursive: true, force: true })
     else console.error('Web media Electron evidence retained at', root)
   }
-}, 40_000)
+}, 60_000)
