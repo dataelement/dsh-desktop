@@ -20,11 +20,11 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
 }])
 
-// Thirty seconds of mono PCM avoids codec downloads and external media assets.
+// One minute of mono PCM avoids codec downloads and external media assets.
 const sampleRate = 8_000
-const dataLength = 30 * sampleRate * 2
+const dataLength = 60 * sampleRate * 2
 const firstChunkLength = 256 * 1_024
-const seekTime = 20
+const seekTime = 40
 const wave = Buffer.alloc(44 + dataLength)
 wave.write('RIFF', 0)
 wave.writeUInt32LE(wave.length - 8, 4)
@@ -66,8 +66,9 @@ const server = createServer((request, response) => {
     ...(range ? { 'content-range': `bytes ${start}-${end}/${wave.length}` } : {})
   })
   if (start === 0 && end >= firstChunkLength) {
-    // Leave enough data for demuxer probing, then pause at about 16s. Seeking to 20s must
-    // request another range; it cannot pass by downloading the entire file first.
+    // Leave enough data for demuxer probing, then pause at about 16s. Seeking to 40s is
+    // beyond Chromium's five 32 KiB look-ahead blocks, so it must request another range;
+    // it cannot pass by downloading the entire file first.
     response.write(wave.subarray(0, firstChunkLength))
   } else {
     response.end(wave.subarray(start, end + 1))
@@ -124,7 +125,7 @@ async function run(): Promise<void> {
       audio.currentTime = ${seekTime}
     })`)
     const media = { ...loaded, currentTime }
-    assert.equal(media.duration, 30)
+    assert.equal(media.duration, 60)
     assert.ok(media.bufferedEnd < seekTime, JSON.stringify(media))
     assert.ok(media.seekableEnd >= seekTime, JSON.stringify(media))
     assert.ok(Math.abs(media.currentTime - seekTime) < 0.1, JSON.stringify(media))
