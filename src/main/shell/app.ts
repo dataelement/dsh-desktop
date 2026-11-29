@@ -42,6 +42,7 @@ import { desktopMenuMessages } from './menu-messages'
 import { usesDesktopCaption, type DesktopMenuCommand } from '../../shared/desktop-menu'
 import { parseWindowsMenuRequest, windowsMenuTemplate } from '../windows-menu'
 import { applyMacosWindowBackdrop } from '../macos-window-backdrop'
+import { installWindowPermissions } from '../window-permissions'
 import { desktopWindowChrome, windowsChromeBackground, windowsTitleBarOverlay } from './window-chrome'
 import { buildWebImportViewModel } from '../web-import-view'
 import { DesktopBackendController } from './backend/backend-controller'
@@ -343,6 +344,7 @@ function createWindow(
       additionalArguments: [...extraArguments, `--dsh-product-name=${encodeURIComponent(app.getName())}`]
     }
   })
+  installWindowPermissions(window.webContents.session, window.webContents, true)
   if (process.platform === 'darwin') {
     const notifyFullscreen = (): void => {
       window.webContents.send(DESKTOP_IPC.windowFullscreen, window.isFullScreen())

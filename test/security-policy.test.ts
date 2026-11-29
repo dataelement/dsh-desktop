@@ -2,6 +2,24 @@ import { describe, expect, it } from 'vitest'
 import { canGrantWindowPermission } from '../src/main/security-policy'
 
 describe('canGrantWindowPermission', () => {
+  it('accepts only the application origin for existing window permissions', () => {
+    for (const url of ['dsh-app://app/', 'dsh-app://app/session/example']) {
+      expect(canGrantWindowPermission('clipboard-sanitized-write', url, true)).toBe(true)
+      expect(canGrantWindowPermission('notifications', url, true)).toBe(true)
+      expect(canGrantWindowPermission('media', url, true, ['audio'])).toBe(true)
+      expect(canGrantWindowPermission('clipboard-read', url, true)).toBe(false)
+      expect(canGrantWindowPermission('clipboard-sanitized-write', url, false)).toBe(false)
+      expect(canGrantWindowPermission('media', url, true, ['video'])).toBe(false)
+    }
+    for (const url of [
+      'dsh-app://other/', 'dsh-app://app.evil.example/', 'dsh-app://app:80/',
+      'dsh-app://user@app/', 'dsh-app://user:password@app/', 'dsh-app:///app',
+      'https://app/', 'invalid-url'
+    ]) {
+      expect(canGrantWindowPermission('clipboard-sanitized-write', url, true), url).toBe(false)
+    }
+  })
+
   it('grants media from the trusted main frame so getUserMedia works in the shell', () => {
     expect(
       canGrantWindowPermission('media', 'http://127.0.0.1:43127/session', true, ['audio'])
