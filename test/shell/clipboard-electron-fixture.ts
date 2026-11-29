@@ -53,6 +53,7 @@ async function focus(window: BrowserWindow): Promise<void> {
 
 async function write(window: BrowserWindow, stage: string, frame?: WebFrameMain): Promise<CopyResult> {
   await focus(window)
+  if (frame !== undefined) await frame.executeJavaScript('window.focus()', true)
   const value = `dsh-clipboard-${stage}`
   await clipboard.writeText('unchanged')
   assert.equal(await clipboard.readText(), 'unchanged', 'The runner clipboard must accept the control value')
@@ -62,7 +63,12 @@ async function write(window: BrowserWindow, stage: string, frame?: WebFrameMain)
   })()`
   const result: { ok: boolean, error?: string, focused: boolean } = await (frame ?? window.webContents).executeJavaScript(code, true)
   const started = Date.now()
-  const actual = await clipboard.readText()
+  let actual = await clipboard.readText()
+  // Renderer completion can precede the native clipboard commit observed by the main process.
+  while (result.ok && actual !== value && Date.now() - started < 2_000) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    actual = await clipboard.readText()
+  }
   const outcome = { stage, ...result, copied: actual === value, unchanged: actual === 'unchanged', actual, elapsedMs: Date.now() - started }
   results.push(outcome)
   return outcome
