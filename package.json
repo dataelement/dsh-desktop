@@ -334,6 +334,7 @@
       "**/@vscode/ripgrep-*/bin/rg",
       "node_modules/@deepseek-ai/libreoffice-kit-*/**/*",
       "node_modules/sherpa-onnx-*/**/*",
+      "node_modules/dsh-ppt/vendor/ppt-master/**/*",
       "node_modules/@deepseek-ai/dsh-experimental-cua-macos/native/**/*"
     ],
     "npmRebuild": false,
