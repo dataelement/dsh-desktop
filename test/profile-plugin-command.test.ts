@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildPnpmShimCommand,
+  buildProfileInstallArguments,
   buildProfilePluginCommandEnvironment,
   buildProfilePluginRemoveArguments,
   diagnosticLine,
   ensureProfilePnpmShim,
+  installProfileDependenciesWithDsh,
   removeProfilePluginWithDsh
 } from '../src/main/profile/profile-plugin-command'
 import { electronNodeExecutable } from '../src/main/shell/backend/electron-node-executable'
@@ -27,6 +29,122 @@ describe('profile-plugin-command', () => {
 
   afterEach(async () => {
     await rm(testDir, { recursive: true, force: true })
+  })
+
+  it.each(['desktop', 'Enterprise', 'Enterprise_Team-1'])('uses exact %s cwd and argv for install and removal', async (profile) => {
+    const directory = join(testDir, 'profiles', profile)
+    const reportPath = join(testDir, 'report.json')
+    const entry = join(testDir, 'fake-dsh.mjs')
+    await mkdir(join(directory, 'node_modules', 'kept'), { recursive: true })
+    await writeFile(join(directory, 'pnpm-lock.yaml'), 'preserved lock')
+    await writeFile(join(directory, 'node_modules', 'kept', 'data'), 'preserved tree')
+    await writeFile(entry, `
+      import { writeFileSync } from 'node:fs'
+      writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }))
+    `)
+    const options = {
+      dshHome: testDir,
+      profile,
+      dshEntryPath: entry,
+      nodeExecutablePath: TEST_NODE_EXECUTABLE,
+      pnpmEntryPath: entry
+    }
+    expect(await installProfileDependenciesWithDsh(options)).toEqual({ ok: true })
+    expect(JSON.parse(await readFile(reportPath, 'utf8'))).toEqual({
+      cwd: directory,
+      argv: ['plugin', '--profile', profile, 'install', '--no-frozen-lockfile']
+    })
+    expect(await removeProfilePluginWithDsh(options, '@example/plugin', true)).toEqual({ ok: true })
+    expect(JSON.parse(await readFile(reportPath, 'utf8'))).toEqual({
+      cwd: directory,
+      argv: ['plugin', '--profile', profile, 'remove', '--workspace-root', '@example/plugin']
+    })
+    expect(await readFile(join(directory, 'pnpm-lock.yaml'), 'utf8')).toBe('preserved lock')
+    expect(await readFile(join(directory, 'node_modules', 'kept', 'data'), 'utf8')).toBe('preserved tree')
+  })
+
+  it.each(['', '.', '..', '../desktop', 'a/b', 'a\\b', 'node_modules'])('rejects unsafe profile %j before starting commands', async (profile) => {
+    const options = {
+      dshHome: testDir,
+      profile,
+      dshEntryPath: TEST_NODE_EXECUTABLE,
+      nodeExecutablePath: TEST_NODE_EXECUTABLE,
+      pnpmEntryPath: TEST_NODE_EXECUTABLE
+    }
+    expect(() => buildProfileInstallArguments('/dsh', profile)).toThrow(/Invalid profile name/u)
+    expect(() => buildProfilePluginRemoveArguments('/dsh', 'plugin', false, profile)).toThrow(/Invalid profile name/u)
+    await expect(installProfileDependenciesWithDsh(options)).rejects.toThrow(/Invalid profile name/u)
+    await expect(removeProfilePluginWithDsh(options, 'plugin')).rejects.toThrow(/Invalid profile name/u)
+    await expect(ensureProfilePnpmShim(options)).rejects.toThrow(/Invalid profile name/u)
+  })
+
+  it('defaults install arguments to web and retains the lockfile repair flag', () => {
+    expect(buildProfileInstallArguments('/dsh')).toEqual([
+      '/dsh', 'plugin', '--profile', 'web', 'install', '--no-frozen-lockfile'
+    ])
+  })
+
+  it.skipIf(process.platform === 'win32')('bounds timeout cleanup when the child ignores SIGTERM', async () => {
+    const directory = join(testDir, 'profiles', 'desktop')
+    const entry = join(testDir, 'stalled.mjs')
+    const pidPath = join(testDir, 'pid')
+    await mkdir(directory, { recursive: true })
+    await writeFile(entry, `
+      import { writeFileSync } from 'node:fs'
+      process.on('SIGTERM', () => {})
+      writeFileSync(${JSON.stringify(pidPath)}, String(process.pid))
+      setInterval(() => {}, 100)
+    `)
+    const started = Date.now()
+    const result = await installProfileDependenciesWithDsh({
+      dshHome: testDir, profile: 'desktop', dshEntryPath: entry,
+      nodeExecutablePath: TEST_NODE_EXECUTABLE, pnpmEntryPath: entry
+    }, 500)
+    expect(result).toMatchObject({ ok: false, mayStillBeRunning: true, detail: expect.stringContaining('timed out') })
+    expect(Date.now() - started).toBeLessThan(4000)
+    const pid = Number(await readFile(pidPath, 'utf8'))
+    // Wait for the actual exit notification; SIGKILL dispatch alone does not prove exit.
+    await expect.poll(() => {
+      try { process.kill(pid, 0); return false } catch { return true }
+    }).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('kills descendants even after their command leader exits on SIGTERM', async () => {
+    const directory = join(testDir, 'profiles', 'desktop')
+    const entry = join(testDir, 'leader.mjs')
+    const descendant = join(testDir, 'descendant.mjs')
+    const pidPath = join(testDir, 'descendant-pid')
+    await mkdir(directory, { recursive: true })
+    await writeFile(descendant, `
+      import { writeFileSync } from 'node:fs'
+      process.on('SIGTERM', () => {})
+      writeFileSync(${JSON.stringify(pidPath)}, String(process.pid))
+      setInterval(() => {}, 100)
+    `)
+    await writeFile(entry, `
+      import { spawn } from 'node:child_process'
+      spawn(process.execPath, [${JSON.stringify(descendant)}], { stdio: 'ignore' })
+      setInterval(() => {}, 100)
+    `)
+    expect(await installProfileDependenciesWithDsh({
+      dshHome: testDir, profile: 'desktop', dshEntryPath: entry,
+      nodeExecutablePath: TEST_NODE_EXECUTABLE, pnpmEntryPath: entry
+    }, 500)).toMatchObject({ ok: false, mayStillBeRunning: true })
+    const pid = Number(await readFile(pidPath, 'utf8'))
+    await expect.poll(() => {
+      try { process.kill(pid, 0); return false } catch { return true }
+    }).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('marks a signaled exit as unsafe for rollback', async () => {
+    const directory = join(testDir, 'profiles', 'desktop')
+    const entry = join(testDir, 'signaled.mjs')
+    await mkdir(directory, { recursive: true })
+    await writeFile(entry, "process.kill(process.pid, 'SIGTERM')")
+    expect(await installProfileDependenciesWithDsh({
+      dshHome: testDir, profile: 'desktop', dshEntryPath: entry,
+      nodeExecutablePath: TEST_NODE_EXECUTABLE, pnpmEntryPath: entry
+    })).toMatchObject({ ok: false, mayStillBeRunning: true, detail: expect.stringContaining('SIGTERM') })
   })
 
   it('can target a workspace-root package explicitly', () => {
@@ -179,12 +297,12 @@ describe('profile pnpm shim and failure reporting', () => {
     ).toEqual([existingRunnerPath, '/app/pnpm.cjs'])
   })
 
-  it('fails closed when a projected profile would bypass the generation-aware runner', async () => {
+  it.each(['web', 'desktop', 'Enterprise'])('guards the selected %s projection without guarding unrelated profiles', async (profile) => {
     const home = join(__dirname, '.temp-profile-plugin-command-runner-test')
     try {
-      await mkdir(join(home, 'profiles', 'web'), { recursive: true })
+      await mkdir(join(home, 'profiles', profile), { recursive: true })
       await writeFile(
-        join(home, 'profiles', 'web', 'package.json'),
+        join(home, 'profiles', profile, 'package.json'),
         JSON.stringify({
           dsh: {
             desktop: {
@@ -197,8 +315,17 @@ describe('profile pnpm shim and failure reporting', () => {
         })
       )
 
+      const runtime = {
+        dshHome: home,
+        profile: 'unrelated',
+        nodeExecutablePath: TEST_NODE_EXECUTABLE,
+        pnpmEntryPath: TEST_NODE_EXECUTABLE
+      }
+      await expect(ensureProfilePnpmShim(runtime)).resolves.toBe(join(home, '.desktop-bin'))
+      await expect(ensureProfilePnpmShim({ ...runtime, profile, pnpmRunnerPath: existingRunnerPath })).resolves.toBe(join(home, '.desktop-bin'))
       await expect(ensureProfilePnpmShim({
         dshHome: home,
+        profile,
         dshEntryPath: '/app/dsh/bin.js',
         nodeExecutablePath: '/app/node',
         pnpmEntryPath: '/app/pnpm.cjs',

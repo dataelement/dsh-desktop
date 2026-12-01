@@ -6,6 +6,7 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { DesktopHostFatalError, DesktopHostProcess } from '../../src/main/shell/backend/host-process'
 import { DESKTOP_SAFE_PRODUCT_PATCH } from '../../src/main/shell/product-patch'
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
+import { repairProfileCorePackages } from '../../src/main/profile/profile-core-repair'
 
 const require = createRequire(import.meta.url)
 const electron = require('electron') as string
@@ -25,6 +26,43 @@ it('loads the installation bundles on the new host', async () => {
   const result = await boot(home, {})
   expect(result.ok, result.diagnostic.slice(0, 500)).toBe(true)
   expect(result.diagnostic.includes('@deepseek-ai/dsh-client-modules')).toBe(true)
+}, 120_000)
+
+it('keeps the installation schedule when a profile contains an incompatible same-name package', async () => {
+  const home = await temporaryHome()
+  const directory = join(home, 'profiles', 'desktop', 'node_modules', '@deepseek-ai', 'dsh-schedule')
+  await mkdir(directory, { recursive: true })
+  const manifest = JSON.stringify({
+    name: '@deepseek-ai/dsh-schedule', version: '0.2.0-rc.2', type: 'module',
+    exports: { '.': './index.js', './package.json': './package.json' }
+  })
+  await writeFile(join(directory, 'package.json'), manifest)
+  await writeFile(join(directory, 'index.js'), [
+    "export const name = 'schedule'",
+    "export const inject = ['agents']",
+    'export function apply(ctx) { for (const agent of ctx.agents.roots()) void agent }'
+  ].join('\n'))
+  const result = await boot(home, {})
+  expect(result.ok, result.diagnostic).toBe(true)
+  expect(await readFile(join(directory, 'package.json'), 'utf8')).toBe(manifest)
+}, 120_000)
+
+it('removes only the stale schedule entry before the real Host starts without reinstalling', async () => {
+  const home = await temporaryHome()
+  const schedule = '@deepseek-ai/dsh-schedule'
+  const directory = join(home, 'profiles', 'desktop', 'node_modules', schedule)
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ name: schedule, version: '0.2.0-rc.2', type: 'module', main: 'index.js' }))
+  await writeFile(join(directory, 'index.js'), "export function apply(ctx) { return ctx.agents.roots() }\n")
+  const result = await boot(home, { prepare: async profile => {
+    await writeFile(join(profile, 'pnpm-lock.yaml'), '# previous selection\n')
+    await repairProfileCorePackages({
+      dshHome: home, profile: 'desktop', bundledNodeModulesPath: join(root, 'node_modules'), note: () => {}
+    })
+  } })
+  expect(result.ok, result.diagnostic).toBe(true)
+  await expect(readFile(join(directory, 'package.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(home, 'profiles', 'desktop', 'pnpm-lock.yaml'), 'utf8')).toBe('# previous selection\n')
 }, 120_000)
 
 it('loads a market plugin and its own dependency from the profile', async () => {
@@ -123,7 +161,7 @@ async function installOrdinary(pluginDirectory: string, marker: string): Promise
   await writeFile(join(directory, 'index.js'), `export const marker = ${JSON.stringify(marker)}\n`)
 }
 
-async function boot(home: string, input: { marker?: string, plugin?: string }): Promise<{ ok: boolean, diagnostic: string }> {
+async function boot(home: string, input: { marker?: string, plugin?: string, prepare?: (profile: string) => Promise<void> }): Promise<{ ok: boolean, diagnostic: string }> {
   await ensureHostBundle()
   const profile = join(home, 'profiles', 'desktop')
   await mkdir(profile, { recursive: true })
@@ -138,6 +176,7 @@ async function boot(home: string, input: { marker?: string, plugin?: string }): 
   const patch = join(home, 'resolution.patch.yml')
   const pluginRow = input.plugin === undefined ? '' : `- insert:\n    - id: ${input.plugin}\n      name: ${input.plugin}\n`
   await writeFile(patch, `${DESKTOP_SAFE_PRODUCT_PATCH}${pluginRow}`)
+  await input.prepare?.(profile)
   const host = new DesktopHostProcess({
     node: electron,
     entry: hostBundle,
