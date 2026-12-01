@@ -41,7 +41,7 @@ function loadSidebar() {
 describe('0.2.2 workbench patch slots', () => {
   it('gives the workbench switcher its own sidebar grid row', async () => {
     const source = await readFile(sidebarPath, 'utf8')
-    expect(source).toContain('grid-template-rows:8px max-content max-content 2px max-content')
+    expect(source).toContain('grid-template-rows:8px max-content max-content 2px minmax(0,1fr)')
     expect(source).toContain('.hHd-Xa_quickSwitcher{grid-area:2/2;min-width:0}')
     expect(source).toContain('.hHd-Xa_panelList{flex-direction:column;flex:none;grid-area:3/2;')
     expect(source).toContain('.hHd-Xa_scrollArea:after{grid-row:4}')

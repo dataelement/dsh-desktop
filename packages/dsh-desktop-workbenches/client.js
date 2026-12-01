@@ -2300,7 +2300,12 @@ Start by asking for the first piece of information still missing.`,
         if (!open || !enabled || !wide) return
         const updateHeight = () => {
           const menu = menuRef.current
-          if (menu) menu.style.maxHeight = `${Math.max(0, window.innerHeight - menu.getBoundingClientRect().top - 8)}px`
+          if (!menu) return
+          // The sidebar viewport no longer scrolls, so a menu sized to the window
+          // is clipped above the footer and never becomes its own scrollport.
+          const bounds = menu.closest?.('[data-sidebar-scrollport]')?.getBoundingClientRect()
+          const bottom = bounds?.bottom ?? window.innerHeight
+          menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`
         }
         updateHeight()
         window.addEventListener('resize', updateHeight)
