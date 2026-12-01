@@ -286,6 +286,43 @@ describe('PPT hero and session dock routing', () => {
     mode.setMode(undefined, 'ppt')
     expect(registered.get('conversation.hero.options').config.inject(undefined).mode).toBe(mode)
   })
+
+  it('rolls back staged strict-template fidelity and surfaces error when template/fidelity RPC fails', async () => {
+    const store = new Store()
+    store.setMode(undefined, 'ppt')
+    store.setTemplateFidelity(undefined, 'strict-template')
+    expect(store.snapshot(undefined).templateFidelity).toBe('strict-template')
+    let modeState = null
+    const rpc = client((endpoint) => {
+      if (endpoint === 'presentation/mode') modeState = 'ppt'
+      if (endpoint === 'template/fidelity') throw new Error('fidelity rejected')
+      return { presentationMode: modeState, templates: [{ id: 't1', name: 'T1' }], selectedTemplateId: null, templateFidelity: 'brand-shell', pptMasterEnabled: true }
+    })
+    const status = await store.adopt('session-1', rpc)
+    expect(status).toBe('applied')
+    expect(store.snapshot('session-1').templateFidelity).toBe('brand-shell')
+    expect(store.snapshot('session-1').error).toContain('fidelity rejected')
+    expect(store.snapshot('session-1').pptMasterEnabled).toBe(true)
+  })
+
+  it('writes brand-shell back to server on adopt when unbound session toggled back from strict-template', async () => {
+    const store = new Store()
+    store.setMode(undefined, 'ppt')
+    store.setTemplateFidelity(undefined, 'strict-template')
+    store.setTemplateFidelity(undefined, 'brand-shell')
+    expect(store.snapshot(undefined).templateFidelity).toBe('brand-shell')
+    let modeState = null
+    let serverFidelity = 'strict-template'
+    const rpc = client((endpoint, body) => {
+      if (endpoint === 'presentation/mode') modeState = 'ppt'
+      if (endpoint === 'template/fidelity') serverFidelity = body.templateFidelity
+      return { presentationMode: modeState, templates: [{ id: 't1', name: 'T1' }], selectedTemplateId: null, templateFidelity: serverFidelity, pptMasterEnabled: true }
+    })
+    const status = await store.adopt('session-2', rpc)
+    expect(status).toBe('applied')
+    expect(rpc.calls.some(call => call.endpoint === 'template/fidelity' && call.payload?.templateFidelity === 'brand-shell')).toBe(true)
+    expect(store.snapshot('session-2').templateFidelity).toBe('brand-shell')
+  })
 })
 
 describe('PPT panel geometry', () => {

@@ -30,6 +30,13 @@ beforeEach(async () => {
 });
 afterEach(async()=>{await rm(root,{recursive:true,force:true});});
 
+it('renders original native bytes without converting through PPTD',async()=>{
+  const bytes=deck(1);
+  await renderOfficeTemplatePreview(project(1),root,1920,200,undefined,undefined,bytes);
+  expect(mocks.export).not.toHaveBeenCalled();
+  expect(await readFile(path.join(root,'preview-deck.pptx'))).toEqual(Buffer.from(bytes));
+});
+
 it.each([1,10,25])('publishes every page before its image batch returns, with a %i-page source',async pages=>{
   const published=[];
   const result=await renderOfficeTemplatePreview(project(pages),root,1920,200,async p=>{
