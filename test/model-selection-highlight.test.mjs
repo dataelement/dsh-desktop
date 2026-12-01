@@ -14,7 +14,9 @@ const MODELS = [
   { id: 'epsilon', name: 'Epsilon' }
 ]
 
-class HTMLInputElement {}
+class HTMLInputElement {
+  focus() {}
+}
 
 function rankByName(models, query) {
   const needle = String(query ?? '').trim().toLowerCase()
@@ -89,7 +91,10 @@ function loadModelSelect() {
     rankByName,
     isMobileDevice: () => false,
     observeStickyMenuGroups: () => () => {},
-    Input: props => ({ type: 'input', props }),
+    Input: props => {
+      if (props.ref) props.ref.current = new HTMLInputElement()
+      return { type: 'input', props }
+    },
     MenuSurface: props => ({ type: 'div', props }),
     MenuGroup: props => ({ type: 'div', props }),
     Tag: props => props.children ?? null,
@@ -113,7 +118,7 @@ function loadModelSelect() {
             react,
             'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
             'react-dom': { createPortal: node => node },
-            '@deepseek-ai/dsh-client-ui-primitives': primitives,
+            '@deepseek-ai/dsh-client-ui-primitives/client': primitives,
             '@deepseek-ai/cordis': {
               Service: class Service {
                 constructor(ctx, name) {
@@ -147,6 +152,8 @@ function createView(current) {
   }
   const props = {
     available: true,
+    useMobile: () => false,
+    useDocumentPortal: () => ({ children }) => children,
     directory: {
       subscribe() { return () => {} },
       getSnapshot: () => snapshot
@@ -204,7 +211,7 @@ it('highlights only the selected model when the menu opens', () => {
 it('moves the highlight with arrow keys and does not select on enter before that', () => {
   const view = createView(null)
   let tree = openModelPane(view)
-  menuRoot(tree).props.onKeyDown(keyEvent('Enter', new HTMLInputElement()))
+  menuRoot(tree).props.onKeyDown(keyEvent('Enter', flatten(tree).find(node => node.props?.role === 'searchbox').props.ref.current))
   expect(view.selected).toEqual([])
 
   menuRoot(tree).props.onKeyDown(keyEvent('ArrowDown'))
@@ -232,7 +239,7 @@ it('highlights the row under the pointer and selects the first search match', ()
   tree = view.render()
   expect(modelRows(tree).map(node => node.props.id)).toEqual(['model-select-model-0'])
   expect(highlightedRows(tree).map(node => node.props.id)).toEqual(['model-select-model-0'])
-  menuRoot(tree).props.onKeyDown(keyEvent('Enter', new HTMLInputElement()))
+  menuRoot(tree).props.onKeyDown(keyEvent('Enter', flatten(tree).find(node => node.props?.role === 'searchbox').props.ref.current))
   expect(view.selected).toEqual([{ provider: 'acme', model: 'epsilon' }])
 })
 

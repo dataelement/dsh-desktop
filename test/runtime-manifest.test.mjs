@@ -1,6 +1,7 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { finished } from 'node:stream/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -19,7 +20,12 @@ const policy = { release: '1.0.0', packageVersions: { 'app.asar/node_modules/plu
   requiredPackages: { plugin: '1.0.0' }, files: [{ path: 'app.asar/entry.js' },
     { path: 'app.asar/node_modules/plugin/helper', unpacked: true, executable: true }] }
 async function put(file, body) { await mkdir(dirname(file), { recursive: true }); await writeFile(file, body) }
-async function pack() { asar.uncache(archive); await asar.createPackageWithOptions(source, archive, { unpack: '**/helper' }) }
+async function closedArchive(input, output, options) {
+  // This locked ASAR writer resolves with out.end(), before its buffered bytes finish writing.
+  const stream = await asar.createPackageWithOptions(input, output, options)
+  await finished(stream)
+}
+async function pack() { asar.uncache(archive); await closedArchive(source, archive, { unpack: '**/helper' }) }
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'dsh-runtime-manifest-'))
   source = join(root, 'source'); resources = join(root, 'resources'); archive = join(resources, 'app.asar')
@@ -120,7 +126,7 @@ it('requires native payloads on disk and refuses missing or additional unpacked 
 })
 it('refuses a required native payload packed inline', async () => {
   await rm(join(resources, 'app.asar.unpacked'), { recursive: true }); asar.uncache(archive)
-  await asar.createPackage(source, archive)
+  await closedArchive(source, archive, {})
   expect(() => createRuntimeManifest(resources, policy, target)).toThrow('not unpacked')
 })
 it('detects same-size physical byte tampering and added resources', async () => {
@@ -193,7 +199,7 @@ it('inventories a controlled ASAR containing a real shipped ripgrep executable',
   const destination = join(source, 'node_modules', name, 'bin', binary)
   await mkdir(dirname(destination), { recursive: true }); await copyFile(join(dirname(packagePath), 'bin', binary), destination)
   await chmod(destination, 0o755)
-  asar.uncache(archive); await asar.createPackageWithOptions(source, archive, { unpack: '**/{helper,rg,rg.exe}' })
+  asar.uncache(archive); await closedArchive(source, archive, { unpack: '**/{helper,rg,rg.exe}' })
   const descriptor = writeRuntimeManifest(resources, policy, target)
   const native = descriptor.files.find(file => file.path === 'app.asar/node_modules/' + name + '/bin/' + binary)
   expect(native.storage).toBe('unpacked'); expect(native.size).toBeGreaterThan(100_000)
@@ -217,7 +223,7 @@ it('runs the product policy and final external create/verify without changing Re
     await put(destination, file.sha256 ? await readFile(join(process.cwd(), file.path.slice('app.asar/'.length))) : 'fixture payload')
     if (file.executable) await chmod(destination, 0o755)
   }
-  asar.uncache(archive); await asar.createPackageWithOptions(source, archive, { unpackDir: 'node_modules' })
+  asar.uncache(archive); await closedArchive(source, archive, { unpackDir: 'node_modules' })
   writeRuntimeManifest(resources, requirements, target)
   const embedded = await readFile(join(resources, 'desktop-runtime.json'))
   const output = join(root, 'final.json')
