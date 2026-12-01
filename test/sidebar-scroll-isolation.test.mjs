@@ -77,11 +77,18 @@ it('keeps the section scroller hook and survives an unmount without a wheel list
   expect(() => { first.bindScrollerRef(null); handoff.bindViewportRef(null) }).not.toThrow()
 })
 
-it('contains each sidebar scroller and no longer locks the session list until the workbench list ends', () => {
+it('gives the workbench list and the session list separate bounded scrollports', () => {
   const scrollArea = sidebar.match(/"scrollArea":`([^`]+)`/)[1]
   const scrollRule = sidebar.match(new RegExp(String.raw`\.${scrollArea}\{([^}]+)\}`))[1]
-  expect(scrollRule).toContain('overflow:hidden auto')
-  expect(scrollRule).toContain('overscroll-behavior:contain')
+  expect(scrollRule).toContain('overflow:hidden')
+  expect(scrollRule).not.toContain('overflow:hidden auto')
+  expect(scrollRule).toContain('grid-template-rows:8px max-content max-content 2px minmax(0,1fr)')
+  expect(scrollRule).not.toContain('1.4fr')
+  const panelList = sidebar.match(/"panelList":`([^`]+)`/)[1]
+  const quickSwitcher = sidebar.match(/"quickSwitcher":`([^`]+)`/)[1]
+  const regionArea = sidebar.match(/"regionArea":`([^`]+)`/)[1]
+  expect(sidebar).toContain(`.hHd-Xa_root:not(.hHd-Xa_collapsed) .${scrollArea}>:not(.${quickSwitcher}):not(.${regionArea}){grid-area:3/2;max-height:50cqh;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}`)
+  expect(sidebar).toContain(`.${panelList}{flex-direction:column;flex:none;grid-area:3/2;`)
   expect(sidebar).not.toContain('addEventListener(`wheel`')
   expect(sidebar).not.toContain('scrollClamped')
 
@@ -89,6 +96,8 @@ it('contains each sidebar scroller and no longer locks the session list until th
   const listRules = [...workspace.matchAll(new RegExp(String.raw`\.${listArea}\{([^}]+)\}`, 'g'))].map(match => match[1])
   const scrolling = listRules.find(rule => rule.includes('overflow:hidden auto'))
   expect(scrolling).toContain('overscroll-behavior:contain')
+  expect(workspace).toContain('.bhn1Oq_root:not(.bhn1Oq_rail){flex:1;min-height:0;max-height:none}')
+  expect(workspace).not.toContain('max-height:100cqh')
   expect(workspace).not.toContain('scrollable:bottom')
   expect(workspace).not.toContain('overflow-y:hidden')
 })
