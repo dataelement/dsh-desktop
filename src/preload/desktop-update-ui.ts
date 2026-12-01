@@ -148,9 +148,13 @@ function render(): void {
   }
 
   host.style.display = 'block'
-  const status = currentStatus
-  const releaseNotes = popupReleaseNotes(status.releaseNotes, locale)
   const centered = detailOpen
+  // The centered check dialog closes on accept before download progress arrives.
+  // Show that gap as a corner download so the release offer does not return.
+  const status = !centered && accepting && currentStatus.phase === 'available'
+    ? { ...currentStatus, phase: 'downloading' as const, percent: 0 }
+    : currentStatus
+  const releaseNotes = popupReleaseNotes(status.releaseNotes, locale)
   host.toggleAttribute('data-dsh-update-corner-visible', !centered)
   host.style.left = centered ? '50%' : 'auto'
   host.style.top = centered ? '50%' : 'auto'
@@ -217,6 +221,12 @@ function render(): void {
     accept.disabled = accepting
     accept.addEventListener('click', () => {
       accepting = true
+      if (detailOpen) {
+        detailOpen = false
+        const restore = previousFocus
+        previousFocus = null
+        restore?.focus()
+      }
       render()
       void ipcRenderer.invoke('updates:download').catch((error: unknown) => {
         accepting = false

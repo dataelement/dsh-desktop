@@ -206,6 +206,54 @@ describe('desktop update presentation at the IPC boundary', () => {
     expect(ui.shadow.querySelector('[role="dialog"]')).not.toBeNull()
   })
 
+  it('closes the manual check dialog on update and continues in the corner card', async () => {
+    const ui = await mount(Promise.resolve(status('idle', { manual: false })))
+    document.getElementById('origin')?.focus()
+    ipc.invoke.mockImplementation(async channel => {
+      if (channel !== 'updates:download') return undefined
+      await Promise.resolve()
+      ui.emit(status('downloading', { locale: 'zh', presentationId: 8, availableVersion: '1.1.0', percent: 12 }))
+      return undefined
+    })
+    ui.emit(status('checking', { locale: 'zh', presentationId: 8 }))
+    ui.emit(status('available', { locale: 'zh', presentationId: 8, availableVersion: '1.1.0' }))
+    expect(ui.shadow.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(false)
+    ui.shadow.querySelector<HTMLButtonElement>('.primary')?.click()
+    expect(ui.shadow.querySelector('[role="dialog"]')).toBeNull()
+    expect(ui.shadow.querySelector('[role="status"]')?.textContent).toContain('0%')
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(true)
+    expect(ui.host.style.right).toBe('20px')
+    expect(ui.host.style.bottom).toBe('20px')
+    expect(document.activeElement?.id).toBe('origin')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ui.shadow.querySelector('[role="dialog"]')).toBeNull()
+    expect(ui.shadow.querySelector('[role="status"]')?.textContent).toContain('12%')
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(true)
+    ui.emit(status('downloaded', { locale: 'zh', presentationId: 8, availableVersion: '1.1.0' }))
+    expect(ui.shadow.querySelector('[role="dialog"]')).toBeNull()
+    expect(ui.shadow.querySelector('[role="status"]')?.textContent).toContain('重新启动并安装')
+    expect(ui.host.style.right).toBe('20px')
+    expect(ui.host.style.bottom).toBe('20px')
+  })
+
+  it('returns a failed manual download to the centered error dialog', async () => {
+    const ui = await mount(Promise.resolve(status('idle', { manual: false })))
+    ipc.invoke.mockImplementation(async channel => {
+      if (channel === 'updates:download') throw new Error('Download connection interrupted')
+      return undefined
+    })
+    ui.emit(status('available', { presentationId: 8, availableVersion: '1.1.0' }))
+    ui.shadow.querySelector<HTMLButtonElement>('.primary')?.click()
+    await Promise.resolve()
+    await Promise.resolve()
+    const dialog = ui.shadow.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('Download connection interrupted')
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(false)
+    expect(ui.shadow.querySelector('[role="status"]')).toBeNull()
+  })
+
   it.each(['available', 'downloading', 'downloaded'] as const)('retains a historical manual %s update as a corner notification across same-ID progress', async phase => {
     const ui = await mount(Promise.resolve(status(phase, { availableVersion: '1.1.0', percent: 25 })))
     expect(ui.shadow.querySelector('[role="status"]')).not.toBeNull()
