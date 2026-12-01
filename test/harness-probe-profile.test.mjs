@@ -23,9 +23,9 @@ function flatten(entries) {
 }
 
 it.each([
-  ['Electron Node', prepareProbeProfile],
-  ['packaged Harness', prepareHarnessProbeProfile]
-])('%s probe disables the actual bundled telemetry rows through a product overlay', async (_label, prepare) => {
+  ['Electron Node', prepareProbeProfile, true],
+  ['packaged Harness', prepareHarnessProbeProfile, true]
+])('%s probe disables the actual bundled telemetry rows through a product overlay', async (_label, prepare, privateAuthentication) => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-probe-profile-test-'))
   temporary.push(home)
   const { profile, patchFile } = await prepare(home)
@@ -38,8 +38,11 @@ it.each([
 
   const overlay = loadOverlayPatches('dsh', patchFile)
   const productTelemetry = parse(DESKTOP_SAFE_PRODUCT_PATCH).filter(row => telemetryIds.includes(row.id))
-  expect(overlay).toEqual(productTelemetry)
-  expect(overlay).toEqual(telemetryIds.map(id => ({ id, disabled: true })))
+  expect(overlay.filter(row => telemetryIds.includes(row.id))).toEqual(productTelemetry)
+  expect(overlay).toEqual([
+    ...telemetryIds.map(id => ({ id, disabled: true })),
+    ...(privateAuthentication ? [{ id: 'authentication-token', disabled: true }] : [])
+  ])
 
   // Exercise Harness' real bundle loading and patch composition rather than matching source text.
   const loaded = loadProfileDirectory('dsh', profile, installAnchor)
@@ -53,7 +56,8 @@ it.each([
     expect(after.find(row => row.id === id)).toMatchObject({ disabled: true })
   }
   // Required flags and all unrelated rows remain intact; no serviceVersion is fabricated.
-  expect(after).toEqual(before.map(row => telemetryIds.includes(row.id) ? { ...row, disabled: true } : row))
+  const disabledIds = [...telemetryIds, ...(privateAuthentication ? ['authentication-token'] : [])]
+  expect(after).toEqual(before.map(row => disabledIds.includes(row.id) ? { ...row, disabled: true } : row))
 })
 
 it.each(['probe-electron-node-runtime.mjs', 'verify-packaged-harness.cjs'])(

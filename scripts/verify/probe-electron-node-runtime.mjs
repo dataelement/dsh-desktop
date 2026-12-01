@@ -4,6 +4,7 @@
  * executable: loading the native resolver alone does not prove Harness boots.
  */
 import { spawn, execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -47,7 +48,7 @@ export async function prepareProbeProfile(home) {
   await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
   // Match the product telemetry opt-out without adding optional Desktop plugins.
   const patchFile = join(home, 'harness', 'desktop-product.patch.yml')
-  await writeFile(patchFile, '- id: desktop-product-telemetry\n  disabled: true\n- id: product-analytics\n  disabled: true\n')
+  await writeFile(patchFile, '- id: desktop-product-telemetry\n  disabled: true\n- id: product-analytics\n  disabled: true\n- id: authentication-token\n  disabled: true\n')
   return { profile, patchFile }
 }
 
@@ -68,6 +69,9 @@ async function main() {
     detached: process.platform === 'win32'
   })
 
+  const secret = randomBytes(32).toString('base64url')
+  const cookie = `dsh-desktop-session=${secret}`
+  let handedOff = false
   let output = ''
   let launchError
   let url
@@ -75,7 +79,22 @@ async function main() {
   child.stdout.on('data', append)
   child.stderr.on('data', append)
   child.on('message', (message) => {
-    if (typeof message === 'object' && message !== null && message.type === 'ready' && typeof message.url === 'string') url = message.url
+    if (typeof message !== 'object' || message === null) return
+    if (message.type === 'starting') {
+      if (handedOff) { launchError = new Error('Host repeated authentication startup'); return }
+      handedOff = true
+      child.send({ type: 'desktop-auth', secret }, error => {
+        if (error !== null) launchError = new Error('Host authentication handoff failed')
+      })
+    }
+    if (message.type === 'ready' && typeof message.url === 'string') {
+      const endpoint = new URL(message.url)
+      if (!handedOff || endpoint.hostname !== '127.0.0.1' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+        launchError = new Error('Host published invalid private readiness')
+        return
+      }
+      url = message.url
+    }
   })
   child.once('error', (error) => { launchError = error; append(error.message) })
 
@@ -86,12 +105,8 @@ async function main() {
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 200))
     }
     if (!url) throw new Error('Harness did not report a ready endpoint')
-    const exchange = await fetch(url, {
-      redirect: 'manual',
-      signal: AbortSignal.timeout(10_000)
-    })
-    const cookie = exchange.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ')
-    if (!cookie) throw new Error(`Harness token exchange returned HTTP ${exchange.status} without a session cookie`)
+    const anonymous = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) })
+    if (anonymous.status !== 401 || anonymous.headers.has('set-cookie')) throw new Error('Harness accepted anonymous Desktop entry')
     const response = await fetch(new URL('/', url), {
       headers: { Cookie: cookie },
       signal: AbortSignal.timeout(10_000)
@@ -99,7 +114,7 @@ async function main() {
     if (!response.ok) throw new Error(`Harness returned HTTP ${response.status}`)
     console.log(`Electron RunAsNode Harness probe passed on ${process.platform}/${process.arch} (HTTP ${response.status})`)
   } catch (error) {
-    const diagnostic = output.replace(/token=[^\s]+/gu, 'token=[redacted]')
+    const diagnostic = output.replaceAll(secret, '[redacted]').replace(/token=[^\s]+/gu, 'token=[redacted]')
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${diagnostic}`, { cause: error })
   } finally {
     await stop(child)

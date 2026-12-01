@@ -20,8 +20,8 @@
 
 ## 做同款流程
 
-所选案例 ID 为 `meeting-minutes`。先调用 `office_template(template_id="meeting-minutes")` 准备当前修订的原生工作副本；使用 `meeting-recap` 组织用户当前材料，配合官方 `office-docx` 与 `load_workspace_dependencies` 提供的安装级 Python 更新工作副本。保持原生段落、标题、表格与页码。
+所选案例 ID 为 `meeting-minutes`。先调用 `office_template(template_id="meeting-minutes")` 准备当前修订的原生工作副本；使用 `meeting-recap` 组织用户当前材料，加载统一 `office` 技能与 `load_workspace_dependencies` 提供的安装级 Python，用 `office_template_write` 按返回的段落 ID 更新当前内容，保持原生段落、标题、表格与页码；需要额外结构检查时使用 python-docx。
 
-用加载技能返回的检查器资源路径运行结构检查，用当前安装包 Kit 导出 PDF 并逐页检查。渲染路径、Python 与字体结果以当前安装资源为准，交付最终 DOCX。
+用 python-docx 核对段落、表格与页码结构；加载 `office` 后，在下一步使用 `document_convert` 导出 PDF、`document_render` 逐页检查。渲染路径、Python 与字体结果以当前安装资源为准，交付最终 DOCX。
 
 preview-checks.json 用于本案例构建预览的中文字形覆盖校验；用户当前材料与行动内容仍以会议原文为准。构建在发布缓存及每次复用时验证预览，逐页视觉检查继续核对正文、表格与分页。

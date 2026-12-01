@@ -23,7 +23,7 @@ async function components(packageName, names) {
 
 describe('optional product content slots', () => {
   it.each([false, true])('renders the native main/rightbar exactly once with wrapper=%s', async contribution => {
-    const { AppFrame } = await components('dsh-client-ui-layout', ['AppFrame', 'MainPanel', 'CenterColumn', 'RightbarColumn', 'DragHandle', 'DocumentTitle', 'computeColumns', 'clampWidth'])
+    const { AppFrame } = await components('dsh-client-ui-layout', ['AppFrame', 'MainPanel', 'CenterColumn', 'RightbarColumn', 'DragHandle', 'DocumentTitle', 'computeColumns', 'clampWidth', 'inertProps'])
     const calls = []
     let wrapperProps
     const frame = AppFrame({ useStore: selector => selector({ layoutInfo: { viewportWidth: 1400, sidebar: 280, rightbar: 400, rightbarTrack: true, rightbarShown: true } }), useFoldedLandscape: selector => selector(false), useSessions: selector => selector({ byId: {} }), usePanelInfo: selector => selector({ activePanelId: null }), actions: {}, t: key => key,

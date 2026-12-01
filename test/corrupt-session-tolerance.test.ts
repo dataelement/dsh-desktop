@@ -30,7 +30,7 @@ describe('Corrupt session log tolerance', () => {
 
       interface JsonlArtifactPersistence {
         listGenerations(): Promise<{ sourcePath: string }[]>
-        listArtifacts(): Promise<{ header: { id: string } }[]>
+        listArtifacts(): Promise<{ artifacts: { header: { id: string } }[] }>
       }
       const persistence = ctx.sessionPersistence as unknown as JsonlArtifactPersistence
 
@@ -44,7 +44,7 @@ describe('Corrupt session log tolerance', () => {
       await writeFile(corruptFile, content)
 
       // listArtifacts must not throw; it should cleanly skip the corrupt session log
-      const artifacts = await persistence.listArtifacts()
+      const { artifacts } = await persistence.listArtifacts()
       expect(artifacts).toHaveLength(1)
       expect(artifacts[0]!.header.id).toBe('session-valid-1')
     } finally {

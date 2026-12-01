@@ -59,7 +59,7 @@ license: MIT
 
 ## 5. 制作 Word
 
-用户选择会议纪要案例时，先调用 office_template(template_id="meeting-minutes")，使用返回的工作副本；以 office-docx 和 load_workspace_dependencies 提供的安装级 Python 制作文件。
+用户选择会议纪要案例时，先调用 office_template(template_id="meeting-minutes")，使用返回的工作副本；以 office 和 load_workspace_dependencies 提供的安装级 Python 制作文件。
 
 沿用所选原件的 A4 纵向、约 2cm 页边距及原生标题样式。Title 约 23pt、Heading 1 约 14pt、Heading 2 约 12pt，黑色；正文 11pt、精确 16pt 行距。标题设置 keep_with_next，Title 样式与标题段落均清除默认边框；文档网格关闭或段落 snapToGrid 设为 false，保持实际行距。原件字体随副本保留，换字体时根据当前 Kit 字体诊断和逐页结果确认。
 
@@ -67,7 +67,7 @@ license: MIT
 
 用当前用户材料替换整份案例内容，保留真实标题样式、可编辑段落及表格。用官方 Kit 导出 PDF 并渲染逐页检查排版；原生 DOCX 作为最终交付文件。确认标题、表格、字体、分页和正文均可读后，用 present 交付。
 
-结构检查器使用加载的 office-docx 资源目录下 ../scripts/check_office.py 的真实路径；LibreOffice Kit 使用加载技能提供的 Installed LibreOffice Kit 路径。首轮复核集中核对建议状态、相对期限、来源发言人和完整行动覆盖；逐页复核核对标题与后文、字段列宽、尾页密度及字体诊断。
+使用 python-docx 检查文档结构，并通过 document_render 渲染与逐页核对最终文件。首轮复核集中核对建议状态、相对期限、来源发言人和完整行动覆盖；逐页复核核对标题与后文、字段列宽、尾页密度及字体诊断。
 
 ## 6. 质量复核
 

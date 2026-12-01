@@ -16,7 +16,13 @@ if (typeof report === 'string' && report.length > 0) {
     }))
 }
 
-process.send?.({ type: 'starting', runId: '00000000-0000-4000-8000-000000000001' })
+const starting = { type: 'starting', runId: '00000000-0000-4000-8000-000000000001' }
+if (process.env.FIXTURE_MODE === 'ready-before-starting') {
+  process.send?.({ type: 'ready', url: 'http://127.0.0.1:9/' })
+} else {
+  process.send?.(starting)
+  if (process.env.FIXTURE_MODE === 'duplicate-starting') process.send?.(starting)
+}
 
 if (process.env.FIXTURE_MODE === 'output') {
   process.stdout.write('child-stdout\n')
@@ -33,7 +39,14 @@ if (process.env.FIXTURE_MODE === 'invalid') {
   process.send?.({ type: 'nope' })
   setTimeout(() => { process.exit(0) }, 1000)
 } else {
-  process.send?.({ type: 'ready', url: 'http://127.0.0.1:9/', injections: ['boot'] })
+  process.once('message', message => {
+    if (message?.type !== 'desktop-auth' || !/^[A-Za-z0-9_-]{43}$/u.test(message.secret)) process.exit(2)
+    const ready = { type: 'ready', url: process.env.FIXTURE_MODE === 'secret-url'
+      ? 'http://127.0.0.1:9/?token=' + message.secret : 'http://127.0.0.1:9/', injections: ['boot'] }
+    process.send?.(ready)
+    if (process.env.FIXTURE_MODE === 'duplicate-ready') setTimeout(() => { process.send?.(ready) }, 30)
+    if (process.env.FIXTURE_MODE === 'disconnect-ready') setTimeout(() => { process.disconnect(); process.exit(0) }, 30)
+  })
   process.on('message', message => {
     if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') {
       if (process.env.FIXTURE_MODE === 'inherited-pipes') {

@@ -173,7 +173,7 @@ describe.each(['bundle', 'module'] as const)('installed Open In %s environment',
 it('launches through the installed host plugin route without leaking Node mode', async () => {
   inheritedSelector('ELECTRON_RUN_AS_NODE')
   await writeFile(join(scratch, 'entry.cjs'), childAssertions({}))
-  type Route = { path: string; handler(req: IncomingMessage, res: ServerResponse): Promise<void> }
+  type Route = { auth: string; path: string; handler(req: IncomingMessage, res: ServerResponse, peer?: { principal: { kind: 'owner' | 'member' } }): Promise<void> }
   const routes: Route[] = []
   const plugin = await import(pathToFileURL(join(packageRoot, 'lib/types/index.js')).href)
   const { internals } = await import(pathToFileURL(join(packageRoot, 'lib/types/internals.js')).href)
@@ -182,14 +182,18 @@ it('launches through the installed host plugin route without leaking Node mode',
   plugin.apply({
     get: () => undefined,
     effect: (register: () => unknown) => register(),
-    connection: { requestRejection: () => undefined },
     subprocess: { resolveExecutable: async (name: string) => name === 'code' ? process.execPath : null },
     webServer: { register: (route: Route) => { routes.push(route); return () => {} } }
   }, { probeTimeoutMs: 100, iconTimeoutMs: 100, launchWatchMs: 10_000 })
   const server = createServer((req, res) => {
     const route = routes.find(({ path }) => path === req.url)
     if (!route) { res.statusCode = 404; res.end(); return }
-    void route.handler(req, res).catch(error => { res.statusCode = 500; res.end(String(error)) })
+    const peer = req.headers.authorization === 'Bearer fixture-owner'
+      ? { principal: { kind: 'owner' as const } }
+      : req.headers.authorization === 'Bearer fixture-member'
+        ? { principal: { kind: 'member' as const } }
+        : undefined
+    void route.handler(req, res, peer).catch(error => { res.statusCode = 500; res.end(String(error)) })
   })
   try {
     await new Promise<void>((resolve, reject) => {
@@ -198,8 +202,19 @@ it('launches through the installed host plugin route without leaking Node mode',
     })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('test server has no TCP port')
-    const response = await fetch(`http://127.0.0.1:${address.port}/open-in-app/open`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+
+    const url = `http://127.0.0.1:${address.port}/open-in-app/open`
+    expect(routes.find(route => route.path === '/open-in-app/open')?.auth).toBe('required')
+    for (const authorization of [undefined, 'Bearer fixture-member']) {
+      const denied = await fetch(url, {
+        method: 'POST', headers: { 'content-type': 'application/json', ...(authorization ? { authorization } : {}) },
+        body: JSON.stringify({ app: 'vscode', path: scratch })
+      })
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toEqual({ code: 'forbidden', message: 'owner access required' })
+    }
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer fixture-owner' },
       body: JSON.stringify({ app: 'vscode', path: scratch })
     })
     expect(response.status).toBe(200)

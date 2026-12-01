@@ -10,12 +10,11 @@ describe('packaged conversation input CSS', () => {
     const entry = require.resolve('@deepseek-ai/dsh-client-ui-conversation/package.json')
       .replace(/package\.json$/u, 'lib/client.js')
     const bundle = await readFile(entry, 'utf8')
-    // rc.4 drops the //#region marker and appends the accessory rules onto the minified stylesheet.
-    const start = bundle.indexOf('const css$1 =')
-    const end = bundle.indexOf('document.head.appendChild(tag)}', start)
-    expect(start).toBeGreaterThan(-1)
-    expect(end).toBeGreaterThan(start)
-    const injection = bundle.slice(start, end + 'document.head.appendChild(tag)}'.length)
+    // alpha.3 delivers lazy stylesheet metadata; evaluate it through the module registration.
+    let registration: { meta: () => { stylesheets: Record<string, { text: (context: unknown) => string }> } } | undefined
+    runInNewContext(bundle, { window: { __ModuleLoader__: { load: (value: typeof registration) => { registration = value } } } })
+    const stylesheet = registration?.meta().stylesheets['src/client/skeleton/InputBar.module.css']
+    expect(stylesheet).toBeDefined()
 
     const styles: Array<{ textContent?: string }> = []
     const document = {
@@ -23,7 +22,10 @@ describe('packaged conversation input CSS', () => {
       createElement: () => ({ dataset: {}, textContent: '' }),
       head: { appendChild: (style: { textContent?: string }) => { styles.push(style) } }
     }
-    runInNewContext(injection, { document })
+    const style = document.createElement()
+    if (stylesheet === undefined) throw new Error('InputBar stylesheet metadata is missing')
+    style.textContent = stylesheet.text({})
+    document.head.appendChild(style)
     expect(styles).toHaveLength(1)
     expect(styles[0]?.textContent).toContain('.uV2eYG_promptRow>.uV2eYG_accessory:has(>[data-slot]:only-child:empty){display:none}')
     expect(styles[0]?.textContent).toContain('.uV2eYG_input{padding-left:12px}')

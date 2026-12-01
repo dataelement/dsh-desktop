@@ -1,6 +1,6 @@
 # Root runtime composition and managed bundle sources
 
-These compatibility extensions target Harness 0.2.2-rc.5. Public mountRootInclude, recomposeProfile, reconcileProfilePatches and composeEntries already own ordinary Profile composition and runtime resolution. They do not expose temporary owner-bound overlays or non-package source routing. The extensions reuse their Loader tree and patch preparation rather than installing another composer.
+These compatibility extensions are being migrated to Harness 0.2.3-alpha.3. The retained app-boot, plugin-manager and API codec patches define the downstream contract below. The original audit found that ordinary Profile composition APIs did not cover temporary owner-bound overlays or non-package source routing. Migration must recheck those boundaries against the new Cordis/Loader lifecycle; the descriptions below are acceptance requirements, not a report that alpha.3 integration has passed. See the [upgrade record](history/harness-0.2.3-alpha.3-upgrade.md) for validation status.
 
 ## Transient root layers
 

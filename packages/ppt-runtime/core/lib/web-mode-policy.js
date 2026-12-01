@@ -2,7 +2,7 @@ import { createOfficePptxScopePolicyController } from './office-pptx-scope-polic
 
 /**
  * Refresh only this live Agent's workflow policy before skills/tools are collected.
- * Desktop keeps its existing skills/invocation hook; Web package assembly opts in here.
+ * Preserve unified Office invocation and document tools; Web adds only PPTD presentation routing.
  * @param {import('@deepseek-ai/cordis').Context} ctx Plugin lifetime context.
  * @param {{ state: (id: string) => Promise<{ presentationMode?: string }> }} modes
  * @returns {() => void} Remove the listener and all owned contributions.

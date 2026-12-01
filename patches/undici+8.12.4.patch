@@ -1,0 +1,57 @@
+diff --git a/node_modules/undici/lib/dispatcher/dispatcher1-wrapper.js b/node_modules/undici/lib/dispatcher/dispatcher1-wrapper.js
+index 87e60c4..d567fe4 100644
+--- a/node_modules/undici/lib/dispatcher/dispatcher1-wrapper.js
++++ b/node_modules/undici/lib/dispatcher/dispatcher1-wrapper.js
+@@ -67,6 +67,42 @@ class LegacyHandlerWrapper {
+   }
+ }
+ 
++function rawHeaderList (controller, field, fallback) {
++  const current = controller?.[field]
++  if (Array.isArray(current)) return current
++  const raw = toRawHeaders(current ?? fallback ?? {})
++  if (controller != null && typeof controller === 'object') controller[field] = raw
++  return raw
++}
++
++function normalizeModernHandler (handler) {
++  return new Proxy(handler, {
++    get (target, prop, receiver) {
++      if (prop === 'onResponseStart') {
++        return (controller, statusCode, headers, statusMessage) => {
++          const rawHeaders = rawHeaderList(controller, 'rawHeaders', headers)
++          return target.onResponseStart(controller, statusCode, rawHeaders, statusMessage)
++        }
++      }
++      if (prop === 'onRequestUpgrade') {
++        return (controller, statusCode, headers, socket) => {
++          const rawHeaders = rawHeaderList(controller, 'rawHeaders', headers)
++          return target.onRequestUpgrade(controller, statusCode, rawHeaders, socket)
++        }
++      }
++      if (prop === 'onResponseEnd') {
++        return (controller, trailers) => {
++          if (controller?.rawTrailers != null && !Array.isArray(controller.rawTrailers)) {
++            controller.rawTrailers = toRawHeaders(controller.rawTrailers)
++          }
++          return target.onResponseEnd(controller, trailers)
++        }
++      }
++      return Reflect.get(target, prop, receiver)
++    }
++  })
++}
++
+ class Dispatcher1Wrapper extends Dispatcher {
+   #dispatcher
+ 
+@@ -88,7 +124,8 @@ class Dispatcher1Wrapper extends Dispatcher {
+     }
+ 
+     if (typeof handler.onRequestStart === 'function') {
+-      return handler
++      // Node fetch uses the modern handler; older dispatchers can still supply object headers.
++      return normalizeModernHandler(handler)
+     }
+ 
+     return new LegacyHandlerWrapper(handler)

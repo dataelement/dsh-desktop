@@ -7,7 +7,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { SkillRegistry, isModelInvocable, isUserInvocable } from '@deepseek-ai/dsh-skill'
 import { apply as registerSkillTools } from '@deepseek-ai/dsh-tool-skill'
 import { PERSONA_PREFIX_SECTION, SystemPrompt, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
@@ -24,6 +25,9 @@ async function fixture(existingRoot) {
   const root = existingRoot ?? await mkdtemp(path.join(os.tmpdir(), 'dsh-ppt-activation-'))
   if (!existingRoot) cleanups.push(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  cleanups.push(() => ctx.fiber.dispose())
   const prompt = ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, personaPrefix: 'Default persona.' })
   await prompt
   cleanups.push(() => prompt.dispose())
@@ -121,54 +125,29 @@ describe('PPT instructions follow the session composer button', () => {
     expect(skills[0].source.cwd).toBe(current)
     expect((await f.preStep(agent, { step: 3 })).messages).toEqual([])
   })
-  it('routes general PPT skills per session on cached catalogs and direct loads, restoring them after mode changes', async () => {
+  it('keeps the actual unified Office skill callable while routing only presentations through PPTD', async () => {
     const f = await fixture()
-    let skillTool
-    const office = f.ctx.plugin({
-      inject: ['skills'],
-      apply(ctx) {
-        for (const name of ['office-pptx', 'office-docx', 'office-xlsx']) {
-          ctx.skills.register({ name, description: name, content: `General ${name}`, source: 'bundled' })
-        }
-        registerSkillTools({
-          skills: ctx.skills, on: ctx.on.bind(ctx),
-          workingDirectory: { ensure: async () => f.root },
-          tools: { register: tool => { skillTool = tool }, get: () => skillTool }
-        })
-      }
-    })
-    await office
-    cleanups.push(() => office.dispose())
-    const template = await f.agent()
-    const ordinary = await f.agent()
-    const modelNames = async agent => (await f.ctx.skills.list({ scope: agent })).filter(isModelInvocable).map(skill => skill.name)
-    expect(await modelNames(template)).toContain('office-pptx')
+    await f.ctx.plugin(await import('@deepseek-ai/dsh-skill-office'), {})
+    const template = await f.agent(), ordinary = await f.agent()
+    await f.ctx.skills.list({ scope: template })
     await f.toggle(template, true)
-    const [templateNames, ordinaryNames] = await Promise.all([modelNames(template), modelNames(ordinary)])
-    expect(templateNames).not.toContain('office-pptx')
-    expect(templateNames).toEqual(expect.arrayContaining(['office-docx', 'office-xlsx']))
-    expect(ordinaryNames).toContain('office-pptx')
-    const cold = await f.ctx.skills.list({ sessionId: template.id })
-    expect(isModelInvocable(cold.find(skill => skill.name === 'office-pptx'))).toBe(false)
-    const loaded = await f.ctx.skills.get('office-pptx', { scope: template })
-    expect(isModelInvocable(loaded)).toBe(false)
-    expect(isUserInvocable(loaded)).toBe(true)
-    const call = agent => skillTool.execute({ name: 'office-pptx' }, { agent, signal: new AbortController().signal })
-    await expect(call(template)).rejects.toThrow('not available for model invocation')
-    await expect(call(ordinary)).resolves.toMatchObject({ name: 'office-pptx' })
-    expect(isModelInvocable(await f.ctx.skills.get('office-pptx', { scope: ordinary }))).toBe(true)
-    expect(isModelInvocable(await f.ctx.skills.get('office-pptx'))).toBe(true)
-    expect(renderPrompt(await f.assemble(template))).toContain('not switching engines')
+    for (const options of [{ scope: template }, { scope: ordinary }, { sessionId: template.id }, {}]) {
+      const office = (await f.ctx.skills.list(options)).find(skill => skill.name === 'office')
+      expect(office).toBeDefined()
+      expect(isModelInvocable(office)).toBe(true)
+      expect(isUserInvocable(office)).toBe(true)
+      const loaded = await f.ctx.skills.get('office', options)
+      expect(loaded.content).toContain('python-docx')
+      expect(loaded.content).toContain('openpyxl')
+      expect(loaded.content).toContain('document_render')
+    }
+    const prompt = renderPrompt(await f.assemble(template))
+    expect(prompt).toContain('create and edit presentations with this PPTD')
+    expect(prompt).toContain('Word/Excel')
+    expect(renderPrompt(await f.assemble(ordinary))).not.toContain('create and edit presentations with this PPTD')
     await f.toggle(template, false)
-    expect(await modelNames(template)).toContain('office-pptx')
-    expect(isModelInvocable(await f.ctx.skills.get('office-pptx', { scope: template }))).toBe(true)
-    await expect(call(template)).resolves.toMatchObject({ name: 'office-pptx' })
-    expect(renderPrompt(await f.assemble(template))).not.toContain('not switching engines')
-    await f.toggle(template, true)
-    expect(await modelNames(template)).not.toContain('office-pptx')
-    await f.disposePpt()
-    expect(await modelNames(template)).toContain('office-pptx')
-    await expect(call(template)).resolves.toMatchObject({ name: 'office-pptx' })
+    expect(renderPrompt(await f.assemble(template))).not.toContain('create and edit presentations with this PPTD')
+    expect(isModelInvocable(await f.ctx.skills.get('office', { scope: template }))).toBe(true)
   })
 
   it('keeps the plugin/tools installed without changing an inactive custom preset or global assembly', async () => {

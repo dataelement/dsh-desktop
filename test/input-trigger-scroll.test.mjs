@@ -32,7 +32,7 @@ const { menuReduce, MenuView } = vm.runInNewContext(`(() => {
   Node,
   clsx: (...values) => values.filter(Boolean).join(' '),
   MenuView_module_css_default: new Proxy({}, { get: (_, key) => String(key) }),
-  _deepseek_ai_dsh_client_ui_primitives: {
+  _deepseek_ai_dsh_client_ui_primitives_client: {
     MenuSurface: React.forwardRef((props, ref) => React.createElement('div', { ...props, ref })),
     useAnchoredMaxHeight: (_, cap) => cap
   }

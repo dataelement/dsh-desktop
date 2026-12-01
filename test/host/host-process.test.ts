@@ -43,6 +43,34 @@ describe('desktop host process', () => {
     await host.stop()
   })
 
+  it.each([['ready-before-starting', 'before the authentication handoff'],
+    ['duplicate-starting', 'repeated its authentication startup'], ['secret-url', 'invalid IPC event']])('rejects %s', async (mode, failure) => {
+    const directory = await mkdtemp(join(tmpdir(), 'shell-host-auth-'))
+    temporary.push(directory)
+    const host = new DesktopHostProcess({
+      node: electron, entry: fixture, runtimeDir: directory, projectDir: directory, dshHome: directory,
+      environment: { FIXTURE_MODE: mode }
+    })
+    try { await expect(host.start()).rejects.toThrow(failure) } finally { await host.stop() }
+    await expect(host.readyCookie()).rejects.toThrow()
+  })
+
+  it.each(['duplicate-ready', 'disconnect-ready'])('invalidates cookie on %s after startup', async mode => {
+    const directory = await mkdtemp(join(tmpdir(), 'shell-host-auth-'))
+    temporary.push(directory)
+    let failed: (error: Error) => void = () => {}
+    const failure = new Promise<Error>(resolve => { failed = resolve })
+    const host = new DesktopHostProcess({
+      node: electron, entry: fixture, runtimeDir: directory, projectDir: directory, dshHome: directory,
+      environment: { FIXTURE_MODE: mode }, onFailure: failed
+    })
+    try {
+      await host.start()
+      expect(await failure).toBeInstanceOf(Error)
+      await expect(host.readyCookie()).rejects.toThrow('unavailable')
+    } finally { await host.stop() }
+  })
+
   it('keeps the macOS Helper as its own executable', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'shell-host-'))
     temporary.push(directory)
@@ -104,7 +132,8 @@ describe('desktop host process', () => {
       onOutput: (_source, chunk) => { chunks.push(chunk) },
       onProcessExit: () => { seenAtExit = chunks.join('') }
     })
-    await expect(host.start()).rejects.toThrow(/stopped/u)
+    await expect(host.start()).rejects.toThrow(/stopped|disconnected/u)
+    await host.stop()
     expect(seenAtExit).toContain('child-stdout')
     expect(seenAtExit).toContain('token=secret')
     expect(chunks.join('')).toBe(seenAtExit)

@@ -55,7 +55,10 @@ function setup({ bundles = [], composed = false, language = 'en', desktop = {}, 
     remote: { pluginManager: manager, $on: listen(events) }, on: listen(resetEvents),
     effect: effect => { const dispose = effect(); if (typeof dispose === 'function') disposers.push(dispose) },
     locale: { register: (_ns, value) => { dictionaries = value }, bind: () => key => dictionaries[language][key] },
-    slots: { inject: (_name, register) => register(), register: (options, Component) => { slots.set(options.id, { Component, props: options.inject() }) } }
+    slots: { inject: (name, register) => {
+      expect(['plugins.tab', 'settings.section']).toContain(name)
+      register()
+    }, register: (options, Component) => { slots.set(options.id, { options, Component, props: options.inject() }) } }
   }
   exported.apply(ctx)
   const controller = slots.get(composed ? 'desktop-market-management' : 'market').props.controller
@@ -92,6 +95,14 @@ describe('recommended market ordinary PluginManager client', () => {
     expect(page).toContain('Example 桌面')
     expect(page).toContain('dsh-market')
     expect(page).not.toContain('DSH Desktop')
+    app.dispose()
+  })
+
+  it('contributes host controls and composed market management to the alpha.3 Plugins tabs', () => {
+    const app = setup({ composed: true })
+    expect(app.slots.get('desktop-host-plugins').options).toMatchObject({ name: 'plugins.tab', id: 'desktop-host-plugins' })
+    expect(app.slots.get('desktop-market-management').options).toMatchObject({ name: 'plugins.tab', id: 'desktop-market-management' })
+    expect(app.slots.has('market')).toBe(false)
     app.dispose()
   })
 

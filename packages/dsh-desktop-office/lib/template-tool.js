@@ -22,7 +22,7 @@ export async function workspacePolicy(ctx, exec, write = true) {
 export function templateTool(ctx, library, modes, docx) {
   return defineTool({
     name: 'office_template',
-    description: 'Prepare the current Word or Excel example and its design/reference inputs in a fresh workspace directory. For Word, use the returned editable_paragraphs with office_template_write to retain the native template layout. For Excel, use the returned XLSX with office-xlsx and load_workspace_dependencies. Fill all example facts from current user materials and present the final file.',
+    description: 'Prepare the current Word or Excel example and its design/reference inputs in a fresh workspace directory. For Word, use the returned editable_paragraphs with office_template_write to retain the native template layout. For Excel, load the office skill and use the returned XLSX with load_workspace_dependencies. Fill all example facts from current user materials and present the final file.',
     parameters: { template_id: { type: 'string', required: true, description: 'The template ID from the current Office selection.' } },
     output: { schema: { type: 'object', additionalProperties: false, properties: {
       template_id: { type: 'string', required: true }, revision: { type: 'string', required: true },
@@ -77,8 +77,8 @@ export function templateTool(ctx, library, modes, docx) {
         await modes.record(sessionId, 'office-template-ready', facts)
         return { template_id: prepared.item.id, revision: prepared.item.revision, mode: prepared.item.mode,
           workspace_path: workspacePath, design_path: `${directory}/design.md`,
-          files: result.files, guide: prepared.guide, skill: prepared.item.mode === 'word' ? 'office-docx' : 'office-xlsx',
-          editing_tool: prepared.item.mode === 'word' ? 'office_template_write' : 'office-xlsx', editable_paragraphs: paragraphs }
+          files: result.files, guide: prepared.guide, skill: 'office',
+          editing_tool: prepared.item.mode === 'word' ? 'office_template_write' : 'office', editable_paragraphs: paragraphs }
       } catch (error) {
         await modes.record(sessionId, 'office-template-failed', facts)
         throw error

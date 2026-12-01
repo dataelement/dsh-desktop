@@ -33,6 +33,8 @@ function declaredHostPluginRows(metadata: unknown): DesktopInsertRow[] {
  * Office, and PPT. Safe Mode keeps the account and brand overlay only.
  */
 const DESKTOP_PRODUCT_PATCH_BASE_ENTRIES: readonly DesktopPatchEntry[] = [
+  // Desktop authenticates only through the credential handed to its owned Host.
+  { id: 'authentication-token', disabled: true },
   { id: 'desktop-product-telemetry', disabled: true },
   { id: 'product-analytics', disabled: true },
   { id: 'ui-settings-account', disabled: true },

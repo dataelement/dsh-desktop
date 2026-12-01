@@ -6,7 +6,7 @@ import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { AgentRegistry, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
 import { ToolRuntime, defineTool } from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { LlmRuntime, LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 
 const contexts = []
@@ -14,7 +14,7 @@ afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.di
 const tool = name => defineTool({ name, description: name, parameters: {}, output: { schema: { type: 'null' }, render: () => [] }, execute: async () => null })
 async function fixture() {
   const ctx = new Context(); contexts.push(ctx)
-  for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, SystemPrompt, ToolRuntime, NativeToolExecutor, LlmRuntime, AgentLoop]) await ctx.plugin(plugin)
+  for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, SystemPrompt, ToolRuntime, NativeToolRegistry, LlmRuntime, AgentLoop]) await ctx.plugin(plugin)
   const requests = [], trace = []
   class Model extends LlmAdapter {
     async *stream(request) { requests.push(request); trace.push('model'); yield { type: 'text-delta', index: 0, text: 'done' }; yield { type: 'finish', reason: { kind: 'stop' } } }
@@ -28,7 +28,7 @@ async function fixture() {
 }
 
 it('waits for preparation before variables, sections, contexts and tool providers, and rejects cancelled direct calls', async () => {
-  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SystemPrompt)
+  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjectionRegistry); await ctx.plugin(SystemPrompt)
   const order = []
   ctx.on('system-prompt/prepare', async () => { await Promise.resolve(); order.push('prepare') })
   ctx.systemPrompt.variable('test', () => { order.push('variable'); return 'value' })
@@ -68,11 +68,12 @@ it('never calls a model when preparation rejects and does not cache rejection in
   expect(f.requests).toEqual([])
   fail = false
   await f.send()
-  expect(f.requests).toHaveLength(1)
+  // alpha.3 retains the unentered input after admission fails; both it and the new followup recover.
+  expect(f.requests).toHaveLength(2)
 })
 
 it('consumes opaque handles once and refuses context or scope reuse', async () => {
-  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SystemPrompt)
+  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjectionRegistry); await ctx.plugin(SystemPrompt)
   const prepare = vi.fn(async () => {})
   ctx.on('system-prompt/prepare', prepare)
   const context = {}, handle = await ctx.systemPrompt.prepare(context)
@@ -99,7 +100,7 @@ it('scope-filters preparation listeners and stops invoking them after their owne
 })
 
 it('rejects cancellation while preparation is pending before collecting any provider', async () => {
-  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SystemPrompt)
+  const ctx = new Context(); contexts.push(ctx); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjectionRegistry); await ctx.plugin(SystemPrompt)
   let entered, finish
   const started = new Promise(resolve => { entered = resolve })
   const gate = new Promise(resolve => { finish = resolve })

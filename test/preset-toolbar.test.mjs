@@ -17,7 +17,7 @@ it.each(['en', 'zh'])('keeps preset actions beside the heading with working sear
   const setSearch = vi.fn()
   let stateIndex = 0
   const jsx = (type, props) => ({ type, props })
-  const render = new Function('react', 'react_jsx_runtime', '_deepseek_ai_dsh_client_ui_primitives', 'AgentPresetSection_module_css_default', 'document', 'window', `${section}; return AgentPresetSection`)(
+  const render = new Function('react', 'react_jsx_runtime', '_deepseek_ai_dsh_client_ui_primitives_client', 'AgentPresetSection_module_css_default', 'document', 'window', `${section}; return AgentPresetSection`)(
     { useState: initial => [initial, stateIndex++ === 0 ? setSearch : () => {}], useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {} },
     { jsx, jsxs: jsx }, { Button, Modal: () => {} }, {}, { documentElement: { lang } }, { open }
   )

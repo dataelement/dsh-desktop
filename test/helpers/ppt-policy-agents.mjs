@@ -5,6 +5,7 @@ import { AgentRegistry } from '@deepseek-ai/dsh-agent'
 import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { SkillRegistry } from '@deepseek-ai/dsh-skill'
 
@@ -12,8 +13,7 @@ import { SkillRegistry } from '@deepseek-ai/dsh-skill'
 export async function policyRuntime(cleanups) {
   const root = new Context()
   cleanups.push(() => root.fiber.dispose())
-  for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, SystemPrompt, ToolRuntime, LlmRuntime, SkillRegistry, AgentLoop]) await root.plugin(plugin)
-  root.tools.setExecutor({ describe: () => ({ schemas: [] }), execute: async () => { throw new Error('PPT policy fixture does not execute tools') } })
+  for (const plugin of [SessionStore, SessionProjectionRegistry, AgentRegistry, SystemPrompt, ToolRuntime, NativeToolRegistry, LlmRuntime, SkillRegistry, AgentLoop]) await root.plugin(plugin)
   let sequence = 0
   const handles = new Map()
   async function agent(id = 'policy-' + ++sequence, parentAgent) {

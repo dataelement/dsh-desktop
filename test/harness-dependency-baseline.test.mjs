@@ -30,6 +30,20 @@ describe('Harness host dependency baseline', () => {
     }
   })
 
+  it('pins maintained schema dependencies to the host version to avoid nested copies', () => {
+    const name = '@deepseek-ai/schemastery'
+    const consumers = localPackages.filter(plugin => plugin.manifest.dependencies?.[name])
+    expect(consumers.map(plugin => plugin.name).sort()).toEqual(['dsh-image-generation', 'dsh-ppt', 'dsh-ppt-composer'])
+    for (const plugin of consumers) {
+      expect(plugin.manifest.dependencies[name], `${plugin.name}: mismatched schema dependency`).toBe(manifest.dependencies[name])
+      const packagePath = path.relative(root, path.dirname(plugin.file)).split(path.sep).join('/')
+      expect(lock.packages[packagePath].dependencies[name]).toBe(manifest.dependencies[name])
+      for (const shared of [name, '@deepseek-ai/cosmokit']) {
+        expect(lock.packages, `${plugin.name}: locked nested ${shared}`).not.toHaveProperty(`${packagePath}/node_modules/${shared}`)
+      }
+    }
+  })
+
   it('resolves shared Cordis and schema implementations from each plugin physical directory', () => {
     for (const plugin of localPackages) {
       const fromPlugin = createRequire(plugin.file)

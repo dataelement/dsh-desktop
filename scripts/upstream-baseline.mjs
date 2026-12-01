@@ -19,17 +19,21 @@ export function parseBaseline(value) {
     return item
   })
   const paths = new Set()
-  const upstream = new Set()
+  const upstream = new Map()
   for (const module of modules) {
     if (paths.has(module.path)) throw new Error(`模块路径重复: ${module.path}`)
     paths.add(module.path)
     for (const file of module.upstream) {
-      if (upstream.has(file)) throw new Error(`上游文件重复登记: ${file}`)
+      const previous = upstream.get(file)
+      if (previous && (!previous.splitUpstream?.includes(file) || !module.splitUpstream?.includes(file))) {
+        throw new Error(`上游文件重复登记，拆分模块须双方显式声明 splitUpstream: ${file}`)
+      }
       if (skipped.includes(file)) throw new Error(`上游文件同时出现在 modules 和 skipped: ${file}`)
-      upstream.add(file)
+      upstream.set(file, module)
     }
   }
-  return { repository, commit, dshVersion, modules, skipped }
+  const portedDshVersion = value.portedDshVersion === undefined ? undefined : requiredString(value, 'portedDshVersion')
+  return { repository, commit, dshVersion, ...(portedDshVersion === undefined ? {} : { portedDshVersion }), modules, skipped }
 }
 
 export function resolvedDshVersion(lock) {
@@ -77,7 +81,11 @@ export function diffReport(before, after, baseline) {
     const files = module.upstream.filter(file => before.get(file) !== after.get(file))
     if (files.length > 0) changes.push({ path: module.path, files })
   }
-  return { changes, unregistered, changedUnregistered, missingSkipped }
+  // This comparison still uses the global from commit; selectivePorts records separate origins, not a per-port diff.
+  const selectivePorts = baseline.modules.filter(module => module.sourceCommit !== undefined).map(module => ({
+    path: module.path, sourceCommit: module.sourceCommit, sourceDshVersion: module.sourceDshVersion, files: module.upstream
+  }))
+  return { changes, unregistered, changedUnregistered, missingSkipped, selectivePorts }
 }
 
 export function isUpstreamDesktopSource(file) {
@@ -125,8 +133,25 @@ function parseModule(value, index) {
     throw new Error(`modules[${index}].upstream 必须是非空数组`)
   }
   if (!Array.isArray(value.divergences)) throw new Error(`modules[${index}].divergences 必须是数组`)
+  const source = {}
+  if (value.sourceCommit !== undefined || value.sourceDshVersion !== undefined) {
+    source.sourceCommit = requiredString(value, 'sourceCommit', `modules[${index}]`)
+    if (!/^[a-f0-9]{40}$/.test(source.sourceCommit)) throw new Error(`modules[${index}].sourceCommit 必须是完整提交 SHA`)
+    source.sourceDshVersion = requiredString(value, 'sourceDshVersion', `modules[${index}]`)
+  }
+  if (value.splitUpstream !== undefined) {
+    if (!Array.isArray(value.splitUpstream) || value.splitUpstream.length === 0
+      || new Set(value.splitUpstream).size !== value.splitUpstream.length
+      || value.splitUpstream.some(file => typeof file !== 'string' || !value.upstream.includes(file))
+      || value.divergences.length === 0) {
+      throw new Error(`modules[${index}].splitUpstream 必须列出 upstream 中的唯一文件并说明 divergences`)
+    }
+    source.splitUpstream = value.splitUpstream
+  }
+  if (new Set(value.upstream).size !== value.upstream.length) throw new Error(`modules[${index}].upstream 文件重复`)
   return {
     path,
+    ...source,
     upstream: value.upstream.map((file, fileIndex) => {
       if (typeof file !== 'string' || file.length === 0) {
         throw new Error(`modules[${index}].upstream[${fileIndex}] 必须是非空字符串`)

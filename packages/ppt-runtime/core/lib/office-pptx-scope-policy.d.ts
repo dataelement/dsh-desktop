@@ -17,8 +17,8 @@ export interface OfficePptxScopePolicy {
 }
 
 /**
- * Retain the effective office-pptx body/resources and existing user invocation
- * while hiding it from model invocation in this live Agent scope only.
+ * Retain unified office body/resources and invocation permissions while adding
+ * PPTD presentation routing in this live Agent scope only. Word/Excel remain available.
  * Requires the newer Harness public scoped skill registry; does not install
  * itself into agent lifecycle events. Re-register after source/cwd changes.
  * Rejects absent/non-live Agents, duplicate policies, missing skills and cancellation.

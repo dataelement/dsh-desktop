@@ -270,7 +270,7 @@ it('keeps business providers separate from the official Office provider', async 
   expect(provider.name).toBe('dsh-desktop-office-business')
   expect((await provider.list()).map(item => item.name)).toEqual(['gov-doc-writing', 'meeting-recap', 'work-report-writer', 'research-writer', 'saas-metrics-coach', 'dataset-health-audit', 'data-viz-gen'])
   const skill = await provider.get({ name: 'meeting-recap' })
-  expect(skill.content).toContain('office-docx')
+  expect(skill.content).toContain('office')
   expect(skill.content).toContain('当前用户材料提供事实')
 })
 
@@ -310,7 +310,8 @@ it('restores selected Office context after compaction and retires it when switch
   expect((await run()).messages).toHaveLength(0)
   surface.nodes.clear(); expect((await run()).messages).toHaveLength(1)
   surface.nodes.add(1); await f.modes.select(id, 'excel')
-  const switched = await run(); expect(switched.messages[0].content[0].text).toContain('office-xlsx')
+  const switched = await run(); expect(switched.messages[0].content[0].text).toContain('Excel XLSX')
+  expect(switched.messages[0].content[0].text).toContain('Official or business content: office')
   expect(surface.nodes.has(1)).toBe(false)
 })
 
@@ -341,7 +342,7 @@ it('binds the reviewed meeting to built-in business and Office skills and copies
   } } }, library, f.modes)
   const result = await hook({ agent: { id, session: { header: { cwd: f.root }, surface: { nodes: new Set() } } },
     signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
-  expect(loaded).toEqual(['office-docx', 'meeting-recap'])
+  expect(loaded).toEqual(['office', 'meeting-recap'])
   expect(result.messages[0].content[0].text).toContain('office_template(template_id="meeting-minutes")')
   const prepared = await library.prepare(item.id, { id: item.id, mode: item.mode, revision: item.revision })
   const directory = `office-templates/meeting-minutes-${randomUUID()}`
@@ -375,4 +376,69 @@ it('uses the effective Office directory without granting access outside the auth
   current = child; mode = 'read-only'
   await expect(workspacePolicy(ctx, exec)).rejects.toThrow('write permission')
   expect(await workspacePolicy(ctx, exec, false)).toMatchObject({ cwd: child, workspaceRoot: root, mode })
+})
+
+it('keeps every catalogued template execution guide on the unified Office workflow', async () => {
+  const sourceRoot = resolve('packages/dsh-desktop-office/sources')
+  const catalog = JSON.parse(await readFile(join(sourceRoot, 'catalog.json'), 'utf8'))
+  const migrated = new Set(['meeting-minutes', 'annual-business', 'bio-assay', 'port-cargo', 'coffee-market'])
+  for (const item of catalog) {
+    const guide = await readFile(join(sourceRoot, item.source, 'design.md'), 'utf8')
+    // The meeting's provenance records the historical authoring stack; it is not an execution instruction.
+    const instructions = guide.split('\n').filter(line => !line.startsWith('此案例以用户认可的三页 DOCX 成品为权威模板输入。')).join('\n')
+    expect(instructions, item.id).not.toMatch(/office-(?:docx|xlsx|pptx)\b/)
+    if (!migrated.has(item.id)) continue
+    expect(instructions, item.id).toContain('office')
+    expect(instructions, item.id).toContain('load_workspace_dependencies')
+    expect(instructions, item.id).toContain('document_render')
+    if (item.mode === 'word') {
+      expect(instructions, item.id).toContain('office_template_write')
+      expect(instructions, item.id).toContain('python-docx')
+    } else {
+      expect(instructions, item.id).toContain('openpyxl')
+      expect(instructions, item.id).toContain('document_recalculate')
+    }
+  }
+})
+
+it('loads the unified installed Office skill for each real Agent scope while keeping format guidance distinct', async () => {
+  const { policyRuntime } = await import('./helpers/ppt-policy-agents.mjs')
+  const OfficeSkills = await import('@deepseek-ai/dsh-skill-office')
+  const { agentEvents } = await import('@deepseek-ai/dsh-agent')
+  const dispose = []
+  try {
+    const f = await policyRuntime(dispose)
+    await f.root.plugin(OfficeSkills, {})
+    f.root.provide('workingDirectory', { ensure: async () => process.cwd() })
+    f.root.provide('fs', {})
+    await f.root.plugin(await import('@deepseek-ai/dsh-tool-skill'), {})
+    await f.root.plugin(await import('@deepseek-ai/dsh-tool-document'), {})
+    const word = await f.agent('office-word'), excel = await f.agent('office-excel'), ppt = await f.agent('office-ppt')
+    const formats = new Map([[word.id, 'word'], [excel.id, 'excel'], [ppt.id, undefined]])
+    registerOfficeContext(f.root, { entry() { throw new Error('No template selected') } }, { state: async id => ({ documentMode: formats.get(id) }) })
+    const enter = agent => agentEvents(f.root, agent).waterfall('agent/pre-step', { turn: 1, step: 1, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+    const content = decision => decision.messages.map(message => message.content.map(block => block.text ?? '').join('')).join('')
+    const wordText = content(await enter(word)), excelText = content(await enter(excel))
+    expect(wordText).toContain('Word DOCX')
+    expect(wordText).toContain('python-docx')
+    expect(wordText).toContain('w:eastAsia')
+    expect(excelText).toContain('Excel XLSX')
+    expect(excelText).toContain('openpyxl')
+    expect(excelText).toContain('document_recalculate')
+    for (const text of [wordText, excelText]) {
+      expect(text).toContain('skill(name="office")')
+      expect(text).toContain('document_render')
+      expect(text).not.toContain('office-docx')
+      expect(text).not.toContain('office-xlsx')
+    }
+    expect(content(await enter(ppt))).not.toContain('当前输出格式')
+    expect(f.root.tools.get('document_render', word)).toBeUndefined()
+    const loaded = await f.root.tools.execute({ agent: word, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: 'load-office', name: 'skill', arguments: JSON.stringify({ name: 'office' }) }] })
+    expect(loaded.results[0].result.isError).toBeFalsy()
+    for (const name of ['document_render', 'document_convert', 'document_recalculate']) {
+      expect(f.root.tools.get(name, word)?.name).toBe(name)
+      expect(f.root.tools.get(name, excel)).toBeUndefined()
+      expect(f.root.tools.get(name, ppt)).toBeUndefined()
+    }
+  } finally { for (const close of dispose.reverse()) await close() }
 })

@@ -2,12 +2,16 @@ export interface UpstreamModule {
   path: string
   upstream: string[]
   divergences: string[]
+  sourceCommit?: string
+  sourceDshVersion?: string
+  splitUpstream?: string[]
 }
 
 export interface UpstreamBaseline {
   repository: string
   commit: string
   dshVersion: string
+  portedDshVersion?: string
   modules: UpstreamModule[]
   skipped: string[]
 }
@@ -20,6 +24,7 @@ export interface BaselineError {
 
 export interface UpstreamDiff {
   changes: Array<{ path: string, files: string[] }>
+  selectivePorts: Array<{ path: string, sourceCommit: string, sourceDshVersion: string, files: string[] }>
   unregistered: string[]
   changedUnregistered: string[]
   missingSkipped: string[]
