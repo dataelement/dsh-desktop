@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { cp, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import semver from 'semver'
 import { isAlias, isMap, isScalar, parseDocument, visit } from 'yaml'
@@ -42,6 +42,39 @@ const PINNED_GITHUB_TARGET_PATTERN = /^github:(?<owner>[A-Za-z0-9_.-]+)\/(?<repo
 const FILE_ALLOW_BUILD_PATTERN = /^[A-Za-z0-9@/_.-]+@file:source\/[a-f0-9]{64}(?:\.tgz)?$/u
 const PINNED_GIT_APPROVAL_PATTERN = /@git\+ssh:\/\/git@github\.com\//u
 const GENERATION_INSTALL_TIMEOUT_MS = 90 * 1000
+
+/**
+ * pnpm can leave dependency symlinks inside a hoisted tree when peer
+ * conflicts force a nested package. Windows requires Developer Mode or an
+ * elevated token to create those links. Materialize them before promotion so
+ * the immutable generation remains self-contained after its staging path is
+ * removed.
+ */
+export async function materializeWindowsGenerationLinks(root, platform = process.platform) {
+  if (platform !== 'win32') return 0
+  let materialized = 0
+  const visit = async (directory) => {
+    const entries = await readdir(directory, { withFileTypes: true })
+    for (const entry of entries) {
+      const path = join(directory, entry.name)
+      const info = await lstat(path)
+      if (info.isSymbolicLink()) {
+        const target = await realpath(path)
+        const temporary = `${path}.dsh-copy-${randomUUID()}`
+        const targetInfo = await lstat(target)
+        if (targetInfo.isDirectory()) await cp(target, temporary, { recursive: true, dereference: true })
+        else await copyFile(target, temporary)
+        await unlink(path)
+        await rename(temporary, path)
+        materialized++
+      } else if (info.isDirectory()) {
+        await visit(path)
+      }
+    }
+  }
+  await visit(root)
+  return materialized
+}
 
 function isHostSingleton(name) {
   return HOST_SINGLETON_PATTERNS.some((pattern) => pattern.test(name))
@@ -528,6 +561,9 @@ export async function installGeneration(options) {
     // Validate every required private peer against the final, pruned tree.
     const validation = await inspectPrivatePeerProviders(stagingDir, installedManifestPath, requiredPeers)
     if (validation.problems.length > 0) throw new Error(validation.problems.join('; '))
+
+    const materializedLinks = await materializeWindowsGenerationLinks(stagingDir)
+    if (materializedLinks > 0) trace(`materialized ${materializedLinks} Windows dependency link(s)`)
 
     const lockfileText = await readFile(join(stagingDir, 'pnpm-lock.yaml'), 'utf8').catch(() => randomUUID())
     // Approval can change built files without changing the lockfile. Never

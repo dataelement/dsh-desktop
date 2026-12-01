@@ -11,6 +11,7 @@ import { projectGenerations, publishGenerationManifest, publishInstalledGenerati
 import { suspendGenerationProjectionForPnpm } from '../packages/dsh-desktop-market-installer/pnpm-runner.mjs'
 import {
   ensureRegistryDirectories,
+  readDesired,
   registryLayout,
   writeDesired,
   writeGenerationMeta
@@ -319,6 +320,21 @@ describe('generation projection onto the app-boot contract', () => {
     expect(manifest.pnpm?.overrides?.['plugin-b']).toBeUndefined()
     expect(manifest.dsh.desktop?.generationProjection?.plugins?.['plugin-b']).toBeUndefined()
   })
+
+  it('drops missing desired generation pointers and keeps readable generations projected', async () => {
+    const home = await freshHome()
+    await ensureRegistryDirectories(home)
+    await initProfile(home)
+    await fakeGeneration(home, 'keep+1+x', 'plugin-a', '1.0.0')
+    await writeDesired(home, ['keep+1+x', 'missing+1+x'])
+
+    await projectGenerations(home)
+
+    expect(await readDesired(home)).toEqual(['keep+1+x'])
+    expect(JSON.parse(await readFile(join(home, 'profiles', 'web', 'package.json'), 'utf8')).dsh.profile.bundles)
+      .toContain('plugin-a')
+  })
+
 
   it('keeps installed inventory and the junction when a desired plugin is disabled in state.json', async () => {
     const home = await freshHome()

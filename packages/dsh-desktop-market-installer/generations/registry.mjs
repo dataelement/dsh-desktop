@@ -386,16 +386,27 @@ export async function isGenerationPlugin(dshHome, pluginName) {
  * so a generation that exists on disk but is not currently wanted is invisible
  * to resolution while still available for a fast rollback.
  */
-export async function resolveEnabledGenerations(dshHome) {
+export async function resolveEnabledGenerations(dshHome, { recoverMissing = false } = {}) {
   const [desired, all] = await Promise.all([readDesired(dshHome), listGenerations(dshHome)])
   const byId = new Map(all.map((generation) => [generation.id, generation]))
   const enabled = new Map()
+  const missing = []
   for (const id of desired) {
     const generation = byId.get(id)
     if (generation === undefined || !existsSync(generation.directory)) {
+      if (recoverMissing) {
+        missing.push(id)
+        continue
+      }
       throw new Error(`Desired generation is missing or unreadable: ${id}`)
     }
     enabled.set(generation.pluginName, generation)
+  }
+  if (recoverMissing && missing.length > 0) {
+    // A promoted generation that is absent from disk cannot be restored by
+    // projection. Remove only those impossible pointers, preserving every
+    // readable generation and allowing all Profiles to boot again.
+    await writeDesired(dshHome, desired.filter((id) => !missing.includes(id)))
   }
   return enabled
 }
