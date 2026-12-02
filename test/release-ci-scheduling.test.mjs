@@ -33,6 +33,22 @@ function scheduled(job, name, input) {
 }
 
 describe('release CI scheduling', () => {
+  it('runs PR verification against the current V0.15.0 release branch', () => {
+    expect(workflow.on.pull_request.branches).toContain('V0.15.0')
+    expect(enabled(jobs['windows-x64'].if, { event: 'pull_request' })).toBe(true)
+  })
+
+  it('builds the exact-version Windows CUA payload after npm installation and before build or tests', () => {
+    const steps = jobs['windows-x64'].steps
+    const prepare = steps.findIndex(item => item.name === 'Prepare same-version Windows CUA native payload')
+    expect(prepare).toBeGreaterThan(steps.findIndex(item => item.run?.startsWith('npm ci')))
+    expect(prepare).toBeLessThan(steps.findIndex(item => item.run === 'npm run build'))
+    expect(prepare).toBeLessThan(steps.findIndex(item => item.name === 'Run complete Windows test suite'))
+    expect(steps[prepare].run).toContain('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }')
+    const source = JSON.parse(readFileSync('scripts/cua-windows/source.json', 'utf8'))
+    expect(steps.find(item => item.uses === 'actions/setup-dotnet@v4').with['dotnet-version']).toBe(source.sdkVersion)
+  })
+
   it('records final signed runtime sidecars after signing and before uploading', () => {
     const macSteps = jobs.macos.steps
     const finalIndex = macSteps.findIndex(item => item.name === 'Record final signed macOS runtime bytes')
