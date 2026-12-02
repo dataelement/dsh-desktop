@@ -217,15 +217,16 @@ it.skipIf(process.platform === 'win32')('allows only named internal Python alias
 it('records codesign slots for a non-Mach-O bundle only after signing', async () => {
   const signature = 'app.asar.unpacked/node_modules/plugin/LibreOfficeDev.app/Contents/_CodeSignature'
   for (const [name, body] of Object.entries({
-    CodeDirectory: 'directory', CodeRequirements: 'requirements', CodeSignature: 'signature', CodeResources: 'resources'
+    CodeDirectory: 'directory', 'CodeDirectory-1': 'directory-sha1', CodeRequirements: 'requirements',
+    'CodeRequirements-1': 'requirements-alt', CodeSignature: 'signature', CodeResources: 'resources'
   })) await put(join(resources, signature, name), body)
   expect(() => createRuntimeManifest(resources, policy, target)).toThrow('Untracked unpacked')
   const signedTarget = { ...target, stage: 'signed' }
   const signed = createRuntimeManifest(resources, policy, signedTarget)
-  for (const name of ['CodeDirectory', 'CodeRequirements', 'CodeSignature', 'CodeResources']) {
+  for (const name of ['CodeDirectory', 'CodeDirectory-1', 'CodeRequirements', 'CodeRequirements-1', 'CodeSignature', 'CodeResources']) {
     expect(signed.files).toContainEqual(expect.objectContaining({ path: `${signature}/${name}`, storage: 'resource' }))
   }
-  await put(join(resources, signature, 'extra'), 'nope')
+  await put(join(resources, signature, 'CodeRequirements-01'), 'nope')
   expect(() => createRuntimeManifest(resources, policy, signedTarget)).toThrow('Untracked unpacked')
 })
 it.skipIf(process.platform === 'win32')('records changed signed native bytes in a new external inventory and detects later tampering', async () => {

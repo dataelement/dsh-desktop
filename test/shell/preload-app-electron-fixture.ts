@@ -25,11 +25,15 @@ async function evaluate(window: BrowserWindow, script: string): Promise<unknown>
 }
 async function waitFor(window: BrowserWindow, script: string): Promise<void> {
   const deadline = Date.now() + 5_000
+  let detail = 'pending'
   while (Date.now() < deadline) {
-    if (await evaluate(window, `Boolean(${script})`)) return
+    // A guest or subframe can throw until it is attached and same-origin. That is not ready yet.
+    const result = await evaluate(window, `(() => { try { return Boolean(${script}) ? 'ready' : '' } catch (error) { return error instanceof Error ? error.name + ': ' + error.message : String(error) } })()`)
+    if (result === 'ready') return
+    if (typeof result === 'string' && result !== '') detail = result
     await new Promise(resolve => setTimeout(resolve, 25))
   }
-  throw new Error(`Timed out: ${script}`)
+  throw new Error(`Timed out: ${script} (${detail})`)
 }
 async function open(host = 'app'): Promise<BrowserWindow> {
   const window = new BrowserWindow({ show: false, webPreferences: {

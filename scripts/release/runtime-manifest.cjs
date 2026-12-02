@@ -8,8 +8,9 @@ const { verifyPackageGraph } = require('./runtime-package-graph.cjs')
 const MANIFEST_FILE = 'desktop-runtime.json'
 const PACKAGE = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\/package\.json$/u
 // Mach-O bundles keep the signature in the binary and only add CodeResources.
-// A bundle whose executable is a script (LibreOfficeDev.app) also gets the other three slots.
-const SIGNED_BUNDLE_SIGNATURE = /\/_CodeSignature\/(?:CodeResources|CodeDirectory|CodeRequirements|CodeSignature)$/u
+// A bundle whose executable is not Mach-O (LibreOfficeDev.app) also gets CodeDirectory,
+// CodeRequirements and CodeSignature. codesign writes alternate slots as Name-N, such as CodeRequirements-1.
+const SIGNED_BUNDLE_SIGNATURE = /\/_CodeSignature\/(?:CodeResources|CodeDirectory|CodeRequirements|CodeSignature)(?:-[1-9]\d*)?$/u
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** Portable paths are metadata, never filesystem expressions. */
