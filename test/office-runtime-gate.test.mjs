@@ -69,10 +69,7 @@ describe('packaged Office gate', () => {
       ])
     }
     for (const { args, options } of calls) {
-      // The probe sequences two 120s previews and three 45s editor steps. Keeping it on
-      // the 120s watchdog reproduces the Intel SIGTERM before those deadlines can report.
-      const timeout = basename(String(args[0] ?? '')) === 'probe.cjs' ? 420_000 : args[1] === 'convert' ? 150_000 : 120_000
-      expect(options).toMatchObject({ cwd: scratch, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
+      expect(options).toMatchObject({ cwd: scratch, timeout: args[1] === 'convert' ? 150_000 : 120_000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
       expect(options.env.ELECTRON_RUN_AS_NODE).toBe('1')
     }
     await expect(access(scratch)).rejects.toMatchObject({ code: 'ENOENT' })
