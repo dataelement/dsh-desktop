@@ -2478,6 +2478,24 @@ describe('workbench market screenshot and metadata display', () => {
     expect(fixture.window.removeEventListener).toHaveBeenCalledWith('resize', resize)
   })
 
+  it('limits the open workbench menu to the sidebar scrollport so the hidden rows can scroll', () => {
+    const fixture = sidebarSwitcher({ pinned: ['writer'] })
+    let tree = fixture.render()
+    fixture.find(tree, node => node.props?.className === 'dshWbModeSwitch')[0].props.onClick()
+    tree = fixture.render()
+    const menu = fixture.find(tree, node => node.props?.className === 'dshWbModeMenu')[0]
+    const scrollport = { getBoundingClientRect: () => ({ bottom: 520 }) }
+    const element = {
+      style: {},
+      getBoundingClientRect: () => ({ top: 160 }),
+      closest: selector => selector === '[data-sidebar-scrollport]' ? scrollport : null
+    }
+    menu.props.ref.current = element
+    fixture.runMenuLayout()
+    expect(element.style.maxHeight).toBe('352px')
+    expect(fixture.window.innerHeight).toBe(800)
+  })
+
   it('renders a persistent Workbench home area beside the current mode and switch button', () => {
     expect(fullSource).toContain('function WorkbenchSidebarSwitcher({ service, wide, startSession, usePanelInfo })')
     expect(fullSource).toContain("'data-dsh-workbench-switcher': ''")
