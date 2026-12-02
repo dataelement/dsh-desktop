@@ -27,7 +27,7 @@ node scripts/verify/verify-update-qualification.mjs windows-signed "C:\fixtures\
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-new.exe 和 old.exe 必须各有相邻的 .blockmap，由相应构建产物提供；旧新版本需要能复用字节且至少两处非连续变化，才能真正覆盖 multipart。publisher 参数应与待发布 app-update.yml 的 publisherName 完全相同，优先完整 DN。脚本先用原生 Get-AuthenticodeSignature 确认 signed 文件 Status=Valid，unsigned 文件 Status=NotSigned；随后保留 NsisUpdater 默认 Authenticode verifier，实际验证：正确 hash+错误 publisher 拒绝、正确 hash+未签名拒绝、坏传输 hash 拒绝、拒绝后缓存无 exe 且 installerPath=null、同实例显式重试成功、有效缓存复用，以及前述差分及全量 fallback。禁止替换 verifyUpdateCodeSignature 以伪造通过。每个成功下载都核对完整输出 SHA-512，安装/quit/relaunch 路径均抛错禁止执行。
+new.exe 和 old.exe 必须各有相邻的 .blockmap，由相应构建产物提供；旧新版本需要能复用字节且至少两处非连续变化，才能真正覆盖 multipart。publisher 参数应与待发布 app-update.yml 的 publisherName 完全相同，优先完整 DN。脚本先用原生 Get-AuthenticodeSignature，按 electron-updater 6.8.9 的规则确认 signed 文件会被配置的 publisher 接受，unsigned 文件不会。Windows 可能把目录签名或其他签发者报成 Valid；只要签发者不是发布者，就仍然交给更新器拒绝。随后保留 NsisUpdater 默认 Authenticode verifier，实际验证：正确 hash+错误 publisher 拒绝、正确 hash+未签名拒绝、坏传输 hash 拒绝、拒绝后缓存无 exe 且 installerPath=null、同实例显式重试成功、有效缓存复用，以及前述差分及全量 fallback。禁止替换 verifyUpdateCodeSignature 以伪造通过。每个成功下载都核对完整输出 SHA-512，安装/quit/relaunch 路径均抛错禁止执行。
 
 发布 job 应依赖这个 Windows job 成功；不要使用 continue-on-error、材料缺失时 skip、或把 integrity 结果当作签名通过。材料不可用应报告未具备资格并停止对应发布。无论成功失败都上传 .build/update-qualification/** 作为门禁证据。脚本对非 Windows 平台、材料缺失、签名不可信、range 未复用、重构 hash 不匹配、超时或任一断言失败均非零退出；180 秒外层期限仅限制资格测试进程，不是生产下载期限。Windows 超时会终止本次 Electron/PowerShell 进程树后才清理缓存。
 

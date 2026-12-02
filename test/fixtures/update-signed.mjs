@@ -13,6 +13,7 @@ import runtimePackage from 'builder-util-runtime/package.json'
 import { UpdateHttpExecutor } from '../../src/main/update/http-executor'
 import { setUpdateHttpExecutor } from '../../src/main/update/upstream-api'
 import { artifactDigest, createArtifactUpdateServer } from './update-artifact-server.mjs'
+import { releasePublisherAcceptsSignature } from '../../scripts/verify/authenticode-publisher.mjs'
 
 const integrityOnly = process.env.DSH_UPDATE_INTEGRITY_ONLY === '1'
 if (!integrityOnly) assert.equal(process.platform, 'win32', 'Authenticode qualification must run natively on Windows')
@@ -65,12 +66,22 @@ async function main() {
     }
     const execFile = promisify(execFileCallback)
     const { stdout } = await execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      '$signed = Get-AuthenticodeSignature -LiteralPath $env:DSH_UPDATE_SIGNED; $unsigned = Get-AuthenticodeSignature -LiteralPath $env:DSH_UPDATE_UNSIGNED; $old = Get-AuthenticodeSignature -LiteralPath $env:DSH_UPDATE_OLD; @{ oldStatus = [int]$old.Status; signedStatus = [int]$signed.Status; signedSubject = $signed.SignerCertificate.Subject; unsignedStatus = [int]$unsigned.Status } | ConvertTo-Json -Compress'], { timeout: 20_000 })
+      '$signed = Get-AuthenticodeSignature -LiteralPath $env:DSH_UPDATE_SIGNED; $unsigned = Get-AuthenticodeSignature -LiteralPath $env:DSH_UPDATE_UNSIGNED; $old = Get-AuthenticodeSignature -LiteralPath $env:DSH_UPDATE_OLD; @{ oldStatus = [int]$old.Status; oldSubject = $old.SignerCertificate.Subject; signedStatus = [int]$signed.Status; signedSubject = $signed.SignerCertificate.Subject; unsignedStatus = [int]$unsigned.Status; unsignedSubject = $unsigned.SignerCertificate.Subject } | ConvertTo-Json -Compress'], { timeout: 20_000 })
     report.authenticodeInputs = JSON.parse(stdout.replace(/^﻿/u, '').trim())
-    assert.equal(report.authenticodeInputs.signedStatus, 0, 'Signed fixture must have a trusted valid Authenticode signature')
-    assert.equal(report.authenticodeInputs.unsignedStatus, 2, 'Unsigned fixture must have NoSignature status')
-    assert.equal(report.authenticodeInputs.oldStatus, report.baselineUnsigned ? 2 : 0,
-      'Baseline must match its reported unsigned or trusted-signed qualification scope')
+    const publisher = process.env.DSH_UPDATE_PUBLISHER
+    const described = (status, subject) => `status ${status}, subject ${subject || 'none'}`
+    // Windows can report Valid for a catalog or other embedded signer. The updater
+    // still rejects that file unless the signer is the packaged publisher.
+    assert.equal(releasePublisherAcceptsSignature(report.authenticodeInputs.signedStatus, report.authenticodeInputs.signedSubject, publisher), true,
+      `Signed fixture must verify as the release publisher (${described(report.authenticodeInputs.signedStatus, report.authenticodeInputs.signedSubject)})`)
+    assert.equal(releasePublisherAcceptsSignature(report.authenticodeInputs.unsignedStatus, report.authenticodeInputs.unsignedSubject, publisher), false,
+      `Unsigned fixture must not verify as the release publisher (${described(report.authenticodeInputs.unsignedStatus, report.authenticodeInputs.unsignedSubject)})`)
+    if (report.baselineUnsigned) {
+      assert.equal(releasePublisherAcceptsSignature(report.authenticodeInputs.oldStatus, report.authenticodeInputs.oldSubject, publisher), false,
+        `Unsigned baseline must not verify as the release publisher (${described(report.authenticodeInputs.oldStatus, report.authenticodeInputs.oldSubject)})`)
+    } else {
+      assert.equal(report.authenticodeInputs.oldStatus, 0, 'Signed baseline must have a trusted valid Authenticode signature')
+    }
   }
   const fixtures = []
   const forbidden = () => { throw new Error('Installer execution, quit and relaunch are forbidden in qualification') }

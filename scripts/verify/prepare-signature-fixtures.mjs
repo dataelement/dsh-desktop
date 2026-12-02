@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { t as listTar } from 'tar'
 import { parse } from 'yaml'
+import { releasePublisherAcceptsSignature } from './authenticode-publisher.mjs'
 
 const require = createRequire(import.meta.url)
 const { computeOperations } = require('electron-updater/out/differentialDownloader/downloadPlanBuilder.js')
@@ -143,9 +144,12 @@ export async function finalizeQualification(evidenceDirectory, identity) {
   assert.equal(result.installerExecuted, false)
   assert.equal(result.preparation?.prepared, true)
   assert.equal(result.preparation?.plan?.supported, true)
-  assert.equal(result.authenticodeInputs?.signedStatus, 0)
-  assert.equal(result.authenticodeInputs?.unsignedStatus, 2)
-  assert.equal(result.authenticodeInputs?.oldStatus, result.baselineUnsigned ? 2 : 0)
+  const publisher = result.preparation?.publisher
+  const signatures = result.authenticodeInputs
+  assert.equal(releasePublisherAcceptsSignature(signatures?.signedStatus, signatures?.signedSubject, publisher), true)
+  assert.equal(releasePublisherAcceptsSignature(signatures?.unsignedStatus, signatures?.unsignedSubject, publisher), false)
+  if (result.baselineUnsigned) assert.equal(releasePublisherAcceptsSignature(signatures?.oldStatus, signatures?.oldSubject, publisher), false)
+  else assert.equal(signatures?.oldStatus, 0)
   for (const name of ['valid-hash-wrong-publisher-rejected-cache-cleared', 'valid-hash-unsigned-rejected-cache-cleared',
     'explicit-retry-after-signature-rejection-ready', 'corrupt-transfer-hash-rejected-cache-cleared',
     'explicit-retry-valid-signature-ready', 'validated-cache-reused', 'multipart-range-reconstruction',
