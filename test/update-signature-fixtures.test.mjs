@@ -20,10 +20,13 @@ beforeEach(async () => {
   signedDirectory = join(root, 'signed')
   unsignedDirectory = join(root, 'unsigned')
   outputDirectory = join(root, 'evidence')
-  original = randomBytes(256 * 1024)
+  // Content-defined chunks move when random bytes change, and the two edits can
+  // collapse into one download range. Constant 32 KiB chunks keep the boundaries.
+  const chunkSize = 32 * 1024
+  original = Buffer.alloc(8 * chunkSize, 1)
   current = Buffer.from(original)
-  current.fill(42, 48 * 1024, 64 * 1024)
-  current.fill(43, 160 * 1024, 176 * 1024)
+  current.fill(2, chunkSize, 2 * chunkSize)
+  current.fill(3, 5 * chunkSize, 6 * chunkSize)
 })
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
