@@ -13,6 +13,7 @@ async function confinedRuntime(resources) {
 }
 
 async function probe(appRoot, resources, fixtures) {
+  console.log('Packaged Office plugin probe starting')
   const host = createRequire(join(appRoot, 'package.json'))
   const load = name => import(pathToFileURL(host.resolve(name)).href)
   const { Context } = await load('@deepseek-ai/cordis')
@@ -30,6 +31,7 @@ async function probe(appRoot, resources, fixtures) {
     fibers.push(await ctx.plugin(await load('@deepseek-ai/dsh-tool-workspace-dependencies'), {
       source: join(resources, 'office-runtime', 'primary-runtime')
     }))
+    console.log('Packaged Office plugins activated')
     const skills = await ctx.skills.list()
     for (const name of ['gov-doc-writing', 'meeting-recap', 'work-report-writer', 'research-writer', 'saas-metrics-coach', 'dataset-health-audit', 'data-viz-gen']) {
       const skill = await ctx.skills.get(name)
@@ -52,6 +54,7 @@ async function probe(appRoot, resources, fixtures) {
       join(fixtures, 'personal-templates'), library,
       personalOfficeRenderer(join(resources, 'office-runtime'), join(resources, 'office-cli.mjs'))
     )
+    console.log('Packaged Office personal template preview starting')
     for (const [mode, fileName] of [['word', 'sample.docx'], ['excel', 'sample.xlsx']]) {
       const original = await require('node:fs/promises').readFile(join(fixtures, fileName))
       const item = await personal.import({ mode, fileName, data: original.toString('base64') })
@@ -85,6 +88,7 @@ async function probe(appRoot, resources, fixtures) {
     const nativeFibers = []
     try {
       for (const plugin of ['@deepseek-ai/dsh-sandbox-local', '@deepseek-ai/dsh-subprocess-local']) nativeFibers.push(await ctx.plugin((await load(plugin)).default))
+      console.log('Packaged Office native Word editor starting')
       const { createDocxWorkflow } = await import(new URL('./lib/docx-workflow.js', entry).href)
       const item = library.entry('government-notice')
       const modes = { state: async () => ({ documentMode: 'word', selectedDocumentTemplate: { id: item.id, revision: item.revision, mode: 'word' } }), record: async () => true }

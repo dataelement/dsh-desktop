@@ -16,13 +16,16 @@ async function verifyOfficeRuntime(resources, executable, smokeScript = path.joi
   const diagnosticsDirectory = process.env.DSH_OFFICE_SMOKE_DIAGNOSTICS_DIR || os.tmpdir()
   await fs.mkdir(diagnosticsDirectory, { recursive: true })
   const scratch = await fs.mkdtemp(path.join(diagnosticsDirectory, 'dsh-office-smoke-'))
-  // Let the CLI report its own 120-second deadline before the process watchdog fires.
+  // Single CLI invocations report their own 120-second deadline before this watchdog.
   const options = { cwd: scratch, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 120_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }
   let stage = 'Python authoring smoke'
   try {
     await execute(python, ['-I', '-B', smokeScript, scratch, metadata], options)
     stage = 'Packaged Office plugin probe'
-    const probe = await execute(executable, [path.join(__dirname, '..', 'office-runtime', 'probe.cjs'), path.join(resources, 'app.asar'), resources, scratch], options)
+    // Two personal previews are each allowed 120s, then three Word editor steps are each
+    // allowed 45s. A 120s watchdog SIGTERM'd this sequence on the slower Intel runner
+    // before either deadline could fail the probe, and the empty stdio buffer hid the stage.
+    const probe = await execute(executable, [path.join(__dirname, '..', 'office-runtime', 'probe.cjs'), path.join(resources, 'app.asar'), resources, scratch], { ...options, timeout: 420_000 })
     if (probe.stdout) process.stdout.write(probe.stdout)
     stage = 'Python dependency check'
     await execute(python, ['-I', '-B', '-m', 'pip', 'check'], options)
