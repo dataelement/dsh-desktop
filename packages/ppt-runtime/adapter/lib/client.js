@@ -38,6 +38,9 @@ button[data-desktop-ppt][data-selected=true]{background:var(--dsw-alias-label-pr
 button[data-desktop-ppt][data-selected=true] .desktop-ppt-icon{transform:translateY(-.5px)}
 button[data-desktop-ppt]:active:not(:disabled){transform:translateY(1px)}
 button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-primary)!important;outline-offset:2px}
+[data-template-fidelity-toggle]{display:inline-flex;flex:none;gap:2px;padding:2px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin)}
+[data-template-fidelity-toggle] button{border:0;background:0 0;color:var(--dsw-alias-label-caption);font:inherit;font-size:11px;padding:3px 9px;border-radius:999px;cursor:pointer}
+[data-template-fidelity-toggle] button[data-selected=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 @media(prefers-reduced-motion:reduce){button[data-desktop-ppt],button[data-desktop-ppt] .desktop-ppt-icon{transition:none}}
 `;
 			document.head.appendChild(tag);
@@ -104,6 +107,8 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 			loading: false,
 			templates: [],
 			selectedId: null,
+			templateFidelity: "brand-shell",
+			pptMasterEnabled: false,
 			engaged: false,
             notice: false,
 			error: ""
@@ -161,11 +166,18 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 					error
 				}));
 			}
+			setTemplateFidelity(sessionId, f) {
+				this.bump(sessionId);
+				this.update(sessionId, c => ({ ...c, templateFidelity: f === "strict-template" ? f : "brand-shell", fidelityTouched: true, engaged: true, error: "" }));
+			}
 			setTemplateState(sessionId, next) {
                 this.update(sessionId, current => ({
                     ...current,
                     templates: next.templates,
                     selectedId: next.templates.some(template => template.id === next.selectedTemplateId) ? next.selectedTemplateId : null,
+                    templateFidelity: next.templateFidelity ?? "brand-shell",
+                    fidelityTouched: false,
+                    pptMasterEnabled: next.pptMasterEnabled === true,
                     activeMode: next.presentationMode ?? current.activeMode,
                     notice: next.templateMigration?.reason ?? null,
                     loading: false,
@@ -280,8 +292,17 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 					} else if (staged.activeMode === "ppt") {
 						await client.call("presentation/mode", { mode: "ppt" });
 					}
+					let fidelityError = "";
+					if (staged.fidelityTouched || staged.templateFidelity === "strict-template") {
+						try {
+							await client.call("template/fidelity", { templateFidelity: staged.templateFidelity === "strict-template" ? "strict-template" : "brand-shell" });
+						} catch (err) {
+							fidelityError = err instanceof Error ? err.message : String(err);
+						}
+					}
 					const next = await client.call("state");
 					this.setTemplateState(sessionId, next);
+					if (fidelityError) this.setError(sessionId, fidelityError);
 					this.clearStaged();
 					this.adopted.add(sessionId);
 					return "applied";
@@ -980,9 +1001,9 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 					ref: templatePanelRef,
 					className: OfficePptHero_module_css_default.templatePanel,
 					"data-office-ppt-template-panel": "",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					children: [(0, react_jsx_runtime.jsxs)("div", {
 						className: OfficePptHero_module_css_default.templateToolbar,
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						children: [(0, react_jsx_runtime.jsx)("div", {
 							className: OfficePptHero_module_css_default.categoryTabs,
 							role: "tablist",
 							"aria-label": t("templates.categories"),
@@ -996,7 +1017,14 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 								},
 								children: t(`templates.category.${item}`)
 							}, item))
-						})
+						}), state.pptMasterEnabled ? (0, react_jsx_runtime.jsx)("div", {
+							"data-template-fidelity-toggle": "", role: "radiogroup", "aria-label": t("templates.fidelity.label"),
+							children: [["brand-shell", "templates.fidelity.brandShell"], ["strict-template", "templates.fidelity.strictTemplate"]].map(([v, k]) => (0, react_jsx_runtime.jsx)("button", {
+								type: "button", role: "radio", "aria-checked": (state.templateFidelity ?? "brand-shell") === v, "data-selected": (state.templateFidelity ?? "brand-shell") === v || void 0,
+								onClick: () => { const p = state.templateFidelity ?? "brand-shell"; if (p !== v) { mode.setTemplateFidelity(sessionId, v); if (client.bound) client.call("template/fidelity", { templateFidelity: v }).catch(e => { mode.setTemplateFidelity(sessionId, p); mode.setError(sessionId, e instanceof Error ? e.message : String(e)); }); } },
+								children: t(k)
+							}, v))
+						}) : null]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						ref: templateViewportRef,
 						className: OfficePptHero_module_css_default.templateViewport,
@@ -1091,6 +1119,9 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 			"templates.loadTimeout": "模板加载超时，请重试",
 			"templates.retry": "重新加载模板",
 			"templates.category.all": "全部",
+			"templates.fidelity.label": "套版模式",
+			"templates.fidelity.brandShell": "智能品牌排版",
+			"templates.fidelity.strictTemplate": "严格原版套用",
 "templates.category.personal": "自定义",
 "personal.deletedSelection": "已选个人模板已被删除，请重新选择。",
 "personal.upload": "上传 PPT 模板",
@@ -1198,6 +1229,9 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 			"templates.loadTimeout": "Template loading timed out. Try again.",
 			"templates.retry": "Reload templates",
 			"templates.category.all": "All",
+			"templates.fidelity.label": "Template mode",
+			"templates.fidelity.brandShell": "Brand layout",
+			"templates.fidelity.strictTemplate": "Strict template",
 "templates.category.personal": "Custom",
 "personal.deletedSelection": "The selected personal template was deleted. Choose another template.",
 "personal.upload": "Upload PPT template",

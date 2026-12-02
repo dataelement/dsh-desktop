@@ -6,6 +6,7 @@ import { runPersonalTemplateImport } from './personal-template-import.js';
 import { loadPptdProject, checkPptdProject, parsePptdProject } from './pptd.js';
 import { renderOfficeTemplatePreview } from './office-template-preview.js';
 import { prepareOfficeFontAccess } from './office-font-access.js';
+import { officePreviewFontOptions } from './office-font-options.js';
 import { extractPersonalTemplateProfile, personalTemplateSourceTheme, validPersonalTemplateProfile, PERSONAL_TEMPLATE_PROFILE_VERSION } from './personal-template-profile.js';
 import { createPersonalTemplateSamples, validPersonalTemplateSamples } from './personal-template-samples.js';
 import { PersonalTemplateUploads, personalTemplateFileName, decodeTemplateBase64 } from './personal-template-upload.js';
@@ -147,11 +148,20 @@ export class PersonalTemplateLibrary {
       catch(error) {await this.uploads.cancel(sessionId,upload.uploadId);throw error;}
     }));
   }
-  async ensureFontAccess() {
-    // One check per host library. Optional denial retains the SDK's font fallbacks.
+  async ensureFontAccess(signal) {
+    // An explicit inventory must not probe an excluded optional Office cache.
+    const configured=officePreviewFontOptions().fontDirectories;
+    if(configured) return {status:'explicit-inventory'};
+    // One bounded permission check per host library; a stalled OS read cannot hold uploads forever.
     const pending=this.fontAccess ??= prepareOfficeFontAccess();
-    try {return await pending;}
-    catch(error) {if(this.fontAccess===pending)this.fontAccess=undefined;throw error;}
+    let abort;
+    try {
+      signal?.throwIfAborted();
+      if(!signal)return await pending;
+      return await Promise.race([pending,new Promise((_,reject)=>{abort=()=>reject(signal.reason);signal.addEventListener('abort',abort,{once:true});})]);
+    }
+    catch(error) {if(!signal?.aborted && this.fontAccess===pending)this.fontAccess=undefined;throw error;}
+    finally {if(abort)signal.removeEventListener('abort',abort);}
   }
   async uploadChunk(sessionId, input) {
     return this.locked(() => this.audit(sessionId, 'upload-personal-template-chunk', () => this.uploads.append(sessionId, input)));
@@ -198,7 +208,7 @@ export class PersonalTemplateLibrary {
       const draftId=progress.draftId;
       if((await lstat(upload.file)).size!==upload.record.size)throw new Error('请完成文件上传后再处理模板');
       try {
-        await this.ensureFontAccess();
+        await this.ensureFontAccess(progress.controller.signal);
         progress.controller.signal.throwIfAborted();
         const result=await runPersonalTemplateImport({root:this.store.root,sessionId,uploadId,draftId,maxSlides:this.maxSlides}, update=>{
           progress.total=update.total;
@@ -272,7 +282,7 @@ export class PersonalTemplateLibrary {
           const previewMetadata = await renderOfficeTemplatePreview(parsed,directory,PREVIEW_LONG_EDGE,this.maxSlides,progress ? async ({page,path:imagePath}) => {
             const thumbnail=await sharp(imagePath).resize({width:240,height:240,fit:'inside',withoutEnlargement:true}).png().toBuffer();
             progress({total:converted.slideCount,page:{page,preview:`data:image/png;base64,${thumbnail.toString('base64')}`}});
-          } : undefined, signal);
+          } : undefined, signal, process.env.DSH_PPT_NATIVE_TEMPLATE === '1' ? bytes : undefined);
           signal?.throwIfAborted();
           const previewPage = async page => readFile(path.join(previewDirectory, 'pages', `page-${page}.png`));
           const uniquePages=templateSamples.representativePages;

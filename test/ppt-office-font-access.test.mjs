@@ -11,12 +11,12 @@ const {prepareOfficeFontAccess}=await vi.importActual('../packages/ppt-runtime/c
 const {PersonalTemplateLibrary}=await import('../packages/ppt-runtime/core/lib/personal-templates.js');
 let root,library,audits;
 beforeEach(async()=>{
-  vi.resetAllMocks();root=await mkdtemp(path.join(os.tmpdir(),'ppt-font-access-'));audits=[];
+  vi.resetAllMocks();vi.stubEnv('DSH_PPT_FONT_DIRECTORIES','');root=await mkdtemp(path.join(os.tmpdir(),'ppt-font-access-'));audits=[];
   library=new PersonalTemplateLibrary({root,appendAudit:async(_session,event)=>audits.push(event)});
   mocks.access.mockResolvedValue({status:'ready'});
   mocks.import.mockImplementation(async job=>({draftId:job.draftId,template:{}}));
 });
-afterEach(async()=>{await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});});
 
 it('opens only the optional Office font-cache directory and releases the descriptor',async()=>{
   const close=vi.fn().mockResolvedValue(),read=vi.fn().mockResolvedValue(null),openDirectory=vi.fn().mockResolvedValue({read,close});
@@ -93,6 +93,14 @@ it('honors cancellation during an access check before starting the import proces
   const outcome=preparing.catch(error=>error);
   await vi.waitFor(()=>expect(mocks.access).toHaveBeenCalledTimes(1));
   const cancelled=library.cancelUpload('owner',upload.uploadId);
-  release({status:'ready'});await cancelled;expect((await outcome).name).toBe('AbortError');
+  await cancelled;expect((await outcome).name).toBe('AbortError');release({status:'ready'});
   expect(mocks.import).toHaveBeenCalledTimes(0);expect(await readdir(path.join(root,'personal-templates/uploads'))).toEqual([]);
+});
+
+it('bounds a stalled optional font directory probe instead of holding upload forever',async()=>{
+  await expect(prepareOfficeFontAccess({platform:'darwin',timeoutMs:10,openDirectory:()=>new Promise(()=>{})})).rejects.toThrow(/访问超时/);
+});
+it('does not probe the excluded Office cache when an explicit font inventory is selected',async()=>{
+  vi.stubEnv('DSH_PPT_FONT_DIRECTORIES',JSON.stringify(['/System/Library/Fonts']));
+  await library.uploadStart('owner',{fileName:'explicit.pptx',size:4});expect(mocks.access).not.toHaveBeenCalled();
 });

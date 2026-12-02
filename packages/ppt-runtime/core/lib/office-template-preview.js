@@ -2,7 +2,7 @@ import { createConverterFactory } from '@deepseek-ai/libreoffice-kit';
 import { mkdir, writeFile, copyFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { renderPptdProject } from './pptd.js';
-import { templateOfficeFontOptions } from './office-font-options.js';
+import { officePreviewFontOptions } from './office-font-options.js';
 import { createOfficePreviewBatches } from './office-preview-batches.js';
 
 const MAX_PREVIEW_BYTES = 128 * 1024 * 1024;
@@ -10,13 +10,13 @@ const MAX_PREVIEW_BYTES = 128 * 1024 * 1024;
  * draft directory and holds the library's policy/audit lock. Two bounded slots
  * overlap the next small PDF export with the current PDF's per-page raster notifications.
  */
-export async function renderOfficeTemplatePreview(project, directory, longEdge, maxPages, onPage, signal) {
+export async function renderOfficeTemplatePreview(project, directory, longEdge, maxPages, onPage, signal, originalBytes) {
   signal?.throwIfAborted();
   if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 200
     || !Number.isFinite(longEdge) || longEdge < 1 || !project.pages.length || project.pages.length > maxPages)
     throw new Error('Office template preview exceeds its page budget');
   const started = Date.now();
-  const deck = await renderPptdProject(project);
+  const deck = originalBytes === undefined ? await renderPptdProject(project) : { bytes: originalBytes };
   signal?.throwIfAborted();
   const timings = { exportMs: Date.now() - started, officeMs: 0, rasterMs: 0, firstPageMs: 0, totalMs: 0 };
   await writeFile(path.join(directory, 'preview-deck.pptx'), deck.bytes, { flag: 'wx', mode: 0o600 });
@@ -26,7 +26,7 @@ export async function renderOfficeTemplatePreview(project, directory, longEdge, 
   const missingFonts = new Set();
   let pdfBytes = 0, pending;
   const factory = await createConverterFactory({ timeoutMs: 120000,
-    maxInputBytes: MAX_PREVIEW_BYTES, maxOutputBytes: MAX_PREVIEW_BYTES, ...templateOfficeFontOptions });
+    maxInputBytes: MAX_PREVIEW_BYTES, maxOutputBytes: MAX_PREVIEW_BYTES, ...officePreviewFontOptions() });
   try {
     signal?.throwIfAborted();
     const office = await factory.create(), raster = await factory.create();

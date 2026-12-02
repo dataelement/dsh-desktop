@@ -7,6 +7,7 @@ import sharp from 'sharp'
 import { transform } from 'esbuild'
 import { replaceInstalledPackages } from './ppt-package-projection.mjs'
 import { runCli } from '../../packages/ppt-runtime/core/lib/bin.js'
+import { readBundledNativeTemplate } from '../../packages/ppt-runtime/core/lib/ppt-master-tools.js'
 
 async function runCliCommand(args) {
   let stdout = ''
@@ -25,6 +26,9 @@ async function runCliCommand(args) {
 const root = path.resolve('packages/ppt-runtime')
 const templateRoot = path.resolve(process.env.DSH_PPT_TEMPLATE_OUTPUT ?? '.build/ppt-runtime/templates')
 const outputRoot = path.resolve('.build/ppt-runtime/packages')
+const native = await readBundledNativeTemplate()
+const nativeTemplate = { id: 'dsh-work-curated-nordic-operating-report', sourceSha256: native.profile.sourceSha256,
+  slideCount: native.profile.slideCount, coveredSourceSlides: native.card.pages.map(page => page.source_slide) }
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-ppt-build-'))
 const specs = []
 for (const category of await fs.readdir(templateRoot)) {
@@ -39,6 +43,7 @@ const fullPreviews = {}
 const previews = {}
 const previewFiles = {}
 const generatedPages = new Map()
+const compiledNativePptx = new Map()
 const checks = []
 
 try {
@@ -51,6 +56,14 @@ try {
     const check = JSON.parse(stdout)
     if (check.errorCount) throw Error(definition.id + ': ' + stdout)
     checks.push({ id: definition.id, ...check })
+
+    if (definition.id !== 'dsh-work-curated-nordic-operating-report') {
+      const nativePptxDir = path.join(scratch, 'native-templates')
+      await fs.mkdir(nativePptxDir, { recursive: true })
+      const nativePptxPath = path.join(nativePptxDir, `${definition.id}.pptx`)
+      await runCliCommand(['render', path.join(directory, 'source'), '-o', nativePptxPath])
+      compiledNativePptx.set(definition.id, nativePptxPath)
+    }
 
     const pngDirectory = path.join(scratch, 'screenshots', definition.id)
     await runCliCommand(['screenshot', path.join(directory, 'source'), '-o', pngDirectory, '--scale', '1.3333333333', '--json'])
@@ -123,6 +136,11 @@ try {
         })
         await fs.cp(generatedPages.get(definition.id), path.join(target, 'pages'), { recursive: true })
       }
+      const nativeDir = path.join(stage, 'native-templates')
+      await fs.mkdir(nativeDir, { recursive: true })
+      for (const [templateId, pptxPath] of compiledNativePptx.entries()) {
+        await fs.copyFile(pptxPath, path.join(nativeDir, `${templateId}.pptx`))
+      }
     }
 
     packageStages.push({ packageName, source: stage })
@@ -136,6 +154,7 @@ try {
 
   const manifest = {
     packages,
+    nativeTemplates: [nativeTemplate],
     checks: checks.map(check => ({ id: check.id, pages: check.pageCount, errors: check.errorCount, warnings: check.warningCount }))
   }
   await fs.writeFile(path.join(outputRoot, 'build.json'), JSON.stringify(manifest, null, 2) + '\n')

@@ -102,6 +102,7 @@
   "files": [
     "lib",
     "skills",
+    "native-templates",
     "vendor",
     "cordis.patch.yml",
     "LICENSE",
