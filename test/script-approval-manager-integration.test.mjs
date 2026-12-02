@@ -32,7 +32,8 @@ it('retries a real generation install through PluginManager with its exact pendi
   }))
   await writeFile(join(source, 'cordis.patch.yml'), '[]\n')
   await writeFile(join(source, 'postinstall.cjs'), "require('node:fs').appendFileSync(process.env.DSH_SCRIPT_WITNESS, 'ran\\n')")
-  execFileSync(process.execPath, [pnpm, 'pack', '--out', archive], { cwd: source, encoding: 'utf8' })
+  const pack = () => execFileSync(process.execPath, [pnpm, 'pack', '--out', archive], { cwd: source, encoding: 'utf8' })
+  pack()
   const stages = []
   const backend = createGenerationPackageBackend({
     dshHome: home, profile, nodeExecutablePath: process.execPath, pnpmEntryPath: pnpm,
@@ -78,4 +79,29 @@ it('retries a real generation install through PluginManager with its exact pendi
   expect(generationBuildApprovals(stages[2].yaml)).toEqual([key])
   expect(stages.every(stage => dirname(stage.cwd) === registryLayout(home).staging)).toBe(true)
   expect(installBackend).toHaveBeenCalledTimes(3)
+
+  await rm(witness)
+  const otherArchive = join(home, 'other-origin.tgz')
+  await writeFile(otherArchive, await readFile(archive))
+  const installArchive = spec => backend.install({ kind: 'tarball', spec })
+  const ignoredKey = result => {
+    const { exitCode, output } = result.packageResult
+    expect(exitCode, output).toBe(1)
+    const identity = output.match(/dsh-workbench-script-acceptance@file:source\/[a-f0-9]{64}\.tgz/u)?.[0]
+    expect(identity, output).toBeDefined()
+    expect(identity).not.toBe(key)
+    return identity
+  }
+  const otherKey = ignoredKey(await installArchive(otherArchive))
+  await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
+  await writeFile(join(source, 'changed.txt'), 'different bytes')
+  pack()
+  const changedKey = ignoredKey(await installArchive(archive))
+  expect(changedKey).not.toBe(otherKey)
+  await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
+  await writeFile(join(dir, 'pnpm-workspace.yaml'), 'allowBuilds:\n  ' + JSON.stringify(changedKey) + ': false\n')
+  const refused = await installArchive(archive)
+  expect(refused.packageResult.exitCode, refused.packageResult.output).toBe(0)
+  refused.commit()
+  await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
 }, 30000)

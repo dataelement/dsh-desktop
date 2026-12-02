@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { approveBuilds, recordPendingBuilds } from '../node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/build-approval.js'
 import {
   generationBuildApprovals,
   installGeneration,
@@ -13,9 +12,8 @@ import {
 import { listGenerations, registryLayout } from '../packages/dsh-desktop-market-installer/generations/registry'
 
 /**
- * Promotion and hoist cases use stubbed installs. Workspace isolation and exact
- * archive script consent also exercise the pinned pnpm with real local packages;
- * packaged Windows acceptance remains covered by the native smoke workflow.
+ * Promotion and hoist cases use stubbed installs. Workspace isolation also
+ * exercises the pinned pnpm with a real local package.
  */
 describe('the generation installer', () => {
   const homes: string[] = []
@@ -146,67 +144,6 @@ nested:
   native: false
 `)).toEqual([directory, archive])
   })
-
-  it('round-trips exact archive script consent through Profile and real pnpm 10.34.5', async () => {
-    const home = await freshHome()
-    const source = join(home, 'fixture')
-    const profileName = 'script-approval'
-    const profile = join(home, 'profiles', profileName)
-    const archive = join(home, 'fixture.tgz')
-    const witness = join(home, 'lifecycle-witness')
-    const pnpm = join(import.meta.dirname, '..', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
-    expect(execFileSync(process.execPath, [pnpm, '--version'], { encoding: 'utf8' }).trim()).toBe('10.34.5')
-    await mkdir(source, { recursive: true })
-    await mkdir(profile, { recursive: true })
-    await writeFile(join(source, 'package.json'), JSON.stringify({
-      name: 'dsh-script-consent-fixture', version: '1.0.0',
-      scripts: { postinstall: 'node postinstall.cjs' }
-    }))
-    const pack = () => execFileSync(process.execPath, [pnpm, 'pack', '--out', archive], { cwd: source, encoding: 'utf8' })
-    await writeFile(join(source, 'postinstall.cjs'), "require('node:fs').appendFileSync(process.env.DSH_SCRIPT_WITNESS, 'ran\\n')")
-    pack()
-    const install = (pluginSpec = archive) => installGeneration({
-      dshHome: home, profile: profileName, pluginSpec, expectedPluginName: 'dsh-script-consent-fixture',
-      nodeExecutablePath: process.execPath, pnpmEntryPath: pnpm, strictDepBuilds: true,
-      environment: { ...process.env, DSH_SCRIPT_WITNESS: witness }
-    })
-    const first = await install()
-    expect(first.ok).toBe(false)
-    const identity = first.detail?.match(/dsh-script-consent-fixture@file:source\/[a-f0-9]{64}\.tgz/u)?.[0]
-    expect(identity).toBeDefined()
-    await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
-    const workspace = join(profile, 'pnpm-workspace.yaml')
-    // Use the manager's actual pending/approval serialization, including flow YAML.
-    const pending = await recordPendingBuilds(profile, first.detail ?? '')
-    expect(pending).toEqual([identity])
-    await approveBuilds(profile, pending)
-    expect(generationBuildApprovals(await readFile(workspace, 'utf8'))).toEqual([identity])
-    const approved = await install()
-    expect(approved, approved.detail).toMatchObject({ ok: true })
-    expect(await readFile(witness, 'utf8')).toBe('ran\n')
-    await rm(witness)
-    // Identical bytes at another origin cannot borrow this source's consent.
-    const otherArchive = join(home, 'other-origin.tgz')
-    await writeFile(otherArchive, await readFile(archive))
-    const otherOrigin = await install(otherArchive)
-    expect(otherOrigin.ok).toBe(false)
-    expect(otherOrigin.detail).not.toContain(identity)
-    await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
-    // Same name/version and origin, different bytes must request new consent.
-    await writeFile(join(source, 'changed.txt'), 'different bytes')
-    pack()
-    const changed = await install()
-    expect(changed.ok).toBe(false)
-    expect(changed.detail).not.toContain(identity)
-    await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
-    const changedIdentity = changed.detail?.match(/dsh-script-consent-fixture@file:source\/[a-f0-9]{64}\.tgz/u)?.[0]
-    expect(changedIdentity).toBeDefined()
-    await writeFile(workspace, 'allowBuilds:\n  "' + changedIdentity + '": false\n')
-    const refused = await install()
-    // An explicit refusal permits installation, but never its lifecycle script.
-    expect(refused, refused.detail).toMatchObject({ ok: true })
-    await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
-  }, 30000)
 
   it('copies a linked archive before hashing and installing, isolating later source edits', async () => {
     const home = await freshHome()
