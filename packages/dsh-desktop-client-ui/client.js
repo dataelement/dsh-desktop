@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
 
     const React = require('react')
-    const { BrandWordmark, MenuItemButton, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { BrandWordmark, MenuItemButton, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
 
     // Small presentation-only primitives shared by PPT and native Office templates.

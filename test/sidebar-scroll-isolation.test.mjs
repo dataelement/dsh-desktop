@@ -8,7 +8,8 @@ const workspace = await readFile('node_modules/@deepseek-ai/dsh-client-ui-worksp
 
 function createScrollHandoff(source) {
   const start = source.indexOf('function createScrollHandoff()')
-  const end = source.indexOf('const css=', start)
+  // alpha.3 registers CSS factories after the module instead of an inline css constant.
+  const end = source.indexOf('var SidebarRoot_module_css_default=', start)
   expect(start).toBeGreaterThan(-1)
   expect(end).toBeGreaterThan(start)
   return vm.runInNewContext(`${source.slice(start, end)}\ncreateScrollHandoff()`)

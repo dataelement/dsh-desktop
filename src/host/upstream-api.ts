@@ -1,5 +1,11 @@
 /** Version-sensitive Harness calls used by the desktop host. */
 import type { Context } from '@deepseek-ai/cordis'
+import { acceptsDesktopCookie } from './authentication-provider'
+import type { QuitInspectionHost } from './quit-inspection'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-jobs'
+import type {} from '@deepseek-ai/dsh-workspace'
+export { StartupError } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import { SAFE_MODE_PROFILE } from '../shared/safe-mode-profile'
 import { readInstallationPlugins } from './installation-plugins'
@@ -7,7 +13,7 @@ import { readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { SessionId, type SessionId as SessionIdentity } from '@deepseek-ai/dsh-session/types'
 
-/** Keep the patched 0.2.2-rc.5 resolved-profile extension at the upstream boundary. */
+/** Keep the patched 0.2.3-alpha.3 resolved-profile extension at the upstream boundary. */
 export function runHostProfile(
   runtimeDir: string,
   options: Omit<Parameters<typeof runProfile>[0], 'resolvedProfile'>,
@@ -20,6 +26,26 @@ export function runHostProfile(
       installationPlugins: readInstallationPlugins(runtimeDir, options.profile === SAFE_MODE_PROFILE)
     }
   })
+}
+
+/** Register the private credential with Authentication and collect owner boot data. */
+export async function authenticateDesktopHost(ctx: Context, secret: string): Promise<readonly unknown[]> {
+  await ctx.plugin({
+    name: 'desktop-parent-authentication',
+    inject: ['connection', 'connection.authentication'],
+    apply(scope: Context) {
+      const peer = scope.connection.createPeer({ principal: { kind: 'owner' } })
+      scope.connection.authentication.register({
+        authenticate(request) {
+          const cookie = request.headers instanceof Headers ? request.headers.get('cookie') : request.headers.cookie
+          return acceptsDesktopCookie(cookie, secret) ? peer : undefined
+        }
+      })
+    }
+  }).await()
+  const admission = ctx.connection.authentication.authenticate({ headers: { cookie: `dsh-desktop-session=${secret}` } })
+  if ('rejection' in admission) throw new Error('Desktop authentication provider did not accept its startup credential')
+  return ctx.webServer.collectIndexInjections(admission.peer)
 }
 
 /** The profile context methods this host uses for operation diagnostics. */
@@ -65,5 +91,15 @@ export function pluginOperationHost(ctx: Context): PluginOperationHost {
     effect(execute) {
       ctx.effect(execute)
     }
+  }
+}
+
+/** Read current runtime work without loading persisted sessions. */
+export function quitInspectionHost(ctx: Context): QuitInspectionHost {
+  return {
+    loadedAgents: () => ctx.get('agents')?.list(),
+    jobs: sessionId => ctx.get('jobs')?.list(sessionId === undefined ? undefined : SessionId(sessionId)),
+    activity: sessionId => ctx.waterfall('workspace/session-activity', { sessionId: SessionId(sessionId) }, () => Promise.resolve([])),
+    onDispose(dispose) { ctx.effect(() => dispose) }
   }
 }

@@ -26,7 +26,7 @@ describe('Desktop host plugin control in Plugins settings', () => {
         register(options) { registrations.push(options) }
       }
     })
-    expect(registrations).toContainEqual(expect.objectContaining({ name: 'settings.plugins.tab', id: 'desktop-host-plugins' }))
-    expect(registrations.some(entry => entry.name === 'settings.plugins.tab' && entry.id === 'desktop-market-management')).toBe(marketComposed)
+    expect(registrations).toContainEqual(expect.objectContaining({ name: 'plugins.tab', id: 'desktop-host-plugins' }))
+    expect(registrations.some(entry => entry.name === 'plugins.tab' && entry.id === 'desktop-market-management')).toBe(marketComposed)
   })
 })

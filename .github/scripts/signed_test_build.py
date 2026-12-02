@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -46,6 +47,27 @@ def installer_paths(directory: Path, target: str, prefix: str = "dsh-desktop") -
         if not file.is_file() or file.stat().st_size == 0:
             raise ValueError(f"Missing or empty signed installer: {file.name}")
     return installers
+
+
+def runtime_paths(directory: Path, target: str, version: str, prefix: str = "dsh-desktop") -> list[tuple[str, Path]]:
+    prefix = artifact_prefix(prefix)
+    targets = [("macOS Apple Silicon", "mac-arm64", "darwin", "arm64"),
+               ("macOS Intel", "mac-x64", "darwin", "x64")] if target in ("all", "macos") else []
+    if target in ("all", "windows"):
+        targets.append(("Windows x64", "windows-x64", "win32", "x64"))
+    sidecars = []
+    for label, suffix, platform, arch in targets:
+        file = directory / f"{prefix}-{suffix}.runtime.json"
+        if not file.is_file() or file.stat().st_size == 0:
+            raise ValueError(f"Missing or empty signed runtime sidecar: {file.name}")
+        manifest = json.loads(file.read_text(encoding="utf-8"))
+        if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1
+                or manifest.get("release") != version or manifest.get("stage") != "signed"
+                or manifest.get("platform") != platform or manifest.get("arch") != arch
+                or not isinstance(manifest.get("files"), list) or not isinstance(manifest.get("packages"), list)):
+            raise ValueError(f"Runtime sidecar does not describe selected signed release: {file.name}")
+        sidecars.append((f"{label} 运行时清单", file))
+    return sidecars
 
 
 def test_prefix(version: str, run_id: str) -> str:
@@ -182,6 +204,7 @@ def main() -> None:
     if not token or not webhook:
         raise ValueError("ModelScope token and Feishu webhook are required for signed test builds")
     installers = installer_paths(args.directory, args.target, args.artifact_prefix)
+    sidecars = runtime_paths(args.directory, args.target, args.version, args.artifact_prefix)
     repository_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
     changes = build_test_changes(repository_url)
     changes_file = args.directory / "test-changes.md"
@@ -190,7 +213,7 @@ def main() -> None:
     from modelscope.hub.api import HubApi
 
     api = HubApi()
-    for _, file in [*installers, ("提测说明", changes_file)]:
+    for _, file in [*installers, *sidecars, ("提测说明", changes_file)]:
         url = download_url(repo_id, prefix, file.name)
         api.upload_file(
             repo_id=repo_id,
@@ -200,9 +223,9 @@ def main() -> None:
             token=token,
         )
         verify_download(url, file.stat().st_size)
-        print(f"Verified signed test installer: {file.name}")
+        print(f"Verified signed test asset: {file.name}")
     run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{args.run_id}"
-    notes = build_notification(args.version, installers, repo_id, prefix, run_url, summarize_test_changes(changes), args.product_name)
+    notes = build_notification(args.version, [*installers, *sidecars], repo_id, prefix, run_url, summarize_test_changes(changes), args.product_name)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as stream:

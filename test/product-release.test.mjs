@@ -13,7 +13,13 @@ const invalidPrefixes = ['', '../other', 'foo/bar', 'foo\\bar', 'https://user:pa
 async function fixture(directory, prefix) {
   const entries = []
   for (const name of releaseAssetNames(prefix).filter(name => !name.endsWith('.yml'))) {
-    const content = Buffer.from(name.endsWith('.exe') ? 'MZ-fixture' : name.endsWith('.zip') ? 'PK-fixture' : name.endsWith('.dmg') ? 'koly' : 'blockmap')
+    const content = name.endsWith('.runtime.json')
+      ? Buffer.from(JSON.stringify({
+        schemaVersion: 1, stage: 'signed', release: '1.2.3',
+        platform: name.includes('-windows-') ? 'win32' : 'darwin', arch: name.includes('-arm64.') ? 'arm64' : 'x64',
+        requirementsSha256: 'a'.repeat(64), files: [], packages: [], requiredPayloads: []
+      }))
+      : Buffer.from(name.endsWith('.exe') ? 'MZ-fixture' : name.endsWith('.zip') ? 'PK-fixture' : name.endsWith('.dmg') ? 'koly' : 'blockmap')
     await writeFile(path.join(directory, name), content)
     entries.push({ url: name, size: content.length, sha512: createHash('sha512').update(content).digest('base64') })
   }
@@ -27,7 +33,8 @@ describe('generic release product API', () => {
     expect(releaseAssetNames()).toEqual([
       'dsh-desktop-mac-arm64.dmg', 'dsh-desktop-mac-arm64.zip', 'dsh-desktop-mac-arm64.zip.blockmap',
       'dsh-desktop-mac-x64.dmg', 'dsh-desktop-mac-x64.zip', 'dsh-desktop-mac-x64.zip.blockmap',
-      'dsh-desktop-windows-x64-setup.exe', 'dsh-desktop-windows-x64-setup.exe.blockmap', 'latest-mac.yml', 'latest.yml'
+      'dsh-desktop-windows-x64-setup.exe', 'dsh-desktop-windows-x64-setup.exe.blockmap', 'latest-mac.yml', 'latest.yml',
+      'dsh-desktop-mac-arm64.runtime.json', 'dsh-desktop-mac-x64.runtime.json', 'dsh-desktop-windows-x64.runtime.json'
     ])
     expect(releaseAssetNames('example-desktop-2')[0]).toBe('example-desktop-2-mac-arm64.dmg')
     for (const prefix of invalidPrefixes) expect(() => releaseAssetNames(prefix), JSON.stringify(prefix)).toThrow('prefix')
@@ -41,7 +48,7 @@ describe('generic release product API', () => {
       await fixture(root, options.artifactPrefix)
       await expect(verifyReleaseAssets(root, '1.2.3', options)).resolves.toBeUndefined()
       await expect(verifyReleaseAssets(root, '1.2.3', { minimumBytes })).rejects.toThrow('dsh-desktop-mac-arm64.dmg')
-      await expect(verifyReleaseAssets(root, '1.2.4', options)).rejects.toThrow('does not describe release')
+      await expect(verifyReleaseAssets(root, '1.2.4', options)).rejects.toThrow('does not describe')
       await expect(verifyReleaseAssets(root, '1.2.3', { artifactPrefix: options.artifactPrefix })).rejects.toThrow('unexpectedly small')
       const feed = path.join(root, 'latest-mac.yml')
       for (const mutation of [entry => { entry.url = '../outside.zip' }, entry => { entry.sha512 = 'wrong' }, entry => { entry.size++ }]) {
@@ -113,7 +120,7 @@ describe('generic release product API', () => {
 
   it('uses branded Python installers without weakening download or notification failure gates', () => {
     const output = execFileSync('python3', ['-c', String.raw`
-import sys, os, tempfile, types
+import sys, os, tempfile, types, json
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 sys.path.insert(0, '.github/scripts')
@@ -132,6 +139,7 @@ with tempfile.TemporaryDirectory() as work:
         for _, name in names: (root / name.replace('dsh-desktop', 'sample-desktop')).write_bytes(b'fixture')
     for target, count in [('all', 3), ('macos', 2), ('windows', 1)]:
         assert len(build.installer_paths(root, target, 'sample-desktop')) == count
+    (root / 'sample-desktop-windows-x64.runtime.json').write_text(json.dumps(dict(schemaVersion=1, stage='signed', release='1.2.3-test.1', platform='win32', arch='x64', files=[], packages=[])))
     events = []
     api = MagicMock()
     api.upload_file.side_effect = lambda **kw: events.append(('upload', kw['path_in_repo']))
@@ -141,7 +149,8 @@ with tempfile.TemporaryDirectory() as work:
     environment = dict(MODELSCOPE_REPO_ID='example/desktop', MODELSCOPE_TOKEN='fixture', FEISHU_RELEASE_WEBHOOK='fixture', GITHUB_SERVER_URL='https://github.com', GITHUB_REPOSITORY='example/desktop')
     with patch.dict(sys.modules, {'modelscope': types.ModuleType('modelscope'), 'modelscope.hub': types.ModuleType('modelscope.hub'), 'modelscope.hub.api': sdk}), patch.dict(os.environ, environment), patch.object(sys, 'argv', argv), patch.object(build, 'build_test_changes', return_value='fixture commit evidence') as evidence, patch.object(build, 'summarize_test_changes', return_value='fixture summary'), patch.object(build, 'verify_download', side_effect=lambda *a: events.append(('verify', a))) as verify, patch.object(build, 'send_feishu_notification', side_effect=lambda *a, **kw: events.append(('notify', a))) as notify:
         build.main()
-        assert [e[0] for e in events] == ['upload', 'verify', 'upload', 'verify', 'notify']
+        assert [e[0] for e in events] == ['upload', 'verify', 'upload', 'verify', 'upload', 'verify', 'notify']
+        assert events[2][1].endswith('/sample-desktop-windows-x64.runtime.json')
         assert events[0][1].endswith('/sample-desktop-windows-x64-setup.exe')
         assert 'Sample Desktop 1.2.3-test.1' in notify.call_args.args[2]
         assert 'https://github.com/example/desktop/actions/runs/42' in notify.call_args.args[2]

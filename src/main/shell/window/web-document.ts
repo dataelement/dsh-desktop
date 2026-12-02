@@ -90,16 +90,6 @@ export async function removeLegacyHostCookies(cookies: HostCookieStore, url: str
   }
 }
 
-/** Exchange the Host launch URL for the cookie the shell keeps out of the page. */
-export async function authenticateWebHost(url: string): Promise<string> {
-  const response = await fetch(url, { redirect: 'manual' })
-  const cookie = response.headers.get('set-cookie')
-  await response.body?.cancel()
-  if (response.status !== 303 || cookie === null) throw new Error('Desktop Host authentication failed')
-  const end = cookie.indexOf(';')
-  return end < 0 ? cookie : cookie.slice(0, end)
-}
-
 /**
  * Forward an application-origin request to its authenticated Host.
  * Plugin bundles are `no-store`: the Host marks them immutable under a revision that changes every launch.

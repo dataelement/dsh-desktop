@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { DesktopStorageManager } from '../profile/desktop-storage'
 import { prepareDesktopProfileForHost } from './profile-startup'
 import { ShellProfileMaintenance } from './profile-maintenance'
@@ -57,6 +57,7 @@ import { ENTERPRISE_URL, aboutUsesPage, buildDarwinDesktopMenu, buildWindowsAppl
 import { installDesktopShortcuts, type DesktopShortcutController } from './keyboard'
 import { installDesktopFileDrag } from './file-drag'
 import { runQuitSteps } from './quit-steps'
+import { DesktopQuitConfirmation } from './quit-confirmation'
 import { SidebarBrowserGuests } from '../sidebar-browser'
 import { SIDEBAR_BROWSER_IPC } from '../../shared/sidebar-browser'
 import { officeLaunchPaths, resolvePrimaryRuntime } from './office-launch'
@@ -95,7 +96,7 @@ import { runSafeModeManager } from './safe-mode-manager'
 import { DESKTOP_IPC, PLATFORM_IPC, SCHEME, assertDesktopSender } from './window/ipc'
 import { DesktopPlatformView, platformBounds } from './window/platform-view'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, WindowStateManager } from './window/window-state'
-import { authenticateWebHost, dispatchAppDocument, removeLegacyHostCookies } from './window/web-document'
+import { dispatchAppDocument, removeLegacyHostCookies } from './window/web-document'
 import { desktopFileUrl } from '../desktop-navigation'
 import {
   applyPersistedGpuFallback,
@@ -168,6 +169,8 @@ let readGpuExitContext: () => GpuExitContext = () => emptyGpuExitContext()
 let reportStartupFailure: (error: unknown) => void = () => {}
 
 let quitting = false
+let skipQuitConfirmation = false
+let sessionEnding = false
 let pageRecovery: PageRecovery | undefined
 let windowState: WindowStateManager | undefined
 let windowsTray: Tray | undefined
@@ -288,11 +291,13 @@ function officeEnvironment(primaryRuntime: string): Record<string, string> {
 }
 
 function restartInSafeMode(): void {
+  skipQuitConfirmation = true
   app.relaunch({ args: relaunchArguments(clearNativeLocaleAttempt(process.argv)) })
   app.quit()
 }
 
 function exitSafeMode(): void {
+  skipQuitConfirmation = true
   delete process.env.DSH_DESKTOP_SAFE_MODE
   app.relaunch({ args: normalRelaunchArguments(clearNativeLocaleAttempt(process.argv)) })
   app.quit()
@@ -671,6 +676,7 @@ async function main(): Promise<void> {
     showMessageBox: options => window.isDestroyed() ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options),
     flushDiagnostics: async () => { await activeOperationJournal?.drain(500) },
     relaunch: () => {
+      skipQuitConfirmation = true
       crashUpload.markCleanExit()
       app.relaunch({ args: clearNativeLocaleAttempt(process.argv).slice(1) })
     },
@@ -683,7 +689,10 @@ async function main(): Promise<void> {
   })
   readGpuExitContext = () => stability.processRecovery.exitContext
   stability.attachProcessWatch(app)
+  if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
+  window.on('query-session-end', () => { sessionEnding = true })
   window.on('session-end', () => {
+    sessionEnding = true
     crashUpload.markCleanExit()
     windowState?.flushSync()
   })
@@ -874,14 +883,15 @@ async function main(): Promise<void> {
           cancel()
         }
         if (!owner.isDestroyed()) owner.on('closed', onClose)
-        app.on('before-quit', onQuit)
+        app.on('will-quit', onQuit)
         return () => {
           if (recoveryReceiver === receiver) recoveryReceiver = undefined
           if (!owner.isDestroyed()) owner.removeListener('closed', onClose)
-          app.removeListener('before-quit', onQuit)
+          app.removeListener('will-quit', onQuit)
         }
       },
       relaunch: () => {
+        skipQuitConfirmation = true
         app.relaunch({ args: normalRelaunchArguments(clearNativeLocaleAttempt(process.argv)) })
         app.quit()
       },
@@ -994,7 +1004,7 @@ async function main(): Promise<void> {
         const generation = bootSession.capture()
         const ready = await host.start()
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
-        const cookie = await authenticateWebHost(ready.url)
+        const cookie = await host.readyCookie()
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         bootSession.publish(generation, { url: ready.url, injections: ready.injections, cookie })
@@ -1119,6 +1129,7 @@ async function main(): Promise<void> {
           })
         },
         restart: () => {
+          skipQuitConfirmation = true
           app.relaunch({ args: nativeLocaleRelaunchArguments(process.argv, locale) })
           app.quit()
         }
@@ -1486,27 +1497,47 @@ async function main(): Promise<void> {
   })
   focusExistingInstance = showMainWindow
   app.on('activate', () => { showMainWindow() })
+  const createQuitConfirmation = (): DesktopQuitConfirmation => new DesktopQuitConfirmation({
+    locale: () => menuLocale,
+    inspect: () => {
+      if (desktopHost === undefined && backend.state.phase !== 'starting') return undefined
+      if (backend.state.phase !== 'ready' || desktopHost === undefined) {
+        return Promise.reject(new Error('Desktop Host task status is unavailable'))
+      }
+      return desktopHost.inspectQuit()
+    },
+    show: options => window.isDestroyed() ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options),
+    focus: showMainWindow
+  })
+  let quitConfirmation = createQuitConfirmation()
+  let quitCleanupComplete = false
+  let installingUpdate = false
   let hostReady = false
   if (app.isPackaged) {
     startUpdateManager({
       canCheckAutomatically: () => hostReady && !quitting && !safeMode,
       prepareToInstall: async () => {
         crashUpload.markCleanExit()
+        quitConfirmation.dispose()
         quitting = true
         await backend.stop()
         const bundle = appBundlePathFromExecutable(process.execPath)
-        if (bundle === undefined) return
-        const result = await quarantineAppBundleLaunchAgents({
-          dshHome,
-          appBundlePath: bundle,
-          log: message => { console.info(message) }
-        })
-        if (result.failures.length > 0) {
-          throw new Error('Unable to stop background services before replacing DSH Desktop.')
+        if (bundle !== undefined) {
+          const result = await quarantineAppBundleLaunchAgents({
+            dshHome,
+            appBundlePath: bundle,
+            log: message => { console.info(message) }
+          })
+          if (result.failures.length > 0) {
+            throw new Error('Unable to stop background services before replacing DSH Desktop.')
+          }
         }
+        installingUpdate = true
       },
       installFailed: async () => {
+        installingUpdate = false
         quitting = false
+        quitConfirmation = createQuitConfirmation()
         await dialog.showMessageBox({
           type: 'error',
           message: desktopDailyText(menuLocale, 'appInstallFailed'),
@@ -1515,10 +1546,11 @@ async function main(): Promise<void> {
       }
     })
   }
-  app.on('before-quit', event => {
+  const finishQuit = (): void => {
     if (quitting) return
-    event.preventDefault()
     quitting = true
+    quitConfirmation.dispose()
+    crashUpload.markCleanExit()
     if (windowsTray !== undefined && !windowsTray.isDestroyed()) windowsTray.destroy()
     windowsTray = undefined
     stability.dispose()
@@ -1533,7 +1565,21 @@ async function main(): Promise<void> {
       () => mobileBridge?.stop(),
       () => backend.close(),
       () => disposeDesktopProduct()
-    ]).finally(() => { app.quit() })
+    ]).finally(() => {
+      quitCleanupComplete = true
+      app.quit()
+    })
+  }
+  app.on('before-quit', event => {
+    if (quitting) {
+      if (!quitCleanupComplete && !installingUpdate) event.preventDefault()
+      return
+    }
+    event.preventDefault()
+    if (skipQuitConfirmation || sessionEnding) { finishQuit(); return }
+    void quitConfirmation.confirm().then(approved => {
+      if (approved) finishQuit()
+    }).catch((error: unknown) => { console.error('desktop quit: confirmation failed', error) })
   })
   // The controller already queued this failure. Do not enqueue or report it again.
   if (!await continueAfterHostStartup(startup)) return

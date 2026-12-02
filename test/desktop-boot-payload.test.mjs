@@ -6,7 +6,7 @@ import { apply, inject } from '../packages/dsh-desktop-client-ui/index.js'
 function harness() {
   const cleanups = []
   let rows = []
-  const emit = vi.fn((event, table) => {
+  const emit = vi.fn((_source, event, table) => {
     expect(event).toBe('webserver/index-inject')
     table.push(...rows)
   })
@@ -21,7 +21,7 @@ function harness() {
   }
   const authorizeIndex = vi.fn((req, res) => {
     if (req.headers.cookie === 'authenticated') return true
-    res.writeHead(401)
+    res.writeHead(401, { 'cache-control': 'no-store' })
     res.end('unauthorized')
     return false
   })
@@ -32,7 +32,7 @@ function harness() {
   }
   const ctx = {
     inject: vi.fn((services, callback) => {
-      expect(services).toEqual(['webServer', 'connection'])
+      expect(services).toEqual(['webServer'])
       callback(webCtx)
     })
   }
@@ -46,7 +46,8 @@ function harness() {
       end: vi.fn()
     }
     const route = webServer.match(DESKTOP_BOOT_PATH)
-    route.handler(req, res)
+    expect(route.auth).toBe('required')
+    if (authorizeIndex(req, res)) route.handler(req, res, webCtx.connection.browserPeer)
     return { req, res, headers }
   }
   return { ctx, connection: webCtx.connection, webServer, authorizeIndex, emit, request, cleanups, setRows(value) { rows = value } }
@@ -74,16 +75,17 @@ describe('desktop boot payload route', () => {
 
   it('passes the current authenticated browser Peer to permission-aware injections', () => {
     const h = harness()
-    h.emit.mockImplementation((_event, table, peer) => {
+    h.emit.mockImplementation((_source, _event, table, peer) => {
       table.push({ kind: 'global', name: '__TEST_PRINCIPAL__', value: peer.principal.kind })
     })
     registerDesktopBootRoute(h.ctx)
     expect(JSON.parse(h.request().res.end.mock.calls[0][0]).injections[0].value).toBe('owner')
-    expect(h.emit.mock.calls[0][2]).toBe(h.connection.browserPeer)
-    const replacement = { principal: { kind: 'owner' } }
+    expect(h.emit.mock.calls[0][3]).toBe(h.connection.browserPeer)
+    const replacement = { principal: { kind: 'guest' } }
     h.connection.browserPeer = replacement
-    h.request()
-    expect(h.emit.mock.calls[1][2]).toBe(replacement)
+    const guest = h.request()
+    expect(JSON.parse(guest.res.end.mock.calls[0][0]).injections[0].value).toBe('guest')
+    expect(h.emit.mock.calls[1][3]).toBe(replacement)
   })
 
   it('requires the same browser authentication as the index before collecting rows', () => {
@@ -105,7 +107,7 @@ describe('desktop boot payload route', () => {
     expect(headers).toEqual({ 'cache-control': 'no-store', allow: 'GET' })
     expect(res.end).toHaveBeenCalledExactlyOnceWith()
     expect(h.emit).not.toHaveBeenCalled()
-    expect(h.authorizeIndex).not.toHaveBeenCalled()
+    expect(h.authorizeIndex).toHaveBeenCalledOnce()
   })
 
   it('owns an exact route through the injected effect and removes it on unload', () => {

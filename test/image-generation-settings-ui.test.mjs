@@ -9,14 +9,14 @@ import { DEFAULTS, MODEL_CATALOG } from '../packages/dsh-image-generation/lib/pr
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-it('registers the image settings tab in 0.1.7 and opens the configuration form', async () => {
+it('registers alpha.3 bundle configuration and opens the image form', async () => {
   const source = await readFile(resolve('packages/dsh-image-generation/client.js'), 'utf8')
-  const primitives = await readFile(createRequire(resolve('package.json')).resolve('@deepseek-ai/dsh-client-ui-primitives'), 'utf8')
-  const exports = primitives.match(/export \{([^}]+)\}/)[1].split(',').map(value => value.trim())
+  const primitives = await readFile(createRequire(resolve('package.json')).resolve('@deepseek-ai/dsh-client-ui-primitives/client'), 'utf8')
+  const exports = [...primitives.matchAll(/exports\.(\w+)\s*=/g)].map(match => match[1])
   let plugin
   const require = name => {
     if (name === 'react') return React
-    if (name === '@deepseek-ai/dsh-client-ui-primitives') return new Proxy({}, { get(_target, key) {
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return new Proxy({}, { get(_target, key) {
       expect(exports).toContain(key)
       if (key === 'Menu') return ({ anchor }) => anchor
       return props => React.createElement('svg', props)
@@ -31,12 +31,12 @@ it('registers the image settings tab in 0.1.7 and opens the configuration form',
     locale: { register() {}, bind: () => key => key },
     effect(fn) { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose) },
     slots: {
-      inject(name, fn) { if (['settings.plugins.tab', 'conversation.chat.node'].includes(name)) fn() },
+      inject(name, fn) { if (['plugins.bundle.config', 'conversation.chat.node'].includes(name)) fn() },
       register(options, Component) { entries.push({ options, Component }) }
     }
   })
-  const entry = entries.find(item => item.options.name === 'settings.plugins.tab')
-  expect(entry.options.id).toBe('image-generation')
+  const entry = entries.find(item => item.options.name === 'plugins.bundle.config')
+  expect(entry.options.key).toBe('dsh-image-generation')
   expect(entry.options.label()).toBe('title')
   const settings = { revision: 0, provider: 'bytedance', writable: true, catalogs: MODEL_CATALOG,
     profiles: Object.fromEntries(Object.entries(DEFAULTS).map(([name, defaults]) => [name, { ...defaults, configured: false }])) }
@@ -48,7 +48,7 @@ it('registers the image settings tab in 0.1.7 and opens the configuration form',
   document.body.append(container)
   const root = createRoot(container)
   try {
-    await act(async () => root.render(React.createElement(entry.Component, { t: key => key, ...entry.options.inject() })))
+    await act(async () => root.render(React.createElement(entry.Component, { t: key => key, view: 'page', ...entry.options.inject() })))
     await act(async () => container.querySelector('button[aria-expanded]').click())
     expect(container.querySelector('form')).not.toBeNull()
     expect(container.querySelector('input[type=password]')).not.toBeNull()

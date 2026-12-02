@@ -41,6 +41,7 @@ function managerFor(home, dir) {
     managementBundles: new Set(),
     protectsManager: () => false,
     readBundles: PluginManager.prototype.readBundles,
+    listing: PluginManager.prototype.listing,
     declaredRows: () => ({ rows: [], overrides: [] }),
     bundleRows: () => [{ id: 'demo-row', name: 'demo-plugin' }]
   }

@@ -30,7 +30,7 @@ for (const name of ['dsh-ppt', 'dsh-ppt-composer']) {
   const loader = { load({ factory }) { Component = factory(module => {
     if (module === 'react') return React;
     if (module === 'react/jsx-runtime') return jsxRuntime;
-    if (module === '@deepseek-ai/dsh-client-ui-primitives') return {};
+    if (module === '@deepseek-ai/dsh-client-ui-primitives/client') return {};
     throw new Error(`Unexpected client module: ${module}`);
   }); } };
   const instrumented = generated.replace('window.__ModuleLoader__.load(', 'moduleLoader.load(')

@@ -1,11 +1,16 @@
 """Offline provenance checks; never downloads artifacts or publishes."""
 import copy
+import io
+import json
+import zipfile
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / '.github/scripts'))
-from validate_publish_source import ARTIFACTS, JOBS, validate_source
+from validate_publish_source import ARTIFACTS, JOBS, qualification_evidence, validate_source
 
 
 class SourceTests(unittest.TestCase):
@@ -21,7 +26,10 @@ class SourceTests(unittest.TestCase):
         self.artifacts = [{'id': index + 1, 'name': name, 'expired': False, 'size_in_bytes': 10,
                            'workflow_run': {'id': 42, 'head_sha': self.sha, 'head_branch': self.tag,
                                             'repository_id': 7, 'head_repository_id': 7}}
-                          for index, name in enumerate(ARTIFACTS)]
+                          for index, name in enumerate((*ARTIFACTS, 'windows-update-qualification-42-2'))]
+        self.proof = {'schemaVersion': 1, 'passed': True, 'platform': 'win32', 'syntheticPayloads': False,
+                      'signatureQualification': True, 'sourceRunId': '42', 'signedRunId': '42',
+                      'runId': '42', 'runAttempt': '2', 'headSha': self.sha}
         self.paths = {f'{base}/git/ref/tags/{self.tag}': lambda: {'object': self.ref},
                       f'{base}/actions/runs/42': lambda: self.run,
                       f'{base}/actions/runs/42/attempts/2/jobs?per_page=100&page=1': lambda: {'jobs': self.jobs},
@@ -31,7 +39,7 @@ class SourceTests(unittest.TestCase):
         return copy.deepcopy(self.paths[path]())
 
     def validate(self):
-        return validate_source(self.repo, self.tag, '42', self.api)
+        return validate_source(self.repo, self.tag, '42', self.api, lambda *_: copy.deepcopy(self.proof))
 
     def test_failed_publish_with_successful_builds_is_accepted(self):
         self.assertEqual(self.validate(), {'sha': self.sha, 'artifact_ids': '1,2,3',
@@ -72,6 +80,52 @@ class SourceTests(unittest.TestCase):
             self.artifacts = copy.deepcopy(original)
             mutate()
             with self.assertRaises(ValueError): self.validate()
+
+    def test_qualification_cannot_be_replaced_by_failed_diagnostics_or_old_attempt(self):
+        original = copy.deepcopy(self.proof)
+        for key, value in [('passed', False), ('passed', 1), ('platform', 'darwin'),
+                           ('syntheticPayloads', True), ('signatureQualification', False),
+                           ('sourceRunId', '41'), ('signedRunId', '41'), ('runId', '41'),
+                           ('runAttempt', '1'), ('headSha', 'b' * 40), ('schemaVersion', 2)]:
+            with self.subTest(key=key, value=value):
+                self.proof = {**original, key: value}
+                with self.assertRaises(ValueError): self.validate()
+        for proof in [{}, None, []]:
+            self.proof = proof
+            with self.assertRaises(ValueError): self.validate()
+        self.proof = original
+        self.artifacts[-1]['name'] = 'windows-update-qualification-42-1'
+        with self.assertRaises(ValueError): self.validate()
+
+    def test_qualification_artifact_provenance_is_required(self):
+        original = copy.deepcopy(self.artifacts)
+        for mutate in [lambda artifact: artifact.update(expired=True),
+                       lambda artifact: artifact.update(size_in_bytes=0),
+                       lambda artifact: artifact['workflow_run'].update(id=43),
+                       lambda artifact: artifact['workflow_run'].update(head_sha='wrong')]:
+            self.artifacts = copy.deepcopy(original)
+            mutate(self.artifacts[-1])
+            with self.assertRaises(ValueError): self.validate()
+        self.artifacts = copy.deepcopy(original)
+        self.artifacts.append(copy.deepcopy(self.artifacts[-1]))
+        with self.assertRaises(ValueError): self.validate()
+
+    def test_archive_requires_unique_bounded_root_summary_and_valid_json(self):
+        def archive(entries):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w') as output:
+                for name, value in entries: output.writestr(name, value)
+            return SimpleNamespace(stdout=buffer.getvalue())
+        with patch('validate_publish_source.subprocess.run', return_value=archive([
+                ('qualification.json', json.dumps(self.proof)), ('diagnostics/result.json', '{}')])) as run:
+            self.assertEqual(qualification_evidence(self.repo, 4), self.proof)
+            self.assertIn('repos/example/desktop/actions/artifacts/4/zip', run.call_args.args[0])
+        for entries in [[], [('nested/qualification.json', '{}')], [('qualification.json', 'invalid')],
+                        [('qualification.json', 'x' * (1024 * 1024 + 1))]]:
+            with patch('validate_publish_source.subprocess.run', return_value=archive(entries)):
+                with self.assertRaises(ValueError): qualification_evidence(self.repo, 4)
+        with patch('validate_publish_source.subprocess.run', side_effect=RuntimeError('download failed')):
+            with self.assertRaises(RuntimeError): qualification_evidence(self.repo, 4)
 
     def test_inputs_fail_before_api_access(self):
         for tag, run in [('v1x2x3', '42'), ('1.2.3', '42'), ('v1.2.3-rc.1', '42'),

@@ -1,9 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { Config } from '@deepseek-ai/dsh-persona'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { apply as applyPresetTransfer } from 'dsh-desktop-preset-transfer'
@@ -528,10 +527,7 @@ describe('agent preset package transfer', () => {
       expect(aliasText).toBe(aliased.replace('    text: aliased prompt', '    prefix: aliased prompt'))
       expect(validate({ prefix: 'aliased prompt' }).prefix).toBe('aliased prompt')
 
-      const jsYaml = createRequire(import.meta.url)('js-yaml') as {
-        load: (input: string, options: { schema: unknown }) => unknown
-      }
-      const loaded = jsYaml.load(merged, { schema: entryListSchema }) as Array<{ config?: Record<string, unknown> }>
+      const loaded = parseEntryYaml(merged) as Array<{ config?: Record<string, unknown> }>
       expect(loaded[0]?.config).toEqual({ '<<': { text: 'hello' }, suffix: 'x' })
       expect(loaded[0]?.config?.text).toBeUndefined()
     } finally {

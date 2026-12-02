@@ -46,8 +46,11 @@ export const WINDOWS_SERIAL_SUITES = [
   'test/mcp-startup-deadline.test.ts',
   'test/lan-mobile-tunnel.test.ts',
   'test/renderer-recovery-electron.test.ts',
+  'test/workbench-package-client.test.mjs',
   'test/shell/startup-recovery-electron.test.ts',
   'test/shell/mobile-window-electron.test.ts',
+  'test/shell/preload-app-electron.test.ts',
+  'test/shell/private-auth-ui-electron.test.ts',
   'test/ptc-electron-helper.test.js',
   'test/landlock-asar-layout.test.mjs'
 ]

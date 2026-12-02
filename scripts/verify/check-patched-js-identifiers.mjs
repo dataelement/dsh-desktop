@@ -60,6 +60,11 @@ export function unresolvedPatchedIdentifiers(files) {
   for (const file of files) {
     const source = program.getSourceFile(file)
     if (!source) throw new Error(`Missing patched JavaScript: ${file}`)
+    // ReactDOM 19's browser Navigation API is newer than TypeScript 5.9's DOM
+    // globals. Keep this exception confined to the distributed browser shell.
+    const isBrowserNavigation = node => node.text === 'navigation'
+      && file.replaceAll('\\', '/').includes('node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/index-')
+      && file.endsWith('.js')
     function visit(node) {
       if (ts.isIdentifier(node)) {
         const parent = node.parent
@@ -67,7 +72,7 @@ export function unresolvedPatchedIdentifiers(files) {
         const exported = ts.isExportSpecifier(parent) && (parent.propertyName || parent.name) === node && !parent.parent.parent.moduleSpecifier
         const property = ts.isPropertyAccessExpression(parent) && parent.name === node
         if (!property && !ts.isMetaProperty(parent) && (!ts.isExportSpecifier(parent) || exported) && (shorthand || exported || ts.isInExpressionContext(node))
-          && !checker.resolveName(node.text, node, ts.SymbolFlags.Value, false) && !guardedOptionalGlobal(node)) {
+          && !checker.resolveName(node.text, node, ts.SymbolFlags.Value, false) && !guardedOptionalGlobal(node) && !isBrowserNavigation(node)) {
           const position = source.getLineAndCharacterOfPosition(node.getStart(source))
           failures.push({ file, line: position.line + 1, column: position.character + 1, name: node.text })
         }

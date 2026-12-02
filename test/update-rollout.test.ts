@@ -75,6 +75,30 @@ it('fails closed before contacting any source for invalid package configuration'
   expect(mocks.policy).toHaveBeenCalledTimes(1)
 })
 
+it.each(['ERR_CHECKSUM_MISMATCH', 'ETIMEDOUT', 'ERR_UPDATER_INVALID_SIGNATURE'])('requires another explicit download after %s and releases the download lock', async code => {
+  mocks.policy.mockResolvedValue({ updateAvailable: true, version: '0.9.0', feedUrl: 'https://dshdesktop.com/updates/archive/0.9.0/' })
+  mocks.updater.checkForUpdates.mockImplementation(async () => {
+    mocks.handlers.get('update-available')!({ version: '0.9.0' })
+    return { updateInfo: { version: '0.9.0' } }
+  })
+  mocks.updater.downloadUpdate.mockRejectedValueOnce(Object.assign(new Error(code), { code }))
+  await manager.checkForUpdates(true)
+  expect((await manager.downloadAvailableUpdate()).phase).toBe('error')
+  await manager.installDownloadedUpdate()
+  expect(manager.getUpdateStatus().phase).toBe('error')
+  expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+  await manager.checkForUpdates()
+  expect(manager.getUpdateStatus().phase).toBe('available')
+  expect(mocks.updater.downloadUpdate).toHaveBeenCalledTimes(1)
+  mocks.updater.downloadUpdate.mockImplementationOnce(async () => {
+    mocks.handlers.get('update-downloaded')!({ version: '0.9.0' })
+    return []
+  })
+  expect((await manager.downloadAvailableUpdate()).phase).toBe('downloaded')
+  expect(mocks.updater.downloadUpdate).toHaveBeenCalledTimes(2)
+  expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+})
+
 it('does not contact latest or download when no rule is selected, even for a manual check', async () => {
   mocks.policy.mockResolvedValue({ updateAvailable: false })
   await manager.checkForUpdates(true)

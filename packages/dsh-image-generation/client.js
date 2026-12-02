@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-image-generation',
   factory: require => {
     const React = require('react')
-    const { IconChevronDownOutlineRegular, Menu } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { IconChevronDownOutlineRegular, Menu } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
     const NS = 'settings.imageGeneration'
     const zh = {
@@ -348,8 +348,8 @@ window.__ModuleLoader__.load({
           return () => style.remove()
         }, 'image-generation styles')
         const t = ctx.locale.bind(NS)
-        ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-          name: 'settings.plugins.tab', id: 'image-generation', order: -100, locale: NS,
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config', key: 'dsh-image-generation', locale: NS,
           label: () => t('title'),
           inject: () => ({ callApi }),
         }, ImageCard))

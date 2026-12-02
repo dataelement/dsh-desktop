@@ -12,7 +12,7 @@ async function fixture({ missing = false, load } = {}) {
   const runtime = await policyRuntime(cleanups)
   const { root } = runtime
   const definition = {
-    name: 'office-pptx', description: 'Original PowerPoint workflow',
+    name: 'office', description: 'Original PowerPoint workflow',
     content: '# PPTX workflow\n\nRetain original body and references.\n',
     provider: 'original-office', source: 'bundled',
     invocation: { modelInvocable: true, userInvocable: true },
@@ -31,7 +31,7 @@ async function fixture({ missing = false, load } = {}) {
   const a = await runtime.agent(), b = await runtime.agent()
   const sa = { ctx: a.ctx, dispose: () => runtime.dispose(a) }, sb = { ctx: b.ctx, dispose: () => runtime.dispose(b) }
   return { root, a, b, sa, sb, runtime, definition, lists: () => lists,
-    get: scope => root.skills.get('office-pptx', { scope }),
+    get: scope => root.skills.get('office', { scope }),
     list: scope => root.skills.list({ scope }),
   }
 }
@@ -40,7 +40,7 @@ it('preserves an existing prohibition on user invocation', async () => {
   const f = await fixture()
   f.definition.invocation.userInvocable = false
   const policy = await registerOfficePptxScopePolicy(f.a)
-  expect((await f.get(f.a)).invocation).toEqual({ modelInvocable: false, userInvocable: false })
+  expect((await f.get(f.a)).invocation).toEqual({ modelInvocable: true, userInvocable: false })
   policy.dispose()
   expect((await f.get(f.a)).invocation.userInvocable).toBe(false)
 })
@@ -53,13 +53,13 @@ it('shadows only the registered agent, including already cached catalogs, and pr
   expect(f.lists()).toBe(cached)
   const policy = await registerOfficePptxScopePolicy(f.a)
   const selected = await f.get(f.a)
-  expect(isModelInvocable(selected)).toBe(false)
+  expect(isModelInvocable(selected)).toBe(true)
   expect(isUserInvocable(selected)).toBe(true)
-  expect(selected).toMatchObject({ ...f.definition,
+  expect(selected).toMatchObject({ ...f.definition, content: expect.stringContaining(f.definition.content),
     provider: 'dsh-ppt-office-pptx-scope-policy',
-    invocation: { modelInvocable: false, userInvocable: true },
+    invocation: { modelInvocable: true, userInvocable: true },
   })
-  expect((await f.list(f.a))[0].invocation.modelInvocable).toBe(false)
+  expect((await f.list(f.a))[0].invocation.modelInvocable).toBe(true)
   expect(isModelInvocable(await f.get(f.b))).toBe(true)
   expect(await f.get()).toEqual(f.definition)
   policy.dispose(); policy.dispose()
@@ -71,14 +71,14 @@ it('registers two agents independently and restores each on explicit or scope te
   const f = await fixture()
   const a = await registerOfficePptxScopePolicy(f.a)
   const b = await registerOfficePptxScopePolicy(f.b)
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
-  expect(isModelInvocable(await f.get(f.b))).toBe(false)
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
+  expect(isModelInvocable(await f.get(f.b))).toBe(true)
   a.dispose()
   expect(isModelInvocable(await f.get(f.a))).toBe(true)
-  expect(isModelInvocable(await f.get(f.b))).toBe(false)
+  expect(isModelInvocable(await f.get(f.b))).toBe(true)
   const next = await registerOfficePptxScopePolicy(f.a)
   a.dispose()
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
   next.dispose()
   await f.sb.dispose()
   expect(isModelInvocable(await f.get(f.b))).toBe(true)
@@ -90,7 +90,7 @@ it('rejects global and duplicate registration without disturbing a live policy',
   await expect(registerOfficePptxScopePolicy(f.root)).rejects.toThrow('requires a live agent scope')
   const policy = await registerOfficePptxScopePolicy(f.a)
   await expect(registerOfficePptxScopePolicy(f.a)).rejects.toThrow('already registered')
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
   policy.dispose()
 })
 
@@ -130,11 +130,11 @@ it('refreshes provider body changes each active step and cleans up repeated mode
   const controller = createOfficePptxScopePolicyController()
   cleanups.push(() => controller.dispose())
   await controller.sync(f.a, { active: true, cwd: '/tmp/first' })
-  expect((await f.get(f.a)).content).toBe('version one')
+  expect((await f.get(f.a)).content).toContain('version one')
   body = 'version two'
   await controller.sync(f.a, { active: true, cwd: '/tmp/second' })
-  expect((await f.get(f.a)).content).toBe('version two')
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect((await f.get(f.a)).content).toContain('version two')
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
   for (let i = 0; i < 5; i++) {
     await controller.sync(f.a, { active: false })
     expect(isModelInvocable(await f.get(f.a))).toBe(true)
@@ -143,7 +143,7 @@ it('refreshes provider body changes each active step and cleans up repeated mode
   await controller.sync(f.b, { active: true })
   await f.sa.dispose()
   expect(isModelInvocable(await f.get(f.a))).toBe(true)
-  expect(isModelInvocable(await f.get(f.b))).toBe(false)
+  expect(isModelInvocable(await f.get(f.b))).toBe(true)
   controller.dispose(); controller.dispose()
   expect(isModelInvocable(await f.get(f.b))).toBe(true)
   await expect(controller.sync(f.b, { active: true })).rejects.toThrow('controller is disposed')
@@ -160,8 +160,8 @@ it('preserves the current same-agent source and wins over its normal provider ra
   const controller = createOfficePptxScopePolicyController()
   cleanups.push(() => controller.dispose())
   await controller.sync(f.a, { active: true })
-  expect((await f.get(f.a)).content).toBe('agent override')
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect((await f.get(f.a)).content).toContain('agent override')
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
   expect((await f.get(f.b)).content).toBe(f.definition.content)
   await controller.sync(f.a, { active: false })
   expect(await f.get(f.a)).toEqual(source)
@@ -181,7 +181,7 @@ it('does not leave a policy after an inactive request overtakes a pending active
   await Promise.all([active, inactive])
   expect(isModelInvocable(await f.get(f.a))).toBe(true)
   await controller.sync(f.a, { active: true })
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
 })
 
 it('allows PPT mode with ordinary Office absent and discovers it on a later step', async () => {
@@ -192,7 +192,7 @@ it('allows PPT mode with ordinary Office absent and discovers it on a later step
   expect(await f.get(f.a)).toBeUndefined()
   f.root.skills.register(f.definition)
   await controller.sync(f.a, { active: true })
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
   await controller.sync(f.a, { active: false })
   expect(isModelInvocable(await f.get(f.a))).toBe(true)
 })
@@ -217,12 +217,12 @@ it('does not leak a parent policy into an existing or newly created child Agent'
   const f = await fixture()
   const child = await f.runtime.agent('child-policy', f.a)
   const policy = await registerOfficePptxScopePolicy(f.a)
-  expect(isModelInvocable(await f.get(f.a))).toBe(false)
+  expect(isModelInvocable(await f.get(f.a))).toBe(true)
   expect(isModelInvocable(await f.get(child))).toBe(true)
   const lateChild = await f.runtime.agent('late-child-policy', f.a)
   expect(isModelInvocable(await f.get(lateChild))).toBe(true)
   const childPolicy = await registerOfficePptxScopePolicy(child)
-  expect(isModelInvocable(await f.get(child))).toBe(false)
+  expect(isModelInvocable(await f.get(child))).toBe(true)
   childPolicy.dispose()
   expect(isModelInvocable(await f.get(child))).toBe(true)
   policy.dispose()
@@ -238,9 +238,9 @@ it('reloads the effective project override and resource base after a workspace c
   const controller = createOfficePptxScopePolicyController()
   cleanups.push(() => controller.dispose())
   await controller.sync(f.a, { active: true, cwd: '/tmp/project-a' })
-  expect(await f.root.skills.get('office-pptx', { scope: f.a, cwd: '/tmp/project-a' })).toMatchObject({ content: 'Project: /tmp/project-a', resourceBase: { kind: 'directory', path: '/tmp/project-a' }, invocation: { modelInvocable: false, userInvocable: true } })
+  expect(await f.root.skills.get('office', { scope: f.a, cwd: '/tmp/project-a' })).toMatchObject({ content: expect.stringContaining('Project: /tmp/project-a'), resourceBase: { kind: 'directory', path: '/tmp/project-a' }, invocation: { modelInvocable: true, userInvocable: true } })
   await controller.sync(f.a, { active: true, cwd: '/tmp/project-b' })
-  expect(await f.root.skills.get('office-pptx', { scope: f.a, cwd: '/tmp/project-b' })).toMatchObject({ content: 'Project: /tmp/project-b', resourceBase: { kind: 'directory', path: '/tmp/project-b' } })
+  expect(await f.root.skills.get('office', { scope: f.a, cwd: '/tmp/project-b' })).toMatchObject({ content: expect.stringContaining('Project: /tmp/project-b'), resourceBase: { kind: 'directory', path: '/tmp/project-b' } })
   await controller.sync(f.a, { active: false })
-  expect((await f.root.skills.get('office-pptx', { scope: f.a, cwd: '/tmp/project-b' })).invocation.modelInvocable).toBe(true)
+  expect((await f.root.skills.get('office', { scope: f.a, cwd: '/tmp/project-b' })).invocation.modelInvocable).toBe(true)
 })

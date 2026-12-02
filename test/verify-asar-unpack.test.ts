@@ -1,12 +1,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { finished } from 'node:stream/promises'
+import type { Writable } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const asar = require('@electron/asar') as {
-  createPackageWithOptions(src: string, dest: string, options: { unpack?: string }): Promise<void>
+  createPackageWithOptions(src: string, dest: string, options: { unpack?: string }): Promise<Writable>
 }
 const { verifyAsarUnpack } = require('../scripts/verify/verify-asar-unpack.cjs') as {
   verifyAsarUnpack(resourcesDir: string): void
@@ -29,7 +31,8 @@ async function packagedApp(unpack?: string): Promise<string> {
   await writeFile(join(app, 'node_modules', 'tool', 'bin', 'tool'), MACHO)
   const resources = join(root, 'Resources')
   await mkdir(resources)
-  await asar.createPackageWithOptions(app, join(resources, 'app.asar'), unpack === undefined ? {} : { unpack })
+  const output = await asar.createPackageWithOptions(app, join(resources, 'app.asar'), unpack === undefined ? {} : { unpack })
+  await finished(output)
   return resources
 }
 

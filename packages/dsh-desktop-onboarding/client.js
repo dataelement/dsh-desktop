@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const React = require('react')
     const { useCallback, useEffect, useRef, useState } = React
-    const { Button, Modal, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Modal, IconGlobeOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
     const NS = 'desktop-onboarding'
     // Settings section the "configure a model" action opens.

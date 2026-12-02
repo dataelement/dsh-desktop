@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { hasPatch, patchPath, projectRoot } from './patch-path'
+import { modelControls } from './helpers/model-controls'
 
 const settingsModelsClient = path.join(
   projectRoot,
@@ -50,46 +51,48 @@ describe('DSH Desktop available-model picker', () => {
   })
 })
 
-describe('DSH Desktop model image-input declarations', () => {
-  it('renders one shared per-model control for both adapter field names', async () => {
-    const client = await readFile(settingsModelsClient, 'utf8')
-
-    expect(client).toContain('function ModelImageInputToggle(props)')
-    expect(client).toContain('inputField: "inputModalities"')
-    expect(client).toContain('inputField: "input"')
-    expect(client.match(/compact: true/g)).toHaveLength(1)
-    expect(client).toContain('dshModelModalityToggleCompact')
-    // The upstream reorder handle is the first of six row controls in 0.2.2.
-    expect(client).toContain('.qy-_KG_modelRow{grid-template-columns:auto minmax(0,1.3fr) minmax(0,1fr) auto auto auto}')
-    expect(client).toContain(
-      '"data-tooltip": props.compact ? `${props.t("modelImageInput")}: ${props.t("modelImageInputHint")}`'
-    )
-    expect(client).toContain('.dshModelModalityToggleCompact:hover:after')
-    expect(client).toContain('.dshModelModalityToggleCompact:focus-within:after')
-    expect(client).toContain(
-      'children: props.t(props.compact ? "modelImageInputShort" : "modelImageInput")'
-    )
-    expect(client).toContain('return enabled ? ["text", "image"] : ["text"]')
+describe('DSH Desktop native model image-input declarations', () => {
+  it.each(['inputModalities', 'input'])('toggles %s through the native checkbox while preserving other capabilities', async field => {
+    const initial = { id: 'vision', [field]: ['text', 'image'], contextWindow: 128000, reasoningEfforts: { high: 'wire' }, imagePixelBudget: 1000, imageTargetBytes: 4000, imageMaxBytes: 8000 }
+    const ui = await modelControls(initial)
+    expect(ui.image(field)?.props.checked).toBe(true)
+    ui.image(field)?.props.onChange?.(false)
+    expect(ui.model()[field]).toEqual(['text'])
+    expect(ui.model().contextWindow).toBe(128000)
+    expect(ui.model().reasoningEfforts).toEqual({ high: 'wire' })
+    expect(ui.model().imageMaxBytes).toBe(8000)
+    if (field === 'inputModalities') {
+      expect(ui.model()).not.toHaveProperty('imagePixelBudget')
+      expect(ui.model()).not.toHaveProperty('imageTargetBytes')
+    } else {
+      expect(ui.model().imagePixelBudget).toBe(1000)
+      expect(ui.model().imageTargetBytes).toBe(4000)
+    }
+    ui.image(field)?.props.onChange?.(true)
+    expect(ui.model()[field]).toEqual(['text', 'image'])
+    expect(initial[field]).toEqual(['text', 'image'])
   })
 
-  it('ships localized capability copy and an endpoint warning', async () => {
-    const client = await readFile(settingsModelsClient, 'utf8')
-
-    expect(client).toContain('modelImageInput: "Image input"')
-    expect(client).toContain('modelImageInputShort: "Vision"')
-    expect(client).toContain('the endpoint must support them')
-    expect(client).toContain('modelImageInput: "支持图片输入"')
-    expect(client).toContain('modelImageInputShort: "视觉"')
-    expect(client).toContain('请确认接口实际支持')
+  it('uses declared fallback modalities, honors disabled state, and ships localized native labels', async () => {
+    const ui = await modelControls({ id: 'unknown' })
+    expect(ui.image('input')?.props.checked).toBe(false)
+    expect(ui.image('input', ['text', 'image'])?.props.checked).toBe(true)
+    expect(ui.image('input', ['image'])?.props.disabled).toBe(true)
+    const disabled = await modelControls({ input: ['text', 'image'] }, { disabled: true })
+    expect(disabled.image('input')?.props.disabled).toBe(true)
+    expect(ui.native.en.modelInputTypes).toBe('Input types')
+    expect(ui.native.en.modelInputImage).toBe('Image')
+    expect(ui.native.zh.modelInputTypes).toBe('输入类型')
+    expect(ui.native.zh.modelInputImage).toBe('图片')
   })
 
-  it('captures the image-input control in the reproducible dependency patch', async () => {
-    const patch = await readFile(
-      patchPath('@deepseek-ai/dsh-client-ui-settings-models'),
-      'utf8'
-    )
-
-    expect(patch).toContain('ModelImageInputToggle')
-    expect(patch).toContain('field: props.inputField')
+  it('keeps both adapters wired to the shared native control and retires the custom toggle', async () => {
+    const client = await readFile(settingsModelsClient, 'utf8')
+    expect(client).toContain('function ModelInputTypes(')
+    expect(client).toContain('inputField:`inputModalities`')
+    expect(client).toContain('inputField:`input`')
+    expect(client).toContain('jsx)(ModelInputTypes,')
+    expect(client).not.toContain('ModelImageInputToggle')
+    expect(client).not.toContain('dshModelModalityToggleCompact')
   })
 })

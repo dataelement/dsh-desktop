@@ -9,6 +9,7 @@ on:
       - main
       - V0.9.1
       - V0.14.0
+      - V0.15.0
   workflow_dispatch:
     inputs:
       mode:
@@ -321,6 +322,14 @@ jobs:
             echo "stapler validate failed on dmg, retrying in $((attempt * 10))s (attempt $attempt/6)..."
             sleep $((attempt * 10))
           done
+      - name: Record final signed macOS runtime bytes
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))
+        run: |
+          set -euo pipefail
+          resources="dist/${{ matrix.app-directory }}/DSH Desktop.app/Contents/Resources"
+          sidecar="dist/dsh-desktop-mac-${{ matrix.arch }}.runtime.json"
+          node scripts/release/final-runtime-manifest.cjs create "$resources" "$sidecar" darwin ${{ matrix.arch }}
+          node scripts/release/final-runtime-manifest.cjs verify "$resources" "$sidecar" darwin ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))
         with:
@@ -331,6 +340,7 @@ jobs:
             dist/dsh-desktop-mac-${{ matrix.arch }}.zip
             dist/dsh-desktop-mac-${{ matrix.arch }}.zip.blockmap
             dist/latest-mac-${{ matrix.arch }}.yml
+            dist/dsh-desktop-mac-${{ matrix.arch }}.runtime.json
           compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -402,6 +412,15 @@ jobs:
           path: ${{ runner.temp }}/npm-timings/*-timing.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Install pinned Windows CUA build SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Prepare same-version Windows CUA native payload
+        shell: pwsh
+        run: |
+          node scripts/cua-windows/prepare.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Cache generated Office and PPT assets
         uses: actions/cache@v4
         with:
@@ -664,6 +683,11 @@ jobs:
             node scripts/release/electron-builder-windows.mjs --win --x64 --publish never \
             --prepackaged "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked" \
             --config.directories.output="$WINDOWS_SIGNING_WORK_DIR/release"
+          # Hash the signed resources without writing back into the application.
+          resources="$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked/resources"
+          sidecar="$WINDOWS_SIGNING_WORK_DIR/release/dsh-desktop-windows-x64.runtime.json"
+          node scripts/release/final-runtime-manifest.cjs create "$resources" "$sidecar" win32 x64
+          node scripts/release/final-runtime-manifest.cjs verify "$resources" "$sidecar" win32 x64
           rm -rf "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked" "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked.tar.gz"
 
           installer_count="$(find "$WINDOWS_SIGNING_WORK_DIR/release" -maxdepth 1 -type f -name '*.exe' | wc -l | tr -d ' ')"
@@ -722,6 +746,7 @@ jobs:
             ${{ runner.temp }}/dsh-windows-${{ github.run_id }}/release/dsh-desktop-windows-x64-setup.exe
             ${{ runner.temp }}/dsh-windows-${{ github.run_id }}/release/dsh-desktop-windows-x64-setup.exe.blockmap
             ${{ runner.temp }}/dsh-windows-${{ github.run_id }}/release/latest.yml
+            ${{ runner.temp }}/dsh-windows-${{ github.run_id }}/release/dsh-desktop-windows-x64.runtime.json
           compression-level: 0
           if-no-files-found: error
       - name: Remove local signing files
@@ -733,13 +758,28 @@ jobs:
             *) echo "Refusing to remove unexpected signing path: $WINDOWS_SIGNING_WORK_DIR"; exit 1 ;;
           esac
 
+  update-qualification:
+    name: Qualify Windows update
+    needs: [sign-windows, windows-x64]
+    if: >-
+      always() && needs.sign-windows.result == 'success' &&
+      (needs.windows-x64.result == 'success' ||
+       (inputs.mode == 'resign' && needs.windows-x64.result == 'skipped'))
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/update-qualification.yml
+    with:
+      source-run-id: ${{ inputs.mode == 'resign' && inputs.source_run_id || format('{0}', github.run_id) }}
+      signed-run-id: ${{ format('{0}', github.run_id) }}
+
   publish-signed-test:
     name: Upload signed test installers and notify
-    needs: [macos, sign-windows]
+    needs: [macos, sign-windows, update-qualification]
     if: >-
       always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'signed' &&
       (inputs.target == 'windows' || needs.macos.result == 'success') &&
-      (inputs.target == 'macos' || needs.sign-windows.result == 'success')
+      (inputs.target == 'macos' || (needs.sign-windows.result == 'success' && needs.update-qualification.result == 'success'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -794,11 +834,12 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') ||
        (inputs.mode != 'publish' && startsWith(github.ref, 'refs/tags/v') &&
         inputs.version == '' && needs.macos.result == 'success' &&
-        needs.sign-windows.result == 'success'))
+        needs.sign-windows.result == 'success' && needs.update-qualification.result == 'success'))
     needs:
       - validate-dispatch
       - macos
       - sign-windows
+      - update-qualification
     permissions:
       actions: read
       contents: write
@@ -1080,10 +1121,11 @@ jobs:
       inputs.target == 'all' &&
       inputs.version != '' &&
       needs.macos.result == 'success' &&
-      needs.sign-windows.result == 'success'
+      needs.sign-windows.result == 'success' && needs.update-qualification.result == 'success'
     needs:
       - macos
       - sign-windows
+      - update-qualification
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

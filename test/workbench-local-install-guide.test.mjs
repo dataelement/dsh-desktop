@@ -15,6 +15,10 @@ const Modal = ({ open, onClose, title, closeLabel, description, children, footer
 import { JSDOM } from 'jsdom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseInstallSpec, PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { Context } from '@deepseek-ai/cordis'
+import * as zod from 'zod'
+import * as gateway from '../node_modules/@deepseek-ai/dsh-api-gateway/lib/types/client/index.js'
+import * as registry from '../node_modules/@deepseek-ai/dsh-typert-registry/lib/types/client/index.js'
 
 const source = await readFile(new URL('../packages/dsh-desktop-workbenches/client.js', import.meta.url), 'utf8')
 let root, dom
@@ -27,7 +31,7 @@ afterEach(async () => {
   globalThis.document = previous.document
   globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
 })
-async function mount(language = 'zh') {
+async function mount(language = 'zh', realPublish = false) {
   dom = new JSDOM('<body><div id="root"></div></body>')
   globalThis.window = dom.window
   globalThis.document = dom.window.document
@@ -61,8 +65,18 @@ async function mount(language = 'zh') {
     localInstall: { phase: 'idle', file: null, requestId: null, pendingBuilds: [], error: '' },
     load: vi.fn(async () => {}), refreshNative: vi.fn(async () => {}), setMarketOpen: vi.fn(),
     leave: vi.fn(async () => { service.state.active = null }),
-    publish: () => { snapshot = { localInstall: service.localInstall, ready: true, restartNeeded: service.restartNeeded }; for (const listener of listeners) listener() },
-    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot
+    draftNotes: new Map(), registrationFailures: new Map(), removedWorkbenchIds: new Set(), listeners,
+    marketCatalog: () => [],
+    publish: () => {
+      if (realPublish) {
+        plugin.Workbenches.prototype.publish.call(service)
+        snapshot = service.snapshot
+      } else {
+        snapshot = { localInstall: service.localInstall, ready: true, restartNeeded: service.restartNeeded }
+        for (const listener of listeners) listener()
+      }
+    },
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => realPublish ? service.snapshot : snapshot
   })
   service.publish()
   const onInstalled = vi.fn()
@@ -459,6 +473,76 @@ it('requires a separate user action to approve pending installation scripts', as
   expect(ui.manager.installBundle).toHaveBeenCalledOnce()
   await act(async () => ui.button('Allow these installation scripts and retry').click())
   expect(ui.manager.installBundle).toHaveBeenLastCalledWith('/tmp/shared.tgz', expect.objectContaining({ approvedBuilds: ['build-component'] }))
+})
+it.each(['zh', 'en'])('sends only the displayed exact build keys through the browser Remote after a %s approval click', async language => {
+  const ui = await mount(language, true)
+  const ctx = new Context()
+  const calls = []
+  const initial = ['build-component@1.0.0', '@scope/native@file:fixtures/native.tgz']
+  const changed = ['build-component@2.0.0']
+  let contribution
+  const remoteSource = await readFile(new URL('../node_modules/@deepseek-ai/dsh-api-remotes/lib/client.js', import.meta.url), 'utf8')
+  vm.runInNewContext(remoteSource, { window: { __ModuleLoader__: { load({ factory }) {
+    contribution = factory(name => {
+      if (name === 'zod') return zod
+      throw new Error('Unexpected Remote dependency: ' + name)
+    })
+  } } } })
+  ctx.provide('connection', {
+    rpc: { open: vi.fn(), call: vi.fn(async (path, endpoint, payload) => {
+      // The carrier crosses a JSON boundary before the Host sees options.
+      const args = JSON.parse(JSON.stringify(payload)).args
+      calls.push({ path, endpoint, args })
+      const index = calls.length
+      return { ok: true, value: {
+        changed: index === 3, stage: 'install', target: args.spec,
+        application: index === 3 ? 'applied' : 'failed',
+        ...(index === 3 ? { bundle: 'shared-workbench', version: '1.0.0' } : {
+          pendingBuilds: index === 1 ? initial : changed,
+          packageResult: { output: 'ERR_PNPM_IGNORED_BUILDS', code: 1 }
+        })
+      } }
+    }) },
+    start: () => ({ stop() {} }), registerGenerationSource: () => () => {},
+    generation: { getSnapshot: () => undefined }
+  })
+  const registryFiber = await ctx.plugin(registry)
+  const gatewayFiber = await ctx.plugin(gateway)
+  let dispose
+  try {
+    dispose = await contribution.apply(ctx)
+    ui.ctx.remote = ctx.remote
+    const confirm = language === 'zh' ? '确认安装' : 'Confirm installation'
+    const approve = language === 'zh' ? '允许这些安装脚本并重试' : 'Allow these installation scripts and retry'
+    await ui.openUpload()
+    await selectFile()
+    await act(async () => ui.button(confirm).click())
+    expect(calls).toHaveLength(1)
+    expect(calls[0].args.options).not.toHaveProperty('approvedBuilds')
+    for (const key of initial) expect(ui.text()).toContain(key)
+    expect(ui.button(approve).disabled).toBe(false)
+    const firstRequestId = calls[0].args.options.requestId
+    // Publishing another snapshot must preserve the approval callback's exact list.
+    await act(async () => ui.service.publish())
+    await act(async () => ui.button(approve).click())
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual({ path: '/api', endpoint: 'pluginManager/installBundle', args: {
+      spec: '/tmp/shared.tgz', options: { enabled: true, requestId: expect.any(String), approvedBuilds: initial }
+    } })
+    expect(calls[1].args.options.requestId).not.toBe(firstRequestId)
+    expect(ui.service.localInstall.pendingBuilds).toEqual(changed)
+    // A newly pending key requires another explicit button click.
+    expect(ui.service.localInstall.phase).toBe('error')
+    expect(calls).toHaveLength(2)
+    await act(async () => ui.button(approve).click())
+    expect(calls).toHaveLength(3)
+    expect(calls[2].args.options.approvedBuilds).toEqual(changed)
+    expect(ui.service.localInstall.phase).toBe('installed')
+  } finally {
+    await dispose?.()
+    await gatewayFiber.dispose()
+    await registryFiber.dispose()
+  }
 })
 it('waits for the installed list refresh before navigating and keeps restart status', async () => {
   const ui = await mount('en')

@@ -8,7 +8,11 @@ const temporary = []
 afterEach(async () => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  await Promise.all(temporary.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
+  // Scratch can be inside resources. Remove children first so recursive
+  // removals never race over the same directory on Windows.
+  for (const directory of temporary.splice(0).reverse()) {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  }
 })
 
 async function fixture({ failAt, failure, invalidPdf = false } = {}) {

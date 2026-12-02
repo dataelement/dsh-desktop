@@ -96,7 +96,7 @@ it('executes the picker adoption action without overwriting existing user config
   const existing = { id: 'model', input: ['text'], reasoningEfforts: false, compat: { thinkingFormat: 'manual' } }
   const candidate = openrouter({ mandatory: false, supported_efforts: ['high'] })
   let result
-  new Function('models', 'candidates', 'flipped', 'rowState', 'textOf$1', 'adopt', 'onChange', 'closePicker', action)([existing], [candidate, { ...candidate, id: 'new' }], new Set(['new']), { forget() {} }, (m, k) => m[k], adopt, next => { result = next }, () => {})()
+  new Function('models', 'candidates', 'flipped', 'rowState', 'textOf$1', 'adopt', 'onChange', 'closePicker', 'react', 'TextSearchIndex', action)([existing], [candidate, { ...candidate, id: 'new' }], new Set(['new']), { forget() {} }, (m, k) => m[k], adopt, next => { result = next }, () => {}, { useMemo: fn => fn() }, class TextSearchIndex {})()
   expect(result[0]).toBe(existing)
   expect(result[1]).toMatchObject({ id: 'new', input: ['text', 'image'], reasoningEfforts: { high: 'high' } })
 })

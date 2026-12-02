@@ -1,10 +1,10 @@
-# 模型准备与输入提交前校验（Harness 0.2.2-rc.5）
+# 模型准备与输入提交前校验（Harness 0.2.3-alpha.3）
 
-这两处接缝是通用的可等待业务准入边界，不包含企业身份、知识库或工具目录规则。Desktop/Web 共用同一实现。补丁归属三个独立 package：dsh-system-prompt、dsh-agent-loop、dsh-client-ui-conversation。
+这两处接缝是通用的可等待业务准入边界，不包含企业身份、知识库或工具目录规则。Desktop/Web 需要保持同一语义。本轮保留 system-prompt、agent-loop 的后端准备补丁；conversation 输入接缝按 alpha.3 新客户端迁移，不再把旧 conversation UI 补丁作为必要前提。下列内容是待回归确认的行为契约，alpha.3 的实际测试与整体验收状态见[升级记录](history/harness-0.2.3-alpha.3-upgrade.md)。
 
 ## 模型准备
 
-0.2.2-rc.5 的原始 AgentLoop 顺序为 tools.resolve → systemPrompt.assemble → agent/pre-step。官方 agent/pre-step 是针对已准备好的输入的决策 waterfall；其语义保持不变。工具 register 的 when 条件只能选择已存在的注册，不能在快照后补入新增工具。因此这两个 API 都不能承担“异步刷新后立即进入本次工具快照”。
+最初审计的 0.2.2-rc.5 原始 AgentLoop 顺序为 tools.resolve → systemPrompt.assemble → agent/pre-step。官方 agent/pre-step 是针对已准备好的输入的决策 waterfall；其语义保持不变。工具 register 的 when 条件只能选择已存在的注册，不能在快照后补入新增工具。因此这两个 API 都不能承担“异步刷新后立即进入本次工具快照”。
 
 新增 SystemPrompt.prepare(context): Promise<PreparedPrompt>：按 context.scope 派发可等待的 system-prompt/prepare，开始和结束检查 signal。失败直接拒绝，不读取任何 provider，不调用模型。
 
@@ -24,6 +24,6 @@ assemble 原本即返回 Promise，原有单参数调用保持有效：未传 ha
 
 - test/system-prompt-prepare.test.mjs 使用实际 Cordis、SystemPrompt、Tools、NativeToolExecutor、AgentRegistry/AgentLoop 和合成模型 transport，检查首次请求新增工具、下一次重新准备、失败不调用模型、单次 handle、scope/dispose。
 - test/conversation-submit-admission.test.mjs 执行完整已安装客户端 factory，实例化真实 InputHub、SessionInputShell、Lexical editor 和 SubmitMachine；仅外部 observable store、Session 服务和 transport 用 fixture。覆盖文本/斜杠/仅附件、拒绝保留文档、绑定变化、命令冻结引用和取消。
-- 三个 patch 按 package 原子维护。conversation 的现有 UI patch 内容完整保留，新增内容仅为输入准入与公开类型。
+- 后端补丁按 package 原子维护；conversation 的输入准入使用新客户端接缝，并验证公开类型、提交 attempt 与取消语义，不能机械重放旧 UI bundle。
 
 当官方提供同等 prepare-before-tools.resolve 和 Session 输入 admission API 后，迁移调用方并删除对应补丁；不能仅因事件或函数同名即认定语义等价。当前测试不代表已安装 Desktop 应用或生产 Web artifact 已重建。

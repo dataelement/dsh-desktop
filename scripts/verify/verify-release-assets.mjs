@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { open, readFile, stat } from 'node:fs/promises'
+import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
+import runtimeManifest from '../release/runtime-manifest.cjs'
+
+const { parseManifest } = runtimeManifest
 
 function releaseAssetManifest(artifactPrefix = 'dsh-desktop') {
   if (typeof artifactPrefix !== 'string' || artifactPrefix.length > 64 ||
@@ -19,11 +22,18 @@ function releaseAssetManifest(artifactPrefix = 'dsh-desktop') {
     macArm64Zip,
     macX64Zip,
     windowsSetupExe,
+    runtimes: [
+      [`${artifactPrefix}-mac-arm64.runtime.json`, 'darwin', 'arm64'],
+      [`${artifactPrefix}-mac-x64.runtime.json`, 'darwin', 'x64'],
+      [`${artifactPrefix}-windows-x64.runtime.json`, 'win32', 'x64']
+    ],
     all: [
       `${artifactPrefix}-mac-arm64.dmg`, macArm64Zip, `${macArm64Zip}.blockmap`,
       `${artifactPrefix}-mac-x64.dmg`, macX64Zip, `${macX64Zip}.blockmap`,
       windowsSetupExe, `${windowsSetupExe}.blockmap`,
-      'latest-mac.yml', 'latest.yml'
+      'latest-mac.yml', 'latest.yml',
+      `${artifactPrefix}-mac-arm64.runtime.json`, `${artifactPrefix}-mac-x64.runtime.json`,
+      `${artifactPrefix}-windows-x64.runtime.json`
     ]
   }
 }
@@ -39,7 +49,8 @@ const DEFAULT_MINIMUM_BYTES = {
   zip: 100 * 1024 * 1024,
   exe: 100 * 1024 * 1024,
   blockmap: 1024,
-  yml: 64
+  yml: 64,
+  runtime: 1
 }
 
 async function sha512(file) {
@@ -59,6 +70,7 @@ function assetKind(name) {
   if (name.endsWith('.zip')) return 'zip'
   if (name.endsWith('.exe')) return 'exe'
   if (name.endsWith('.yml')) return 'yml'
+  if (name.endsWith('.runtime.json')) return 'runtime'
   throw new Error(`Unsupported release asset: ${name}`)
 }
 
@@ -122,6 +134,16 @@ export async function verifyReleaseAssets(releaseDir, version, options = {}) {
       throw new Error(`${name} is unexpectedly small (${fileStat.size} bytes)`)
     }
     await assertFileHeader(file, kind, fileStat.size)
+  }
+
+  for (const [name, platform, arch] of assets.runtimes) {
+    const manifest = parseManifest(JSON.parse(await readFile(join(root, name), 'utf8')))
+    if (manifest.release !== version || manifest.platform !== platform || manifest.arch !== arch || manifest.stage !== 'signed') {
+      throw new Error(name + ' does not describe the final signed runtime for release ' + version)
+    }
+  }
+  for (const name of await readdir(root)) {
+    if (!assets.all.includes(name)) throw new Error('Unexpected release asset: ' + name)
   }
 
   await assertUpdateEntry(root, 'latest.yml', version, assets.windowsSetupExe)

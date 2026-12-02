@@ -60,12 +60,12 @@ describe('DSH PPT built-in plugin', () => {
     }
   })
 
-  it('ships Harness 0.2.2-compatible peer ranges in both generated packages', async () => {
-    const expected = '^0.1.5-rc.1 || ^0.1.6-alpha.2 || ^0.1.7-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.2-rc.1 || ^0.2.2-rc.4'
+  it('ships Harness 0.2.3-alpha.3-compatible peer ranges in both generated packages', async () => {
+    const expected = '^0.1.5-rc.1 || ^0.1.6-alpha.2 || ^0.1.7-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.2-rc.1 || ^0.2.2-rc.4 || 0.2.3-alpha.3'
     const core = JSON.parse((await artifact('core')).get('package/package.json')!.toString('utf8'))
     const adapter = JSON.parse((await artifact('adapter')).get('package/package.json')!.toString('utf8'))
-    expect(core.peerDependencies['@deepseek-ai/cordis']).toBe('~4.0.4 || ^4.0.6-alpha.1 || ^4.1.0')
-    expect(adapter.peerDependencies['@deepseek-ai/cordis']).toBe('~4.0.4 || ^4.0.6-alpha.1 || ^4.1.0')
+    expect(core.peerDependencies['@deepseek-ai/cordis']).toBe('~4.0.4 || ^4.0.6-alpha.1 || ^4.1.0 || 4.2.0-alpha.2')
+    expect(adapter.peerDependencies['@deepseek-ai/cordis']).toBe('~4.0.4 || ^4.0.6-alpha.1 || ^4.1.0 || 4.2.0-alpha.2')
 
     for (const [name, range] of Object.entries(core.peerDependencies as Record<string, string>)) {
       if (name.startsWith('@deepseek-ai/dsh-')) expect(range).toBe(expected)
@@ -201,7 +201,7 @@ describe('DSH PPT built-in plugin', () => {
     expect(patch).not.toContain('heroModeCluster')
     expect(client.split('renderSlot("conversation.hero.options", {})')).toHaveLength(2)
     expect(client).toContain('sessionId === void 0 ? null : (0, react_jsx_runtime.jsx)("div", {')
-    expect(client).toContain('input !== void 0 && sessionId !== void 0 ? renderSlot("conversation.composer.dock", extensionZone ?? {}) : null')
+    expect(client).toMatch(/input !== void 0 && sessionId !== void 0 \? renderSlot\("conversation\.composer\.dock", extensionZone \?\? \{\}\)\s*:\s*null/)
   })
 
   it('keeps the PPT slot kind and scope aligned with their published types', async () => {
@@ -215,7 +215,7 @@ describe('DSH PPT built-in plugin', () => {
       ['conversation.composer.dock', 'session']
     ] as const) {
       const escaped = name.replaceAll('.', '\\.')
-      expect(runtime).toMatch(new RegExp(`"${escaped}": \\{\\s*kind: "list",\\s*scope: "${scope}"`))
+      expect(runtime).toMatch(new RegExp(`"${escaped}":\\s*\\{\\s*kind:\\s*["\x60]list["\x60],\\s*scope:\\s*["\x60]${scope}["\x60]`))
       expect(types).toMatch(new RegExp(`'${escaped}': \\{\\s*kind: 'list';\\s*scope: '${scope}'`))
     }
   })
@@ -285,7 +285,7 @@ describe('opening PPT template card', () => {
       leadingUserKey: null,
       leadingPendingId: null
     })
-    const flow = sourceSlice(chat, 'const ChatFlow = (0, react.memo)(function ChatFlow', 'const running = useSession')
+    const flow = sourceSlice(chat, 'function ChatFlow(', 'const running = useSession')
     expect(flow).toContain('const hasMore = useSession((snapshot) => snapshot.hasMore)')
     expect(flow).not.toContain('useChat((snapshot) => snapshot.hasMore)')
     expect(chat).toContain('renderSlot("conversation.chat.userMessageFooter", { leading: true })')

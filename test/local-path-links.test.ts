@@ -86,10 +86,10 @@ describe('assistant local path links', () => {
     expect(patch.split('\n').some(line =>
       line.startsWith('+') && line.includes('if(paths===null&&presented.length===0)return void 0')
     )).toBe(false)
-    expect(primitives).toContain('mention.kind === "folder" ? "folder"')
+    expect(primitives).toMatch(/mention\.kind\s*===\s*["`]folder["`]\s*\?\s*["`]folder["`]/)
     expect(primitives).toContain('kind?: "file" | "folder"')
-    expect(chat).toContain('options?.revealInFileManager === true')
-    expect(chat).toContain('openWorkspacePath({ path: hostPathForOpen(cwd, workingPath) })')
+    expect(chat).toContain('options?.revealInFileManager===true')
+    expect(chat).toContain('openWorkspacePath({path:workingPath})')
     expect(chat).toContain('if (!opened.ok) throw opened.error')
     expect(chat).toContain('requestOpenFile(fileOpenError.path, fileOpenError.options)')
     expect(chat).toContain('readonly revealInFileManager?: boolean')
@@ -279,12 +279,14 @@ describe('assistant local path links', () => {
 
   it('parses colon and GitHub line suffixes in Markdown file links and normalizes chat openFile targets', async () => {
     const primitives = await readFile(
-      'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/index.js',
+      'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js',
       'utf8'
     )
     const parseFileLinkFn = extractFunction(primitives, 'parseFileLink')
     expect(parseFileLinkFn).toBeDefined()
-    const parseFileLink = new Function(`${parseFileLinkFn}\nreturn parseFileLink`)() as (
+    const isExplicitFilePathFn = extractFunction(primitives, 'isExplicitFilePath')
+    expect(isExplicitFilePathFn).toBeDefined()
+    const parseFileLink = new Function(`${isExplicitFilePathFn}\n${parseFileLinkFn}\nreturn parseFileLink`)() as (
       value: string
     ) => { path: string; line?: number } | undefined
 

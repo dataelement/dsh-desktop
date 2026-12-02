@@ -26,8 +26,8 @@ function createSnapshotStore(snapshot) {
 const dependencies = {
   '@deepseek-ai/cordis': { Service: class {} },
   '@deepseek-ai/dsh-client-store': { createSnapshotStore },
-  '@deepseek-ai/dsh-client-ui-primitives': {},
-  '@deepseek-ai/dsh-client-ui-slots': {},
+  '@deepseek-ai/dsh-client-ui-primitives/client': {},
+  '@deepseek-ai/dsh-client-ui-slots/client': {},
   react: React,
   'react-dom': ReactDOM,
   'react/jsx-runtime': jsx,
@@ -38,7 +38,7 @@ const dependencies = {
 function loadRuntime(packageName, internals) {
   const packageDir = dirname(require.resolve(packageName + '/package.json'))
   const source = readFileSync(join(packageDir, 'lib/client.js'), 'utf8')
-  const browserModule = source.replace('return module.exports}});', 'return { ' + internals.join(', ') + ' }}});')
+  const browserModule = source.replace(/exports\.apply\s*=\s*apply;/, 'exports.native = { ' + internals.join(', ') + ' }; exports.apply = apply;')
   if (browserModule === source) throw new Error('Could not locate the DSH client module factory return for ' + packageName)
   let api
   const loader = { load: ({ factory }) => { api = factory(name => dependencies[name]) } }
@@ -48,7 +48,7 @@ function loadRuntime(packageName, internals) {
   } finally {
     vi.unstubAllGlobals()
   }
-  return api
+  return api.native
 }
 
 let composer, InputTriggerController, input, root

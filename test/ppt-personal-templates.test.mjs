@@ -32,8 +32,7 @@ async function fixture(existingRoot) {
   await mkdir(workspace, { recursive: true });
   const tools = new Map(); const routes = new Map(); let rpc;
   const connection = {
-    rpc: { handle: (_route, handler) => { rpc = handler; } },
-    requestRejection: req => req.headers.authorization === 'Bearer test-session' ? undefined : 401
+    rpc: { handle: (_route, handler) => { rpc = handler; } }
   };
   const host = {
     provide() {},
@@ -64,10 +63,14 @@ async function fixture(existingRoot) {
     const req = Readable.from([Buffer.from(JSON.stringify({ rpcId: 'template-request', payload: { ...payload, sessionId: 'session-a' } }))]);
     Object.assign(req, { method: 'POST', url: `${channel}/${endpoint}`, headers: authorized ? { authorization: 'Bearer test-session' } : {} });
     const response = { status: undefined, body: undefined };
-    await routes.get(channel).handler(req, {
+    const route = routes.get(channel);
+    expect(route.auth).toBe('required');
+    // Mirror WebServer admission; real TCP authentication is covered in ppt-rpc-http-auth.
+    if (!authorized) return { status: 401, body: 'unauthorized' };
+    await route.handler(req, {
       writeHead(status) { response.status = status; },
       end(body) { response.body = body; }
-    });
+    }, { principal: { kind: 'owner' } });
     return response;
   }
   async function httpRequestOversize(bytes) {
@@ -83,10 +86,12 @@ async function fixture(existingRoot) {
     const req = Readable.from(body());
     Object.assign(req, { method: 'POST', url: '/dsh-ppt/template/prepare', headers: { authorization: 'Bearer test-session' } });
     const response = { status: undefined, body: undefined };
-    await routes.get('/dsh-ppt').handler(req, {
+    const route = routes.get('/dsh-ppt');
+    expect(route.auth).toBe('required');
+    await route.handler(req, {
       writeHead(status) { response.status = status; },
       end(body) { response.body = body; }
-    });
+    }, { principal: { kind: 'owner' } });
     return response;
   }
   return { root, storage, workspace, request, tool, rpc, httpRequest, httpRequestOversize };

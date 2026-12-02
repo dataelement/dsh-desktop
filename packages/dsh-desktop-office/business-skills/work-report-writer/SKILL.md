@@ -1,6 +1,6 @@
 ---
 name: work-report-writer
-description: 从当前工作记录整理日报、周报、月报和阶段总结，明确本期交付、结果依据、风险、依赖与下期计划，配合 office-docx 交付可编辑 Word。
+description: 从当前工作记录整理日报、周报、月报和阶段总结，明确本期交付、结果依据、风险、依赖与下期计划，配合 office 交付可编辑 Word。
 license: MIT
 ---
 
@@ -26,7 +26,7 @@ license: MIT
 
 ## 制作和复核
 
-配合 office-docx 与 load_workspace_dependencies 返回的安装级 Python。用户选择案例时，用 office_template 获取工作副本，参考案例的标题层级、正文样式和表格列宽，按用户实际记录替换全文。日报通常一页，较长总结按内容自然分页，表头重复、行高自动、标题与正文相邻。
+配合 office 与 load_workspace_dependencies 返回的安装级 Python。用户选择案例时，用 office_template 获取工作副本，参考案例的标题层级、正文样式和表格列宽，按用户实际记录替换全文。日报通常一页，较长总结按内容自然分页，表头重复、行高自动、标题与正文相邻。
 
 核对周期、状态、数字、日期、责任人与交付依据。用官方 Kit 导出 PDF 并逐页检查，最终用 present 交付可编辑 DOCX。案例中的项目、人物、时间和结果提供演示结构，实际报告依据当前材料生成。
 

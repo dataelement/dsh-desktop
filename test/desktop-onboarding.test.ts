@@ -143,7 +143,7 @@ function loadPlugin(fetchImpl?: typeof fetch, showNotice = false, productName?: 
   return {
     plugin: definition.factory((id) => {
       if (id === 'react') return React
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') return new Proxy(primitives, {
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return new Proxy(primitives, {
         get: (target, key) => {
           if (!(key in target)) throw new Error(`UI primitives does not export ${String(key)}`)
           return Reflect.get(target, key)
@@ -244,8 +244,8 @@ describe('DSH Desktop onboarding wizard', () => {
   })
 
   it('uses components exported by the installed UI primitives', () => {
-    const primitivesTypes = readFileSync(path.join(projectRoot, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/icons/index.d.ts'), 'utf8')
-    const primitivesIndex = readFileSync(path.join(projectRoot, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/index.d.ts'), 'utf8')
+    const primitivesTypes = readFileSync(path.join(projectRoot, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/client/icons/index.d.ts'), 'utf8')
+    const primitivesIndex = readFileSync(path.join(projectRoot, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/client/index.d.ts'), 'utf8')
     expect(primitivesIndex).toContain("export { Button }")
     expect(primitivesIndex).toContain("export { Modal }")
     expect(primitivesTypes).toContain('export declare const IconGlobeOutlineRegular:')

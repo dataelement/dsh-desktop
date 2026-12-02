@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import ts from 'typescript'
 import type { ClientModuleSystem } from '@deepseek-ai/dsh-client-modules/client'
@@ -32,7 +33,7 @@ interface ClientApi {
   createClientModuleSystem(
     target: { mode: string; pendingQueue: Registration[]; load?: (registration: Registration) => void },
     bootstrap: { id: string; exports: unknown },
-    options: { boot: unknown; staticModules: Record<string, unknown> }
+    options: { boot: unknown; staticModules: Iterable<readonly [string, unknown]> }
   ): ClientModuleSystem
 }
 
@@ -44,6 +45,12 @@ async function loadShellRuntime(): Promise<ShellRuntime> {
   if (!candidate) throw new Error('locked web shell asset missing')
   const source = await readFile(join(assets, candidate), 'utf8')
   const file = ts.createSourceFile('web.js', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  // Resolve references by binding; minified locals can shadow unrelated
+  // top-level definitions after an upstream bundle rebuild.
+  const host = ts.createCompilerHost({ allowJs: true, noLib: true })
+  host.getSourceFile = (name) => name === 'web.js' ? file : undefined
+  const program = ts.createProgram(['web.js'], { allowJs: true, noLib: true }, host)
+  const checker = program.getTypeChecker()
   const definitions = new Map<string, { name: string; node: ts.Node; text: string }>()
   const units: Array<{ name: string; node: ts.Node; text: string }> = []
   for (const statement of file.statements) {
@@ -67,8 +74,11 @@ async function loadShellRuntime(): Promise<ShellRuntime> {
   const references = (node: ts.Node): Set<string> => {
     const result = new Set<string>()
     const visit = (child: ts.Node): void => {
-      if (ts.isIdentifier(child) && definitions.has(child.text)
-        && !(ts.isPropertyAccessExpression(child.parent) && child.parent.name === child)) result.add(child.text)
+      if (ts.isIdentifier(child)) {
+        const definition = definitions.get(child.text)
+        const symbol = checker.getSymbolAtLocation(child)
+        if (definition && symbol?.declarations?.some((declaration) => declaration === definition.node)) result.add(child.text)
+      }
       ts.forEachChild(child, visit)
     }
     visit(node)
@@ -102,9 +112,21 @@ async function loadShellRuntime(): Promise<ShellRuntime> {
       changed = true
     }
   }
-  const executable = units.filter((unit) => selected.has(unit.name)).map((unit) => unit.text).join(String.fromCharCode(10))
+  const selectedSource = units.filter((unit) => selected.has(unit.name)).map((unit) => unit.text).join(String.fromCharCode(10))
+  // The bundled Loader now uses import.meta.url for native import diagnostics.
+  // Supply the actual asset URL in this script VM; module loading still goes
+  // through the real client-module system installed by boot below.
+  const executableFile = ts.createSourceFile('shell.js', selectedSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const transformed = ts.transform(executableFile, [(context) => {
+    const visit: ts.Visitor = (node) => ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword
+      ? ts.factory.createObjectLiteralExpression([ts.factory.createPropertyAssignment('url', ts.factory.createStringLiteral(pathToFileURL(join(assets, candidate)).href))])
+      : ts.visitEachChild(node, visit, context)
+    return (root) => ts.visitNode(root, visit, ts.isSourceFile) ?? root
+  }])
+  const executable = ts.createPrinter().printFile(transformed.transformed[0] ?? executableFile)
+  transformed.dispose()
   return vm.runInNewContext(`${executable};({ Context: ${context.name}, boot: ${boot.name}, audit: ${audit.name}, mount: ${mount.name} })`, {
-    console: { ...console, error: vi.fn() }, setTimeout, clearTimeout
+    console: { ...console, error: vi.fn() }, setTimeout, clearTimeout, structuredClone
   }) as ShellRuntime
 }
 
@@ -114,7 +136,7 @@ async function fixture(failure: 'import' | 'apply' | 'pending', optional = true,
   let api: ClientApi | undefined
   vm.runInNewContext(source, {
     window: { __ModuleLoader__: { load({ factory }: { factory: () => ClientApi }) { api = factory() } } },
-    console: { ...console, error: vi.fn() }
+    console: { ...console, error: vi.fn() }, structuredClone
   })
   if (!api) throw new Error('client module bootstrap did not register')
   const mount = vi.fn(() => () => {})
@@ -144,7 +166,7 @@ async function fixture(failure: 'import' | 'apply' | 'pending', optional = true,
   const target = { mode: 'queue', pendingQueue: registrations, load: undefined as ((row: Registration) => void) | undefined }
   const modules = api.createClientModuleSystem(target, { id: '@deepseek-ai/dsh-client-modules', exports: api }, {
     boot: { rev: '1', entries, batches: [{ phase: 'application', url: '/??all/client.js&rev=1', rev: '1', entries: entries.map(({ id }) => id) }] },
-    staticModules: {}
+    staticModules: []
   })
   const ctx = new shell.Context()
   const bootAndMount = async (): Promise<void> => {
