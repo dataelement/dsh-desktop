@@ -86,6 +86,27 @@ describe('web profile copy', () => {
     expect(await migrateWebProfile(home)).toEqual({ status: 'source-absent' })
   })
 
+  it.runIf(process.platform === 'win32')('leaves legacy junctions in web and keeps the normal package usable in desktop', async () => {
+    const home = await homeWithWeb()
+    const web = join(home, 'profiles', 'web')
+    const desktop = join(home, 'profiles', 'desktop')
+    const modules = join(web, 'node_modules')
+    const installed = join(modules, 'installed')
+    const fallback = join(web, '.dsh-module-fallback', 'node_modules')
+    const projected = join(fallback, 'legacy-alias')
+    await mkdir(installed, { recursive: true })
+    await writeFile(join(installed, 'package.json'), '{"name":"installed"}')
+    await mkdir(fallback, { recursive: true })
+    await symlink(installed, projected, 'junction')
+    await symlink(projected, join(modules, 'legacy-alias'), 'junction')
+
+    expect(await migrateWebProfile(home)).toEqual({ status: 'copied' })
+    expect(await readFile(join(modules, 'legacy-alias', 'package.json'), 'utf8')).toBe('{"name":"installed"}')
+    expect(await readFile(join(desktop, 'node_modules', 'installed', 'package.json'), 'utf8')).toBe('{"name":"installed"}')
+    await expect(lstat(join(desktop, '.dsh-module-fallback'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lstat(join(desktop, 'node_modules', 'legacy-alias'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('keeps an external directory link after the partial directory is renamed', async () => {
     const home = await homeWithWeb()
     const web = join(home, 'profiles', 'web')
@@ -258,7 +279,34 @@ describe('windows profile link copy', () => {
     expect(io.copiedFiles).toEqual([])
   })
 
-  it('skips only the profile root lock', async () => {
+  it('skips the retired fallback tree and its links while keeping real packages and junctions', async () => {
+    const fallback = win32.join(windowsSource, '.dsh-module-fallback', 'node_modules')
+    const modules = win32.join(windowsSource, 'node_modules')
+    const external = 'D:\\plugins\\pkg'
+    const io = windowsIo([
+      link(win32.join(fallback, 'layout-base'), win32.join(modules, 'cytoscape-cose-bilkent', 'node_modules', 'layout-base'), 'missing'),
+      link(win32.join(modules, 'layout-base'), win32.join('..', '.dsh-module-fallback', 'node_modules', 'layout-base'), 'missing'),
+      link(win32.join(modules, '@scope', 'stale'), win32.toNamespacedPath(win32.join(fallback, '@scope', 'stale')), 'missing'),
+      link(win32.join(modules, 'external'), external, 'directory'),
+      file(win32.join(modules, 'installed', 'package.json')),
+      file(win32.join(windowsSource, 'nested', '.dsh-module-fallback', 'keep.txt'))
+    ], {
+      symlink: async (_target, _destination, type) => {
+        if (type !== 'junction') throw codeError('EPERM', 'operation not permitted')
+      }
+    })
+
+    await copyWindowsProfile(windowsRoots(), io.io)
+
+    expect(io.readDirectories).not.toContain(win32.dirname(fallback))
+    expect(io.symlinkCalls).toEqual([[external, win32.join(windowsStaging, 'node_modules', 'external'), 'junction']])
+    expect(io.copiedFiles).toEqual([
+      [win32.join(modules, 'installed', 'package.json'), win32.join(windowsStaging, 'node_modules', 'installed', 'package.json')],
+      [win32.join(windowsSource, 'nested', '.dsh-module-fallback', 'keep.txt'), win32.join(windowsStaging, 'nested', '.dsh-module-fallback', 'keep.txt')]
+    ])
+  })
+
+  it('skips the profile root lock and keeps nested locks', async () => {
     const io = windowsIo([
       file(win32.join(windowsSource, 'lock')),
       file(win32.join(windowsSource, 'nested', 'lock')),

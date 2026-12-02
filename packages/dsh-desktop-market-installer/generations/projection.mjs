@@ -552,7 +552,7 @@ async function prepareGenerationProjection(dshHome, profile) {
   // for an empty Profile and overwritten with a reduced generated manifest.
   const manifestState = await readProfileManifest(dir)
   // Desired packages remain installed even when their activation switch is off.
-  const enabled = await resolveEnabledGenerations(dshHome, { recoverMissing: true })
+  const enabled = await resolveEnabledGenerations(dshHome)
   const disabled = new Set(await readDisabledPlugins(dir).catch(() => []))
   manifestState.disabledPlugins = disabled
   const targets = new Map()
@@ -563,7 +563,6 @@ async function prepareGenerationProjection(dshHome, profile) {
       if (!disabled.has(pluginName)) throw error
       // Keep the installed inventory/previous link for a disabled broken package,
       // so Plugin Manager can diagnose or remove it without blocking startup.
-      continue
     }
   }
   const linkSpecs = new Map()

@@ -46,11 +46,6 @@ export function installGeneration(
   options: GenerationInstallOptions
 ): Promise<GenerationInstallResult>
 
-export function materializeWindowsGenerationLinks(
-  root: string,
-  platform?: NodeJS.Platform
-): Promise<number>
-
 export function installPnpmArguments(
   options: Pick<
     GenerationInstallOptions,

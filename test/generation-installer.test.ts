@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   generationBuildApprovals,
   installGeneration,
-  materializeWindowsGenerationLinks,
   pinnedGitBuildApproval,
   verifyGenerationPeers
 } from '../packages/dsh-desktop-market-installer/generations/installer'
@@ -28,22 +27,6 @@ describe('the generation installer', () => {
   afterEach(async () => {
     await Promise.all(homes.map((home) => rm(home, { recursive: true, force: true })))
     homes.length = 0
-  })
-
-  it('materializes dependency symlinks for Windows generation promotion', async () => {
-    const home = await freshHome()
-    const target = join(home, 'store', 'layout-base')
-    const root = join(home, 'staging')
-    await mkdir(target, { recursive: true })
-    await writeFile(join(target, 'package.json'), '{"name":"layout-base","version":"1.0.0"}')
-    await mkdir(join(root, 'node_modules', 'cytoscape-cose-bilkent'), { recursive: true })
-    await symlink(target, join(root, 'node_modules', 'cytoscape-cose-bilkent', 'layout-base'))
-
-    expect(await materializeWindowsGenerationLinks(root, 'win32')).toBe(1)
-    expect((await lstat(join(root, 'node_modules', 'cytoscape-cose-bilkent', 'layout-base'))).isSymbolicLink())
-      .toBe(false)
-    expect(await readFile(join(root, 'node_modules', 'cytoscape-cose-bilkent', 'layout-base', 'package.json'), 'utf8'))
-      .toContain('layout-base')
   })
 
   /** Populate a staging node_modules the way pnpm would, then hand back success. */
