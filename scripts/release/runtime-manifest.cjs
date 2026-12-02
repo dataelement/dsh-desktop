@@ -46,9 +46,12 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
   const bodies = new Map()
   const unpacked = new Set()
   for (const entry of asar.listPackage(archive)) {
-    const name = entry.replace(/^[/\\]/u, '')
+    // listPackage uses the build host's separators; persisted inventory paths are always POSIX.
+    const name = entry.replaceAll('\\', '/').replace(/^\//u, '')
     runtimePath(resources, name)
-    const info = asar.statFile(archive, name, false)
+    // ASAR lookup splits dirname on path.sep, so its API still needs a host-native path.
+    const archiveName = path.join(...name.split('/'))
+    const info = asar.statFile(archive, archiveName, false)
     if (info.link !== undefined) throw new Error(`Unexpected ASAR symlink: ${name}`)
     if (info.files) continue
     const logical = `app.asar/${name}`
@@ -67,7 +70,7 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
       body = fs.readFileSync(physical)
       executable = platform !== 'win32' && (stat.mode & 0o111) !== 0
       unpacked.add(`app.asar.unpacked/${name}`)
-    } else body = asar.extractFile(archive, name)
+    } else body = asar.extractFile(archive, archiveName)
     files.push(fileRecord(logical, body, executable, info.unpacked ? 'unpacked' : 'asar'))
     if (PACKAGE.test(name) || name === 'package.json' || name.endsWith('/current.json')) bodies.set(logical, body)
   }

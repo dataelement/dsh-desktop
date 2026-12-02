@@ -26,6 +26,7 @@
     "postinstall": "patch-package && node scripts/release/install-brand-assets.mjs && install-electron --no",
     "dev": "npm run office:prepare && npm run ppt:build && electron-vite dev",
     "build": "npm run office:prepare && npm run ppt:build && electron-vite build",
+    "cua:windows:prepare": "node scripts/cua-windows/prepare.mjs",
     "icons:generate": "node scripts/release/generate-app-icons.mjs",
     "loader:generate": "node scripts/release/generate-loader-gifs.mjs",
     "preview": "electron-vite preview",

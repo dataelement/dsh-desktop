@@ -97,7 +97,11 @@ describe('optional-capability product boundaries', () => {
   it.runIf(process.platform === 'win32')('ships the actual Windows helper selected by the installed provider', async () => {
     // This target-native check deliberately fails if the upstream optional package
     // omits native/bin, even when the unpack glob itself is correct.
-    await access(join(root, 'node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-' + process.arch, 'dsh-cua-windows.exe'), constants.X_OK)
+    const { verifyPayload } = await import('../../scripts/cua-windows/payload.mjs')
+    const directory = join(root, 'node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-' + process.arch)
+    await access(join(directory, 'dsh-cua-windows.exe'), constants.X_OK)
+    // A lone exe cannot prove the self-contained runtime or same-version source.
+    await verifyPayload(directory)
   })
 
   it('keeps application updates on the product feed and out of the official update modules', async () => {

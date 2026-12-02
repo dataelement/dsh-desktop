@@ -52,6 +52,10 @@
 
 后续 PPT 构建迁移将根依赖改为可在干净 checkout 安装的本地源码包；统一准备入口在忽略的 `.build/ppt-runtime/` 中生成模板、预览和完整插件目录，再投影到开发 `node_modules` 并由 Electron Builder 显式装配。仓库不再跟踪 `ppt-bundles/*.tgz`、模板生成树或 `artifacts.json`，测试同时检查生成包内容和禁止回归的 Git 跟踪边界。
 
+## Windows CUA 同版本源码补建
+
+alpha.3 发布包缺失的 Windows helper 由 [固定官方源码与工具链](cua-windows-native-build.md) 补建；输入 commit、归档 SHA-256 和 SDK 维护在 [source.json](../scripts/cua-windows/source.json)，不提交第三方源码与生成的原生副本，不改 npm JS 包与 lock。Windows CI 在安装依赖后、消费前执行 locked NuGet restore、协议测试和完整 self-contained publish，原子投影并校验逐文件 receipt。失败不得退回旧输出，实际 Windows 编译和安装资源验收仍须通过。
+
 ## 6. 安装资源运行时清单
 
 唯一维护入口是 [runtime-manifest.cjs](../scripts/release/runtime-manifest.cjs) 与 [runtime-requirements.cjs](../scripts/release/runtime-requirements.cjs)。清单由最终组装的 Resources 生成，不从开发目录推断安装资源存在，也不改变 Profile 的依赖解析拓扑。[after-pack.cjs](../scripts/release/after-pack.cjs) 在既有 Harness、ASAR、PPT 与 Office 行为门禁旁执行 assembled 清单生成与回读校验；普通 dev/build 不生成安装清单。

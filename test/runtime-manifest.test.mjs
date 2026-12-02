@@ -5,7 +5,7 @@ import { finished } from 'node:stream/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const asar = require('@electron/asar')
@@ -47,6 +47,31 @@ it('records final ASAR bytes, physical unpacked bytes, versions, paths and modes
   expect(verifyRuntimeManifest(resources, policy, target)).toEqual(first)
   expect(first.files.some(file => file.path.includes(root))).toBe(false)
 })
+it('inventories Windows ASAR listing separators with identical portable paths and bytes', () => {
+  const expected = createRuntimeManifest(resources, policy, target)
+  const listing = asar.listPackage(archive)
+  const list = vi.spyOn(asar, 'listPackage').mockImplementation(() => listing.map(entry => entry.replaceAll('/', '\\')))
+  try {
+    const actual = writeRuntimeManifest(resources, policy, target)
+    expect(actual).toEqual(expected)
+    expect(actual.files.every(file => !file.path.includes('\\'))).toBe(true)
+    expect(verifyRuntimeManifest(resources, policy, target)).toEqual(expected)
+  } finally {
+    list.mockRestore()
+  }
+})
+
+it.each(['\\..\\outside', '\\node_modules\\..\\outside', '\\\\server\\share', 'C:\\outside'])(
+  'rejects an unsafe ASAR listing path after separator conversion: %s', entry => {
+    const list = vi.spyOn(asar, 'listPackage').mockReturnValue([entry])
+    try {
+      expect(() => createRuntimeManifest(resources, policy, target)).toThrow('Invalid runtime relative path')
+    } finally {
+      list.mockRestore()
+    }
+  }
+)
+
 it('does not normalize missing entries or packages into a new descriptor', async () => {
   await unlink(join(source, 'entry.js')); await pack()
   expect(() => writeRuntimeManifest(resources, policy, target)).toThrow('Missing required runtime file')
