@@ -214,6 +214,20 @@ it.skipIf(process.platform === 'win32')('allows only named internal Python alias
   await symlink(join(source, 'entry.js'), join(resources, 'python/bin/python3'))
   expect(() => createRuntimeManifest(resources, approved, target)).toThrow('symlink')
 })
+it('records codesign slots for a non-Mach-O bundle only after signing', async () => {
+  const signature = 'app.asar.unpacked/node_modules/plugin/LibreOfficeDev.app/Contents/_CodeSignature'
+  for (const [name, body] of Object.entries({
+    CodeDirectory: 'directory', CodeRequirements: 'requirements', CodeSignature: 'signature', CodeResources: 'resources'
+  })) await put(join(resources, signature, name), body)
+  expect(() => createRuntimeManifest(resources, policy, target)).toThrow('Untracked unpacked')
+  const signedTarget = { ...target, stage: 'signed' }
+  const signed = createRuntimeManifest(resources, policy, signedTarget)
+  for (const name of ['CodeDirectory', 'CodeRequirements', 'CodeSignature', 'CodeResources']) {
+    expect(signed.files).toContainEqual(expect.objectContaining({ path: `${signature}/${name}`, storage: 'resource' }))
+  }
+  await put(join(resources, signature, 'extra'), 'nope')
+  expect(() => createRuntimeManifest(resources, policy, signedTarget)).toThrow('Untracked unpacked')
+})
 it.skipIf(process.platform === 'win32')('records changed signed native bytes in a new external inventory and detects later tampering', async () => {
   const assembled = writeRuntimeManifest(resources, policy, target)
   await put(join(resources, 'app.asar.unpacked/node_modules/plugin/helper'), 'signed native helper with larger bytes')

@@ -62,7 +62,7 @@ alpha.3 发布包缺失的 Windows helper 由 [固定官方源码与工具链](c
 
 Resources/desktop-runtime.json 的 stage=assembled 表示签名前组装状态。记录 ASAR 逻辑文件及实际 unpacked/额外资源的相对路径、size、SHA256、executable，包名、版本和路径；包版本由 checkout 的锁文件与本地权威源码包 manifest 独立约束，必须入口和目标 native payload 由单独 policy 明确列出。[runtime-package-graph.cjs](../scripts/release/runtime-package-graph.cjs) 以精确包身份和逐父包的实际依赖解析边验证锁定闭包，允许 Electron Builder 合法 hoist，但不允许父包解析到另一个锁内版本。npm file: 包按其物理源码位置的锁记录保留私有依赖，例如 PPT 私有 TypeScript 6 显式装配到该包下，不以根开发用 TypeScript 5 代替。缺包、混版、缺入口、缺 native、缺 POSIX 执行位在生成清单前失败，不能把缺文件正常化为新基线。拒绝路径逃逸和意外 symlink；Office Python 的具名相对别名只在目标仍位于 Resources 内且是普通文件时接受。
 
-codesign/Windows 签名会改变 native 字节，签名前清单不能用作签名后启动时的完整字节校验。最后一次签名后、上传前执行外置 sidecar，包含同一套独立要求、release/platform/arch 与 policy 摘要，重新记录全部 native 实际字节；不改写已签名 .app。signed 清单也纳入内置 assembled 清单本身，并允许签名生成的 _CodeSignature/CodeResources 被记录。清单比对不替代代码签名验证和既有真实运行 smoke。
+codesign/Windows 签名会改变 native 字节，签名前清单不能用作签名后启动时的完整字节校验。最后一次签名后、上传前执行外置 sidecar，包含同一套独立要求、release/platform/arch 与 policy 摘要，重新记录全部 native 实际字节；不改写已签名 .app。signed 清单也纳入内置 assembled 清单本身，并允许签名生成的 `_CodeSignature` 槽位被记录：Mach-O bundle 只有 `CodeResources`；可执行文件不是 Mach-O 的 bundle（如 LibreOfficeDev.app）还会写出 `CodeDirectory`、`CodeRequirements` 和 `CodeSignature`。其它未出现在 ASAR 头里的 unpacked 文件仍然拒绝。清单比对不替代代码签名验证和既有真实运行 smoke。
 
 以下命令中的输出父目录必须存在，输出文件必须位于应用外；create 拒绝覆盖旧 sidecar。Resources 可以是 macOS .app/Contents/Resources、Windows unpacked/resources 或 Linux unpacked/resources，平台与架构必须显式传入；可在最后增加 checkout projectDir（默认当前目录）。CI 保存并分发 sidecar 与对应的同一安装产物。
 

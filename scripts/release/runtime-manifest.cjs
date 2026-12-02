@@ -7,6 +7,9 @@ const { verifyPackageGraph } = require('./runtime-package-graph.cjs')
 
 const MANIFEST_FILE = 'desktop-runtime.json'
 const PACKAGE = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\/package\.json$/u
+// Mach-O bundles keep the signature in the binary and only add CodeResources.
+// A bundle whose executable is a script (LibreOfficeDev.app) also gets the other three slots.
+const SIGNED_BUNDLE_SIGNATURE = /\/_CodeSignature\/(?:CodeResources|CodeDirectory|CodeRequirements|CodeSignature)$/u
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** Portable paths are metadata, never filesystem expressions. */
@@ -85,7 +88,7 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
       const physical = runtimePath(resources, name)
       if (entry.isDirectory()) visit(physical, name + '/')
       else if (entry.isFile()) {
-        if (name.startsWith('app.asar.unpacked/') && !unpacked.has(name) && !(stage === 'signed' && /\/_CodeSignature\/CodeResources$/u.test(name))) throw new Error(`Untracked unpacked runtime file: ${name}`)
+        if (name.startsWith('app.asar.unpacked/') && !unpacked.has(name) && !(stage === 'signed' && SIGNED_BUNDLE_SIGNATURE.test(name))) throw new Error(`Untracked unpacked runtime file: ${name}`)
         files.push(physicalFileRecord(name, physical, platform))
       } else if (entry.isSymbolicLink() && allowedLinks[name] === fs.readlinkSync(physical)) {
         const linkTarget = allowedLinks[name]
