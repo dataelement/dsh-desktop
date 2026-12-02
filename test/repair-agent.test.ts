@@ -1,11 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   analyzeCrashContext,
+  buildSystemRepairPrompt,
   extractRelevantCrashLogs,
   RepairAgentService
 } from '../src/main/repair-agent'
 
 describe('RepairAgentService', () => {
+  it.each(['en', 'zh'] as const)('briefs repair across all Profiles instead of assuming web (%s)', locale => {
+    const prompt = buildSystemRepairPrompt({ locale, platform: 'test', arch: 'test', nodeVersion: 'test', desktopVersion: 'test', workspaceDirectory: '/fixture/home', logsSample: [] })
+    expect(prompt).toContain('Enterprise')
+    expect(prompt).toContain('profiles')
+    expect(prompt).toContain('desktop')
+  })
   it('keeps normal repair in its running Harness and selects the built-in repair mode', async () => {
     const requests: Array<{ endpoint: string; request: Record<string, unknown> }> = []
     const ensureHarnessReady = vi.fn()

@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { DesktopStorageManager } from '../profile/desktop-storage'
-import { prepareGenerationsForLaunch } from '../profile/generation-launch'
+import { prepareDesktopProfileForHost } from './profile-startup'
+import { ShellProfileMaintenance } from './profile-maintenance'
 import { FATAL_REPORT_NAME, recordFatalFailure, redactFatalText } from '../recovery/fatal-entry'
 import { migrateWebProfile } from '../profile/profile-rename'
 import { desktopDiagnostics, initializeDesktopService } from '../desktop-service'
@@ -763,7 +764,6 @@ async function main(): Promise<void> {
   const desktopStorage = new DesktopStorageManager(projectDir, {
     onError: (error, context) => { console.error(`[desktop-storage] ${context}:`, error) }
   })
-  if (!safeMode) await prepareGenerationsForLaunch(dshHome, line => { console.error(line) }, 'desktop')
   flushOnClose = () => { desktopStorage.flushSync() }
   const runtimeDir = app.getAppPath()
   const hostEntry = fileURLToPath(new URL('./host.js', import.meta.url))
@@ -1023,6 +1023,10 @@ async function main(): Promise<void> {
   async function prepareDesktopHost(): Promise<void> {
     const result = await loginShell
     hostEnvironment = result.environment
+    await prepareDesktopProfileForHost({
+      dshHome, runtimeDir, safeMode,
+      note: line => { console.error(line); harnessLog.note(line) }
+    })
     if (!safeMode) {
       await startDesktopProduct({ userDataPath: app.getPath('userData'), dshHome, safeMode, version: app.getVersion() })
       if (!productWindowAttached) {
@@ -1287,17 +1291,9 @@ async function main(): Promise<void> {
       blocked: () => stability.blocksNavigation(),
       showWaiting: showHarnessRestartWaiting,
       stop: () => backend.stop(),
-      // Issue #912: the "restart Harness" entry point must apply the pending
-      // generation changes its banner announces. The projection runs while the
-      // host is stopped (generation removals are unsafe under a running host) and
-      // is skipped in safe mode, matching the launch-time projection.
-      prepareStart: () => {
-        if (safeMode) return Promise.resolve()
-        return prepareGenerationsForLaunch(dshHome, line => {
-          console.error(line)
-          harnessLog.note(line)
-        }, 'desktop')
-      },
+      // Core repair and projection share the backend start preparation.
+      // Repair failures must reject startup instead of continuing through this hook.
+      prepareStart: () => Promise.resolve(),
       reportPrepareStartFailure: error => {
         console.error('[harness-restart] prepareStart failed', error)
         const detail = error instanceof Error ? error.message : String(error)
@@ -1677,6 +1673,21 @@ async function main(): Promise<void> {
     }
   }
   if (safeMode) {
+    const profileMaintenance = new ShellProfileMaintenance({
+      dshHome, runtimeDir,
+      activeProfiles: () => [SAFE_MODE_PROFILE],
+      note: line => { console.info(line); harnessLog.note(line) },
+      packageRuntime: () => {
+        const pnpm = pnpmEntryPath(runtimeDir, existsSync)
+        if (pnpm === undefined) throw new Error('Bundled pnpm is unavailable for Profile maintenance')
+        return {
+          dshHome, nodeExecutablePath: electronNodeExecutable(process.execPath),
+          pnpmEntryPath: pnpm, pnpmRunnerPath: pluginPnpmRunnerPath(runtimeDir),
+          hideConsoleBootstrapPath: packagedPagePath('windows-hide-console-import.mjs'),
+          environment: hostEnvironment
+        }
+      }
+    })
     void runSafeModeManager({
       dshHome,
       profile: DESKTOP_PROFILE,
@@ -1692,6 +1703,37 @@ async function main(): Promise<void> {
       exitSafeMode,
       loadBackups: async () => (await snapshotPluginRemovalLedger(dshHome)).backups,
       loadHealthReports: () => loadDesktopHealthReports(),
+      loadProfiles: async () => {
+        const zh = legacyLocale(menuLocale) === 'zh'
+        const labels = {
+          ready: zh ? '就绪' : 'Ready', 'needs-repair': zh ? '需要维修' : 'Needs repair',
+          busy: zh ? '使用中' : 'In use', skipped: zh ? '已跳过' : 'Skipped',
+          invalid: zh ? '配置无效' : 'Invalid', error: zh ? '检查失败' : 'Inspection failed'
+        }
+        return (await profileMaintenance.inspect()).map(report => ({
+          name: report.name, status: labels[report.status],
+          repairable: report.kind === 'normal' && report.status !== 'busy' && report.status !== 'error',
+          detail: [report.detail,
+            ...report.conflicts.map(issue => issue.packageName + ': ' + issue.installedVersion + ' → ' + issue.bundledVersion + ' (' + issue.reason + ')'),
+            ...(report.missingDependencies.length ? [(zh ? '缺少依赖：' : 'Missing dependencies: ') + report.missingDependencies.join(', ')] : [])
+          ].filter(Boolean).join('\n')
+        }))
+      },
+      repairProfiles: async selection => {
+        const zh = legacyLocale(menuLocale) === 'zh'
+        const names = selection === 'all' ? (zh ? '全部普通 Profile' : 'all normal Profiles') : selection.join(', ')
+        if (!await confirmMaintenance(
+          zh ? '对 ' + names + ' 执行增量依赖修复？现有依赖树和锁文件将保留供 pnpm 更新，可能下载缺失依赖并运行安装脚本。使用中的 Profile 会跳过。'
+            : 'Incrementally repair ' + names + '? The existing tree and lockfile are retained for pnpm updates. Missing dependencies may download and installation scripts may run. Profiles in use are skipped.',
+          zh ? '修复依赖' : 'Repair dependencies'
+        )) return { ok: true, notice: zh ? '已取消，依赖未修改。' : 'Cancelled; dependencies were not changed.' }
+        const results = await profileMaintenance.repair(selection)
+        return {
+          ok: results.every(result => result.status === 'repaired'),
+          notice: results.length ? results.map(result => result.name + ': ' + (result.status === 'repaired' ? (zh ? '依赖复检完成；运行时需退出安全模式后验证' : 'Dependencies checked; runtime validation requires leaving Safe Mode') : (result.detail ?? result.status))).join('\n')
+            : (zh ? '没有可维修的普通 Profile。' : 'No normal Profiles are available for repair.')
+        }
+      },
       upgradePlugins: plugins => upgradeDesktopPlugins(plugins),
       openRecoveryDirectory: () => revealPath(dshHome, app.getLocale().toLowerCase().startsWith('zh')
         ? '已打开 Profile 恢复材料目录。'

@@ -281,15 +281,17 @@ describe('harness restart prepareStart', () => {
     expect(calls).toEqual(['stop', 'start'])
   })
 
-  it('writes restart projection notes to the harness log and skips safe mode', async () => {
+  it('runs restart maintenance through the shared backend preparation', async () => {
     const source = await readFile(new URL('../../src/main/shell/app.ts', import.meta.url), 'utf8')
     const start = source.indexOf('function harnessRestartSteps')
     const end = source.indexOf('async function showHarnessRestartWaiting')
     const stepsSource = source.slice(start, end)
     expect(stepsSource).toContain('prepareStart:')
-    expect(stepsSource).toContain('if (safeMode) return Promise.resolve()')
-    expect(stepsSource).toContain("prepareGenerationsForLaunch(dshHome, line => {")
-    expect(stepsSource).toContain('harnessLog.note(line)')
+    expect(stepsSource).toContain('prepareStart: () => Promise.resolve()')
+    expect(stepsSource).toContain('await backend.start(prepareDesktopHost)')
+    const preparation = source.slice(source.indexOf('async function prepareDesktopHost'), source.indexOf('const startup = backend.start'))
+    expect(preparation).toContain('await prepareDesktopProfileForHost({')
+    expect(preparation).toContain('harnessLog.note(line)')
     expect(stepsSource).toContain('reportPrepareStartFailure:')
     expect(stepsSource).toContain('harness restart continued after projection failure')
   })

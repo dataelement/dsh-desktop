@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { withHostProfileUse } from './profile-use'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { localDragResource } from './file-drag'
 import { installOperationDiagnostics } from './operation-diagnostics'
@@ -188,7 +189,11 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
-  main().catch((error: unknown) => {
+  const projectDirectory = process.argv[3]
+  const startup = projectDirectory === undefined
+    ? main()
+    : withHostProfileUse(projectDirectory, main)
+  startup.catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
     const diagnostic = formatFatalDiagnostic(error)
     sendIpc({ type: 'fatal', message, diagnostic })
