@@ -1898,6 +1898,14 @@ Start by asking for the first piece of information still missing.`,
         padding:6px 8px; color:var(--dsw-alias-label-secondary); background:transparent;
       }
       .dshRestartNotice .dshRestartToggle:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+      /* Same corner glyph as the update and about dialogs. The label stays on aria-label. */
+      .dshWbOperationNotice { padding-right:44px; }
+      .dshRestartNotice .dshRestartClose {
+        position:absolute; top:8px; right:8px; z-index:1; display:grid; place-items:center;
+        width:28px; height:28px; min-height:28px; padding:0; background:transparent;
+        color:var(--dsw-alias-label-secondary); font-size:18px; line-height:1;
+      }
+      .dshRestartNotice .dshRestartClose:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
       .dshRestartNotice button:focus-visible { outline:2px solid var(--dsw-alias-label-primary); outline-offset:3px; }
       .dshRestartNotice button:disabled { opacity:.55; cursor:default; }
       .dshRestartDetails { margin-top:12px; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; }
@@ -2136,10 +2144,15 @@ Start by asking for the first piece of information still missing.`,
       const details = React.useId()
       const [expanded, setExpanded] = React.useState(false)
       const [dismissedFailures, setDismissedFailures] = React.useState(null)
+      const [dismissedDrift, setDismissedDrift] = React.useState(null)
       const failureKey = JSON.stringify(registrationFailures)
+      const driftKey = JSON.stringify([...installationDrift].map(item => [item.name, item.path || '']).sort((left, right) => left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0))
       const driftError = installationDrift.length
         ? `${t('installationDriftDescription')}\n${installationDrift.map(item => `${item.name}\n${item.path || ''}`).join('\n')}` : null
-      const operationError = driftError || (workbenchError && !errorDismissed ? workbenchError : null)
+      // Page-local only. The host keeps reporting the same external entry, and a
+      // reload shows it again. Sorting keeps poll order from reopening it.
+      const driftVisible = Boolean(driftError) && dismissedDrift !== driftKey
+      const operationError = (driftVisible ? driftError : null) || (workbenchError && !errorDismissed ? workbenchError : null)
       const showRegistration = registrationFailures.length > 0 && dismissedFailures !== failureKey
       const registrationOnly = showRegistration && !operationError
       const hasFailure = !!operationError || showRegistration
@@ -2152,11 +2165,11 @@ Start by asking for the first piece of information still missing.`,
       const dialog = expanded && (hasFailure || restartNeeded) && require('react-dom').createPortal(
         h('div', { className: 'dshWbModalBackdrop', 'data-window-drag-exclude': true, onClick: closeDetails },
           h('section', { ref: dialogRef, id: details, className: 'dshWbModal dshRestartDialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${details}-title`, 'data-dsh-workbench-notice': '', tabIndex: -1, onClick: event => event.stopPropagation() },
-            h('div', { className: 'dshWbActions' }, h('h2', { id: `${details}-title` }, t(hasFailure ? (operationError ? 'operationFailed' : 'registrationFailed') : 'title')),
+            h('div', { className: 'dshWbActions' }, h('h2', { id: `${details}-title` }, t(driftVisible ? 'installationDrift' : hasFailure ? (operationError ? 'operationFailed' : 'registrationFailed') : 'title')),
               h(Button, { disabled: busy, onClick: closeDetails }, t('close'))),
             h('div', { className: 'dshRestartDetails', tabIndex: 0 },
               operationError && h('p', null, tr(operationError)),
-              !driftError && operationError && errorDiagnostic && h('p', null, `${service.ctx.locale.bind(DOWNLOAD_NS)('diagnostic')}: ${errorDiagnostic}`),
+              !driftVisible && operationError && errorDiagnostic && h('p', null, `${service.ctx.locale.bind(DOWNLOAD_NS)('diagnostic')}: ${errorDiagnostic}`),
               showRegistration && h(React.Fragment, null,
                 h('p', null, registrationText(service.ctx, 'guidance')),
                 ...registrationFailures.map(failure => h('p', { key: `${failure.sourcePackage}:${failure.stage}` }, `${failure.sourcePackage} · ${registrationText(service.ctx, failure.stage)}: ${failure.message}`))),
@@ -2180,21 +2193,21 @@ Start by asking for the first piece of information still missing.`,
           if (live.current) setBusy(false)
         }
       }
-      // Installation drift is not a restart request, even if another package
-      // independently has a pending change. Keep that reason in the details.
-      if (driftError || (!restartNeeded && hasFailure)) {
+      // Drift stays ahead of an independent restart until this page dismisses it.
+      // Dismissing does not clear the host entry or turn drift itself into a restart.
+      if (driftVisible || (!restartNeeded && hasFailure)) {
         return h(React.Fragment, null, h('aside', { className: 'dshRestartNotice dshWbOperationNotice', role: 'alert', 'data-dsh-workbench-notice': '' },
+          h('button', { type: 'button', className: 'dshRestartClose', 'aria-label': t('close'), onClick: () => { setExpanded(false); if (driftVisible) setDismissedDrift(driftKey); else { service.dismissError(); setDismissedFailures(failureKey) } } }, '×'),
           h('div', { className: 'dshRestartRow' },
             h('span', { className: 'dshRestartIcon', 'aria-hidden': true },
               h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' },
                 h('circle', { cx: 12, cy: 12, r: 9 }),
                 h('path', { d: 'M12 8v4m0 4h.01' }))),
-            h('div', { className: 'dshRestartBody' }, h('p', { className: 'dshRestartTitle' }, t(driftError ? 'installationDrift' : operationError ? 'operationFailed' : 'registrationFailed')),
-              h('p', { className: 'dshRestartDescription' }, !driftError && operationError && errorDiagnostic ? tr(operationError) : t(driftError ? 'installationDriftDescription' : registrationOnly ? 'registrationRecovery' : 'diagnostics'))),
+            h('div', { className: 'dshRestartBody' }, h('p', { className: 'dshRestartTitle' }, t(driftVisible ? 'installationDrift' : operationError ? 'operationFailed' : 'registrationFailed')),
+              h('p', { className: 'dshRestartDescription' }, !driftVisible && operationError && errorDiagnostic ? tr(operationError) : t(driftVisible ? 'installationDriftDescription' : registrationOnly ? 'registrationRecovery' : 'diagnostics'))),
             h('div', { className: 'dshRestartActions' },
-              !driftError && h('button', { type: 'button', className: 'dshRestartToggle', onClick: () => { setExpanded(false); service.dismissError(); setDismissedFailures(failureKey) } }, t('close')),
               h('button', { type: 'button', className: 'dshRestartToggle', 'aria-haspopup': 'dialog', 'aria-controls': expanded ? details : undefined, onClick: () => setExpanded(true) }, t('details')),
-              !driftError && h('button', { type: 'button', className: 'dshRestartPrimary', disabled: busy || workbenchPending > 0, onClick: () => registrationOnly ? service.reloadPage() : service.run(service.load()) }, registrationOnly ? t('reloadPage') : tr('重新加载'))))), dialog)
+              !driftVisible && h('button', { type: 'button', className: 'dshRestartPrimary', disabled: busy || workbenchPending > 0, onClick: () => registrationOnly ? service.reloadPage() : service.run(service.load()) }, registrationOnly ? t('reloadPage') : tr('重新加载'))))), dialog)
       }
       if (!restartNeeded) return null
       return h(React.Fragment, null, h('aside', { className: 'dshRestartNotice', 'data-dsh-workbench-notice': '', 'aria-label': t('title'), 'aria-live': 'polite', 'aria-busy': busy },
