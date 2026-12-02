@@ -336,7 +336,8 @@
       "node_modules/sherpa-onnx-*/**/*",
       "node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*",
       "node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*",
-      "node_modules/dsh-ppt/vendor/ppt-master/**/*"
+      "node_modules/dsh-ppt/vendor/ppt-master/**/*",
+      "node_modules/dsh-ppt/lib/*.py"
     ],
     "npmRebuild": false,
     "compression": "maximum",

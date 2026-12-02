@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { patchPath, projectRoot } from './patch-path'
 
@@ -318,5 +319,27 @@ describe('opening PPT template card', () => {
     expect(adapter).toContain('"opening.preview": "Preview template {name}"')
     expect(adapter).toContain('"opening.close": "关闭预览"')
     expect(adapter).toContain('"opening.close": "Close preview"')
+    expect(adapter).toContain('"templates.fidelity.brandShell": "智能品牌排版"')
+    expect(adapter).toContain('"templates.fidelity.brandShell": "Brand layout"')
+    expect(adapter).toContain('"templates.fidelity.strictTemplate": "严格原版套用"')
+    expect(adapter).toContain('"templates.fidelity.strictTemplate": "Strict template"')
+  })
+
+  it('ships all 16 built-in native PPTX templates in both staged and installed dsh-ppt packages', async () => {
+    const catalogMod = await import(pathToFileURL(path.join(projectRoot, 'node_modules', 'dsh-ppt', 'lib', 'catalog.js')).href)
+    const expectedFiles = catalogMod.definitions.map((d: { id: string }) =>
+      d.id === 'dsh-work-curated-nordic-operating-report' ? 'nordic-operating-report.pptx' : `${d.id}.pptx`
+    )
+    expect(expectedFiles).toHaveLength(16)
+    for (const rootDir of [
+      path.join(projectRoot, '.build', 'ppt-runtime', 'packages', 'dsh-ppt', 'native-templates'),
+      path.join(projectRoot, 'node_modules', 'dsh-ppt', 'native-templates'),
+    ]) {
+      for (const file of expectedFiles) {
+        const bytes = await readFile(path.join(rootDir, file))
+        expect(bytes.byteLength).toBeGreaterThan(10_000)
+        expect(bytes.subarray(0, 2).toString('ascii')).toBe('PK')
+      }
+    }
   })
 })

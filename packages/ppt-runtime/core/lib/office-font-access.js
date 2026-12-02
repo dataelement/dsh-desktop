@@ -6,7 +6,15 @@ import path from 'node:path';
  * document work starts. macOS owns the authorization prompt and decision.
  * Platform, home and filesystem dependencies are host-selected, never RPC input.
  */
-export async function prepareOfficeFontAccess({platform=process.platform,home=homedir(),openDirectory=opendir}={}) {
+export async function prepareOfficeFontAccess(options={}) {
+  const {platform=process.platform,timeoutMs=10000}=options;
+  if(platform!=='darwin')return {status:'not-required'};
+  if(!Number.isInteger(timeoutMs)||timeoutMs<1)throw new Error('字体访问检查预算无效');
+  let timer;
+  try {return await Promise.race([checkOfficeFontAccess(options),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Office字体目录访问超时；可选择明确的可用字体目录后重试')),timeoutMs);})]);}
+  finally {clearTimeout(timer);}
+}
+async function checkOfficeFontAccess({platform=process.platform,home=homedir(),openDirectory=opendir}={}) {
   if(platform!=='darwin')return {status:'not-required'};
   const directory=path.posix.join(home,'Library','Group Containers','UBF8T346G9.Office','FontCache');
   let handle;

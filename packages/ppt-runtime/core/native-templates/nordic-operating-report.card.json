@@ -1,0 +1,36 @@
+{
+  "revision": 2,
+  "sourceSha256": "5b1bafea0b7a2871621ce1eb94df0267c03bae8961c408f10dce5e2b6ec95dee",
+  "pages": [
+    {
+      "source_slide": 1,
+      "design_logic": "深色封面，左侧两行主标题，右侧单一关键数字，底部五节点路径。适合开场定调或展示一条阶段趋势；正文容量有限，不适合密集表格。",
+      "rule": "strict-only"
+    },
+    {
+      "source_slide": 7,
+      "design_logic": "四列表格，含表头与六行数据，上方结论与下方管理含义。适合多指标对照和口径并列；单元格仅容两至三行，不适合趋势图。",
+      "rule": "strict-only"
+    },
+    {
+      "source_slide": 8,
+      "design_logic": "五行四列能力表，左列为模块，中部为关联决策，右侧为产出与节奏。适合呈现能力体系、指标记分卡；不适合时间顺序。",
+      "rule": "strict-only"
+    },
+    {
+      "source_slide": 9,
+      "design_logic": "四级递进阶梯，从左下可逆试点到右上经营闭环，右上角列三道门槛。适合表达优先级和投入递进；不适合并列指标或精确数值比较。",
+      "rule": "strict-only"
+    },
+    {
+      "source_slide": 11,
+      "design_logic": "四条工作流对应四个等长时间带，配有负责人与季度门槛。适合一年四阶段路线；只表达先后与阶段归属，不编码具体日期。",
+      "rule": "strict-only"
+    },
+    {
+      "source_slide": 12,
+      "design_logic": "两栏行动分组，下方三张连续行动卡。适合管理层决策页与下一步动作；不适合承载数据证据或长表格。",
+      "rule": "strict-only"
+    }
+  ]
+}

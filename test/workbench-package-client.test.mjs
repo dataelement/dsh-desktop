@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,8 +9,8 @@ import { expect, it } from 'vitest'
 const require = createRequire(import.meta.url)
 
 // Chromium layout, native input, and the installed alpha3 Modal cannot be
-// represented by jsdom. Keep the native acceptance opt-in and Profile isolated.
-it.skipIf(process.env.DSH_TEST_WORKBENCH_INSTALL_ELECTRON !== '1')('keeps exact-script approval visible and clickable in a short native viewport', async () => {
+// represented by jsdom. Run in the Windows serial phase with an isolated Profile.
+it('keeps exact-script approval visible and clickable in a short native viewport', async () => {
   const source = await readFile(resolve('packages/dsh-desktop-workbenches/client.js'), 'utf8')
   const css = source.match(/const css = `([\s\S]*?)`/)[1]
   const root = await mkdtemp(join(tmpdir(), 'dsh-workbench-package-client-'))
@@ -111,6 +111,12 @@ it.skipIf(process.env.DSH_TEST_WORKBENCH_INSTALL_ELECTRON !== '1')('keeps exact-
   const result = spawnSync(require('electron'), [entry], { cwd: root, env, encoding: 'utf8', timeout: 30000 })
   const evidence = result.stdout + '\n' + result.stderr
   console.log(evidence)
+  // Only remove this fixture's mkdtemp root after the owning process exits cleanly.
+  if (result.status === 0 && !result.error && result.signal === null) {
+    await rm(root, { recursive: true, force: true })
+  } else {
+    console.error('Native upload modal evidence retained at', root)
+  }
   expect(result.error, evidence).toBeUndefined()
   expect(result.status, evidence).toBe(0)
   expect(result.stdout).toContain('PASS native upload modal short viewport')
