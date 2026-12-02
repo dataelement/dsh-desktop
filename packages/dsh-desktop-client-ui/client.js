@@ -438,6 +438,11 @@ window.__ModuleLoader__.load({
         style.id = id
         style.textContent = `${templateControlsCss}
           [data-dsh-sidebar-brand-identity] { display:none !important; }
+          /* Match the menu tint over an opaque base so scrolling rows cannot show through. */
+          [data-menu-material="translucent"] > [id$="-models"] > [data-menu-group] > [data-menu-group-heading][data-stuck] {
+            background: linear-gradient(var(--dsw-menu-surface-fill), var(--dsw-menu-surface-fill)),
+              var(--dsw-alias-bg-base);
+          }
           /* Third-party plugins (dshmarket, dsh-better-sidebar) draw custom icons via ::before on settings nav rows
              and expect the fallback gear to disappear. rc.4's official sidebar no longer uses a navIcon class;
              keep both the old span wrapper and a direct svg so either structure stays hidden. */
