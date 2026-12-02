@@ -75,7 +75,10 @@
     {
       "path": "src/main/shell/window/web-document.ts",
       "upstream": ["apps/desktop/src/web-document.ts"],
-      "divergences": ["静态路径拒绝 ..、反斜杠和编码斜线"]
+      "divergences": [
+        "静态路径拒绝 ..、反斜杠和编码斜线",
+        "转发未编码响应时保留 Content-Length，让媒体可以按 Range 跳转；编码响应仍去掉解压前的长度"
+      ]
     },
     {
       "path": "src/main/shell/window/platform-view.ts",
