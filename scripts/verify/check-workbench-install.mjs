@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
 import { connect, createWorkbenchInstallFixtureRoot, workbenchInstallIsolation, assertWorkbenchInstallPaths, prepareInstallInspector, inspectInstallPaths } from './workbench-install-isolation.mjs'
 
 const run = promisify(execFile)
@@ -80,12 +81,21 @@ async function evaluate(expression) {
 }
 
 async function click(expression) {
-  const point = await waitFor('click target', () => evaluate(`(() => {
+  const point = await waitFor('visible unobscured click target', () => evaluate(`(async () => {
     const element = ${expression};
     if (!element || element.disabled) return null;
-    element.scrollIntoView({block:'center'});
+    element.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const bounds = element.getBoundingClientRect();
-    return bounds.width && bounds.height ? {x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2} : null;
+    const left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
+    const top = Math.max(0, bounds.top), bottom = Math.min(innerHeight, bounds.bottom);
+    if (right <= left || bottom <= top) return null;
+    for (const [fx, fy] of [[.5,.5],[.2,.2],[.8,.2],[.2,.8],[.8,.8]]) {
+      const x = left + (right-left)*fx, y = top + (bottom-top)*fy;
+      const hit = document.elementFromPoint(x, y);
+      if (hit && (hit === element || element.contains(hit))) return {x,y};
+    }
+    return null;
   })()`))
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
@@ -271,7 +281,15 @@ try {
   const before = await readdir(generationRoot)
   assert(!before.some(name => name.startsWith(scriptName)), 'Unapproved package must not publish a generation')
   results.push({ stage: 'script-unapproved', published: false, approvalVisible: true })
+  const policyPath = join(home, 'profiles/desktop/pnpm-workspace.yaml')
+  const pendingPolicy = parse(await readFile(policyPath, 'utf8')).allowBuilds
+  const pendingKeys = Object.keys(pendingPolicy).filter(key => key.startsWith(scriptName + '@file:source/'))
+  assert.equal(pendingKeys.length, 1, 'The rejected package must record one exact source-bound pending approval')
   await click(textButton('/^(允许这些安装脚本并重试|Allow these installation scripts and retry)$/'))
+  await waitFor('exact script approval saved by the clicked control', async () => {
+    return parse(await readFile(policyPath, 'utf8')).allowBuilds?.[pendingKeys[0]] === true
+  }, 15_000)
+  results.push({ stage: 'script-approval-saved', exact: true })
   await installedCard(scriptTitle)
   const generations = await readdir(generationRoot)
   const generation = generations.find(name => name.startsWith(scriptName))
