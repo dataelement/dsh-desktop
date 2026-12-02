@@ -103,7 +103,14 @@ function runtimeRequirements(projectDir, platform, arch) {
     if (!/^[a-f0-9]{64}$/u.test(current.bundle)) throw new Error('Invalid locked CUA native bundle')
     files.push({ path: 'app.asar/node_modules/' + name + '/' + directory + 'current.json', sha256: createHash('sha256').update(currentBytes).digest('hex') })
     native(name, directory + current.bundle + '/DSH Computer Use.app/Contents/MacOS/dsh-cua-native', true)
-  } else if (platform === 'win32') native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/dsh-cua-windows.exe')
+  } else if (platform === 'win32') {
+    // Self-contained CUA needs its managed entry, runtime, license and build evidence beside the exe.
+    for (const file of ['dsh-cua-windows.exe', 'dsh-cua-windows.dll', 'dsh-cua-windows.deps.json',
+      'dsh-cua-windows.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll',
+      'LICENSE.deepseek.txt', 'desktop-cua-build.json']) {
+      native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/' + file)
+    }
+  }
   // pnpm's published distribution intentionally contains these npm aliases.
   const packageAliases = Object.fromEntries(['string-width', 'strip-ansi', 'wrap-ansi'].map(name => [
     'app.asar/node_modules/pnpm/dist/node_modules/' + name + '-cjs', name

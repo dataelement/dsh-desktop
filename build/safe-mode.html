@@ -36,6 +36,16 @@
       .column { display: flex; flex: 1 1 auto; flex-direction: column; width: min(100%, var(--page-max)); min-height: 0; margin-inline: auto; }
       .summary, .notice, .safety, .actions, .list-heading, .empty { flex-shrink: 0; }
       h1:empty { display:none; }
+      .content.with-profiles { overflow: auto; }
+      .with-profiles .column { flex: 0 0 auto; }
+      .with-profiles .list-card { flex-shrink: 0; max-height: 240px; }
+      .profile-maintenance { margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+      .profile-maintenance h2 { margin: 0 0 10px; font-size: 14px; }
+      .profile-maintenance select { max-width: 100%; padding: 7px; font: inherit; color: var(--ink); background: var(--surface); }
+      .profile-maintenance label { margin-right: 8px; font-size: 13px; }
+      .profile-reports { max-height: 160px; overflow: auto; padding-left: 20px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .profile-feedback { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
       .summary { margin: 0 0 10px; color: var(--muted); font-size: 14px; line-height: 1.55; }
       .notice { display: none; flex-shrink: 0; max-height: min(28vh, 220px); overflow: auto; margin: 0 0 14px; padding: 11px 13px; border-radius: 10px; font-size: 12px; line-height: 1.5; }
       .notice.error { color: var(--danger); background: rgba(195,59,56,.08); }
@@ -148,6 +158,18 @@
         <h1 id="heading"></h1>
         <p class="summary" id="summary"></p>
         <button class="agent-link" id="repair-agent" type="button"></button>
+        <section class="profile-maintenance" id="profile-maintenance" aria-labelledby="profile-heading" hidden>
+          <h2 id="profile-heading"></h2>
+          <label for="profile-selector" id="profile-selector-label"></label>
+          <select id="profile-selector"></select>
+          <ul class="profile-reports" id="profile-reports"></ul>
+          <div class="profile-actions">
+            <button class="button" id="profiles-inspect" type="button"></button>
+            <button class="button" id="profiles-repair" type="button"></button>
+            <button class="button" id="profiles-repair-all" type="button"></button>
+          </div>
+          <p class="profile-feedback" id="profile-feedback" role="status" aria-live="polite"></p>
+        </section>
         <section class="list-card" aria-labelledby="selection-hint">
           <label class="list-heading"><input type="checkbox" id="select-all" /><span id="selection-hint"></span></label>
           <ul class="plugins" id="items"></ul>
@@ -288,6 +310,66 @@
           setText('notice-full', model.notice)
         }
         notice.classList.add('visible', model.noticeTone === 'success' ? 'success' : 'error')
+      }
+      const maintenance = model.profileMaintenance
+      if (maintenance) {
+        const zh = model.locale === 'zh'
+        const section = document.getElementById('profile-maintenance')
+        section.hidden = false
+        document.querySelector('.content').classList.add('with-profiles')
+        setText('profile-heading', zh ? '普通 Profile 维护' : 'Normal Profile maintenance')
+        setText('profile-selector-label', zh ? '选择 Profile' : 'Select Profile')
+        setText('profiles-inspect', zh ? '检查 / 刷新' : 'Inspect / refresh')
+        setText('profiles-repair', zh ? '修复所选 Profile…' : 'Repair selected Profile…')
+        setText('profiles-repair-all', zh ? '修复所有普通 Profile…' : 'Repair all normal Profiles…')
+        const selector = document.getElementById('profile-selector')
+        const reports = Array.isArray(maintenance.reports) ? maintenance.reports : []
+        const repairableReports = reports.filter(report => report.repairable !== false)
+        for (const report of reports) {
+          if (report.repairable !== false) {
+            const option = document.createElement('option')
+            option.value = String(report.name)
+            option.textContent = String(report.name)
+            selector.appendChild(option)
+          }
+          const item = document.createElement('li')
+          item.textContent = String(report.name) + ': ' + String(report.status) + (report.detail ? '\n' + String(report.detail) : '')
+          document.getElementById('profile-reports').appendChild(item)
+        }
+        const inspect = document.getElementById('profiles-inspect')
+        const repair = document.getElementById('profiles-repair')
+        const repairAll = document.getElementById('profiles-repair-all')
+        inspect.hidden = !maintenance.canInspect
+        repair.hidden = repairAll.hidden = !maintenance.canRepair
+        selector.disabled = repairableReports.length === 0
+        repair.disabled = repairableReports.length === 0
+        if (reports.length === 0) setText('profile-feedback', zh ? '没有可维护的普通 Profile。' : 'No normal Profiles available for maintenance.')
+        let profileBusy = false
+        const runProfileAction = async (action, selection) => {
+          if (profileBusy) return
+          profileBusy = true
+          const controls = Array.from(document.querySelectorAll('button, input, select'))
+          const disabled = controls.map(control => control.disabled)
+          controls.forEach(control => { control.disabled = true })
+          section.setAttribute('aria-busy', 'true')
+          setText('profile-feedback', action === 'profiles-inspect'
+            ? (zh ? '正在检查 Profile…' : 'Inspecting Profiles…')
+            : (zh ? '正在修复 Profile…' : 'Repairing Profiles…'))
+          try {
+            const result = await window.dshSafeMode.action(action, selection)
+            if (!result || result.ok === false) throw new Error(result && (result.error || result.notice) || (zh ? '操作未完成，请重试。' : 'The operation did not complete. Try again.'))
+          } catch (error) {
+            section.setAttribute('aria-busy', 'false')
+            setText('profile-feedback', (zh ? '操作失败：' : 'Operation failed: ') + (error instanceof Error ? error.message : String(error)))
+            controls.forEach((control, index) => { control.disabled = disabled[index] })
+            profileBusy = false
+          }
+        }
+        inspect.addEventListener('click', () => void runProfileAction('profiles-inspect', {}))
+        repair.addEventListener('click', () => {
+          if (selector.value) void runProfileAction('profiles-repair', { profiles: [selector.value] })
+        })
+        repairAll.addEventListener('click', () => void runProfileAction('profiles-repair', { all: true }))
       }
       const list = document.getElementById('items')
       const empty = document.getElementById('empty')

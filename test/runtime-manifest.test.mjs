@@ -184,7 +184,17 @@ it.each([...(process.platform === 'darwin' ? [['darwin', 'arm64'], ['darwin', 'x
     expect(requirements.files.some(file => file.path.endsWith('/landlock-run') && file.executable)).toBe(true)
     expect(requirements.files.some(file => file.path.endsWith('/dsoffice.wasm'))).toBe(true)
   }
-  if (platform === 'win32') expect(Object.keys(requirements.requiredPackages).some(name => name.includes('node-addon-system-win32'))).toBe(false)
+  if (platform === 'win32') {
+    expect(Object.keys(requirements.requiredPackages).some(name => name.includes('node-addon-system-win32'))).toBe(false)
+    for (const name of ['dsh-cua-windows.exe', 'dsh-cua-windows.dll', 'dsh-cua-windows.deps.json',
+      'dsh-cua-windows.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll',
+      'LICENSE.deepseek.txt', 'desktop-cua-build.json']) {
+      expect(requirements.files).toContainEqual({
+        path: 'app.asar/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/' + name,
+        unpacked: true, executable: false
+      })
+    }
+  }
 })
 it('validates schema, duplicates, hashes and targets before comparing bytes', () => {
   const descriptor = createRuntimeManifest(resources, policy, target)

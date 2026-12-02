@@ -102,6 +102,7 @@
   "files": [
     "lib",
     "skills",
+    "vendor",
     "cordis.patch.yml",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
