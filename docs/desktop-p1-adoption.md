@@ -10,7 +10,7 @@
 | 父进程私有认证 | [main 握手](../src/main/shell/backend/parent-authentication.ts)、[Host 接收](../src/host/authentication.ts) 和 [provider](../src/host/authentication-provider.ts) 使用每 Host 32 字节随机凭据、私有 IPC、10 秒交付期限；主进程启动总期限 60 秒。ready URL 无凭据，普通与 Safe Mode 禁用 URL token；Cookie 不进入 renderer/session cookie jar，旧凭据和旧 boot generation 在重启后失效。手机桥继续复用 main 持有的当前凭据。 |
 | 结构化启动诊断 | [formatter](../src/host/fatal-diagnostic.ts) 对原始 cause/AggregateError、启动项、服务、来源、插件分别给出预算和遗漏数，总计最多 64 KiB UTF-8。显式字段避免任意 config 被序列化；保留现有 main 脱敏与恢复页面路线。 |
 | 完整运行时清单 | [库存](../scripts/release/runtime-manifest.cjs)、[必须资源](../scripts/release/runtime-requirements.cjs)、[依赖解析图](../scripts/release/runtime-package-graph.cjs) 校验 ASAR 和 unpacked 的真实字节、执行位、精确包身份及逐父包依赖解析，接受合法 hoist 重排，拒绝缺包和错误依赖边。after-pack 清单为 assembled；最后签名后生成应用外 sidecar，不修改已签名资源。 |
-| 更新传输与资格 | [executor](../src/main/update/http-executor.ts) 对 headers 前和 body 中途静默执行 60 秒 idle deadline，持续有进展的大文件不按总时长中止。真实 updater 验证 hash、缓存拒绝/重试、单 range/multipart 和全量 fallback；原生 Windows 资格使用真实 Authenticode，进入发布与继续发布的必需门禁。 |
+| 更新传输与资格 | [executor](../src/main/update/http-executor.ts) 对 headers 前和 body 中途静默执行 60 秒 idle deadline，持续有进展的大文件不按总时长中止。真实 updater 验证 hash、缓存拒绝/重试、单 range/multipart 和全量 fallback；原生 Windows 验证使用真实 Authenticode，保留为可选手动诊断，不再作为发布与继续发布的必需门禁。 |
 | 两个 preload 修复 | [guest 焦点](../src/preload/guest-keyboard.ts) 分别校验 iframe/webview，防止同名跨类型丢失或串发；[导航守卫](../src/preload/app-navigation.ts) 仅对顶层 dsh-app://app 阻止 about: Navigation API 提交，保留 guest inert lease 与恢复 iframe。 |
 
 ## 实际构建中修复的缺口
@@ -29,6 +29,6 @@
 
 关键新增测试：[退出确认](../test/shell/quit-confirmation.test.ts)、[生产退出接线与更新准备竞态](../test/shell/quit-integration.test.ts)、[Host 任务检查](../test/host/quit-inspection.test.ts)、[UTF-8 诊断预算](../test/host/fatal-diagnostic.test.ts)、[私有握手](../test/host/authentication.test.ts)、[真实客户端重启](../test/shell/private-auth-ui-electron.test.ts)、[两个 preload](../test/shell/preload-app-electron.test.ts)、[运行时清单](../test/runtime-manifest.test.mjs)、[真实更新传输](../test/update-transport.test.ts)、[签名材料准备](../test/update-signature-fixtures.test.mjs)。发布继续来源与 sidecar 交付亦有负向回归。最终未签名 macOS arm64 开发应用已实际组装成功，after-pack 的 Harness、bootstrap、原生模块、终端、PPT 和 Office 创建/转换门禁全部通过。最终实际 Resources 的 assembled 清单及独立回读校验通过，计 773 个包 / 42,516 个文件；该开发包没有记为签名或公证通过。`npm run typecheck`、`npm run build`、基线检查和 `git diff --check` 均通过。
 
-Windows 签名资格脚本及其原生 CI job 已实现；本机没有把 synthetic integrity 或 macOS 结果记为 Authenticode 通过。远端 Actions 的真实 job/ZIP 证据布局、原生 Windows 验收及正式发布尚未执行；缺少或不匹配的资格证据会拒绝发布。现有 Windows CUA 上游缺二进制限制仍在，资源门禁不会掩盖。
+Windows 签名资格脚本保留为可选手动诊断；原生 CI job 及其发布依赖、资格证据要求已移除。本机没有把 synthetic integrity 或 macOS 结果记为 Authenticode 通过，原生 Windows 验收及正式发布尚未执行。现有 Windows CUA 上游缺二进制限制仍在，资源门禁不会掩盖。
 
 没有安装、覆盖或迁移用户真实 Profile，没有发布版本或触发远端通知。运行时清单与 updater 签名验证职责不同：清单描述最终资源字节，不替代操作系统签名或安装器 SHA 校验。

@@ -201,7 +201,7 @@ print('model summary behavior passed')
     const yaml = require('js-yaml') as { load(source: string): { jobs: Record<string, { needs: string[]; if: string }> } }
     const workflow = yaml.load(readFileSync('.github/workflows/release.yml', 'utf8'))
     const job = workflow.jobs['publish-signed-test']
-    expect(job?.needs).toEqual(['macos', 'sign-windows', 'update-qualification'])
+    expect(job?.needs).toEqual(['macos', 'sign-windows'])
     if (!job) throw new Error('Missing signed test publication job')
     const expression = job.if.replace(/needs[.]([a-z]+(?:-[a-z]+)+)/g, (_, name: string) => "needs['" + name + "']")
     const enabled = (target: string, results: Record<string, string>, mode = 'signed') => runInNewContext(expression, {
@@ -212,13 +212,12 @@ print('model summary behavior passed')
     })
     expect(enabled('all', {})).toBe(true)
     expect(enabled('windows', { macos: 'skipped' })).toBe(true)
-    expect(enabled('macos', { 'sign-windows': 'skipped', 'update-qualification': 'skipped' })).toBe(true)
+    expect(enabled('macos', { 'sign-windows': 'skipped' })).toBe(true)
     for (const result of ['failure', 'cancelled', 'skipped']) {
       expect(enabled('all', { macos: result })).toBe(false)
       expect(enabled('macos', { macos: result })).toBe(false)
       for (const target of ['all', 'windows']) {
         expect(enabled(target, { 'sign-windows': result })).toBe(false)
-        expect(enabled(target, { 'update-qualification': result })).toBe(false)
       }
     }
     for (const mode of ['development', 'publish', 'prerelease', 'resign']) {
