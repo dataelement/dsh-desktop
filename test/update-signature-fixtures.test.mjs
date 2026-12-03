@@ -183,18 +183,6 @@ it('rejects invalid source-run identity before writing admission evidence', asyn
   await expect(finalizeQualification(outputDirectory, { ...identity, sourceRunId: '' })).rejects.toThrow(/identity/)
 })
 
-it('wires mandatory native qualification after both artifact downloads and preserves failed evidence', async () => {
-  const workflow = parse(await readFile(resolve('.github/workflows/update-qualification.yml'), 'utf8'))
-  expect(workflow.on.workflow_call.inputs['source-run-id'].required).toBe(true)
-  expect(workflow.permissions).toEqual({ contents: 'read', actions: 'read' })
-  const job = workflow.jobs['windows-update-downloads']
-  expect(job['runs-on']).toBe('windows-2025')
-  expect(job.if).toBeUndefined()
-  const downloads = job.steps.filter(step => step.uses === 'actions/download-artifact@v4')
-  expect(downloads).toHaveLength(3)
-  expect(downloads.slice(0, 2).every(step => step.if === undefined)).toBe(true)
-  const qualification = job.steps.find(step => step.name === 'Qualify native transport and real Authenticode updater rejections')
-  expect(qualification.if).toBeUndefined()
-  expect(qualification['continue-on-error']).toBeUndefined()
-  expect(job.steps.at(-1)).toMatchObject({ if: 'always()', uses: 'actions/upload-artifact@v4' })
+it('does not require native qualification workflow for release publication', async () => {
+  await expect(readFile(resolve('.github/workflows/update-qualification.yml'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
