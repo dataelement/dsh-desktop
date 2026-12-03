@@ -501,6 +501,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
+        "NSLocalNetworkUsageDescription": "This app connects to model services and devices on your local network.",
         "NSMicrophoneUsageDescription": "This app uses your microphone to transcribe speech into message drafts.",
         "NSScreenCaptureUsageDescription": "This app uses screen recording only while Computer Use is turned on, so it can show and act on the window you choose."
       },
