@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from 'vitest'
 async function load(bridge: unknown) {
   const registrations = new Map<string, (props: unknown) => unknown>()
   const effects: Array<() => unknown> = []
+  const cells: Array<{ value?: unknown; current?: unknown } | undefined> = []
+  let cursor = 0
   document.head.replaceChildren()
   const dom = { window }
   let definition: { factory: (require: (name: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
@@ -18,7 +20,20 @@ async function load(bridge: unknown) {
   const plugin = definition!.factory(name => name === 'react' ? {
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
     useEffect: (effect: () => unknown) => { effects.push(effect) },
-    useState: (initial: unknown) => [initial, vi.fn()], useRef: (current: unknown) => ({ current })
+    useState: (initial: unknown) => {
+      const index = cursor++
+      const cell = cells[index] ?? { value: initial }
+      cells[index] = cell
+      return [cell.value, (next: unknown) => {
+        cell.value = typeof next === 'function' ? (next as (value: unknown) => unknown)(cell.value) : next
+      }]
+    },
+    useRef: (current: unknown) => {
+      const index = cursor++
+      const cell = cells[index] ?? { current }
+      cells[index] = cell
+      return cell
+    }
   } : { Tooltip: 'Tooltip' })
   plugin.apply({
     slots: {
@@ -30,7 +45,7 @@ async function load(bridge: unknown) {
     },
     locale: { register: () => undefined, bind: () => (key: string) => key }, effect: (callback: () => unknown) => callback()
   })
-  return { registrations, effects, dom }
+  return { registrations, effects, dom, resetHooks: () => { cursor = 0 } }
 }
 
 describe('repair draft admission', () => {
@@ -64,6 +79,18 @@ describe('repair draft admission', () => {
       expect(dom.window.getComputedStyle(row).alignItems).toBe('center')
       document.querySelector('[data-dsh-desktop-utilities]')!.setAttribute('data-wide', 'false')
       expect(dom.window.getComputedStyle(row).flexDirection).toBe('column')
+      document.body.innerHTML = '<div data-dsh-sidebar-settings><div data-dsh-sidebar-settings-content id="settings">Settings</div><div data-dsh-sidebar-settings-actions><div data-dsh-desktop-utilities data-wide="true"><div data-dsh-desktop-utility-actions><button id="repair">Repair</button><button id="phone">Phone</button></div><span id="error" data-dsh-utility-error role="alert">端口仍被占用</span></div></div></div>'
+      const failed = document.querySelector('[data-dsh-sidebar-settings]')!
+      expect(dom.window.getComputedStyle(failed).display).toBe('grid')
+      expect(dom.window.getComputedStyle(document.querySelector('#settings')!).gridRow).toBe('1')
+      expect(dom.window.getComputedStyle(document.querySelector('#settings')!).gridColumn).toBe('1')
+      expect(dom.window.getComputedStyle(document.querySelector('[data-dsh-sidebar-settings-actions]')!).display).toBe('contents')
+      expect(dom.window.getComputedStyle(document.querySelector('[data-dsh-desktop-utility-actions]')!).gridColumn).toBe('2')
+      expect(dom.window.getComputedStyle(document.querySelector('#repair')!).width).toBe('32px')
+      expect(dom.window.getComputedStyle(document.querySelector('#phone')!).width).toBe('32px')
+      expect(dom.window.getComputedStyle(document.querySelector('#error')!).gridRow).toBe('2')
+      document.querySelector('[data-dsh-desktop-utilities]')!.setAttribute('data-wide', 'false')
+      expect(dom.window.getComputedStyle(failed).display).not.toBe('grid')
     } finally {
       document.body.replaceChildren()
     }
@@ -98,9 +125,11 @@ describe('repair draft admission', () => {
     const bridge = { openRepairAgent: vi.fn(async () => ({ ok: true })), openMobilePairing: vi.fn(async () => undefined) }
     const { registrations } = await load(bridge)
     const view = registrations.get('desktop-utilities')!({ t: (key: string) => key, wide: true }) as {
-      children: Array<{ type: string; props: Record<string, unknown>; children: unknown[] }>
+      children: Array<{ type: string; props: Record<string, unknown>; children: Array<{ type: string; props: Record<string, unknown>; children: unknown[] }> }>
     }
-    const [tooltip, phone] = view.children
+    const actions = view.children[0]
+    expect(actions?.props['data-dsh-desktop-utility-actions']).toBe(true)
+    const [tooltip, phone] = actions?.children ?? []
     const repair = tooltip?.children[0] as typeof phone
     expect(tooltip?.type).toBe('Tooltip')
     expect(tooltip?.props).toMatchObject({ label: 'description', side: 'top', align: 'end', portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0 })
@@ -116,6 +145,37 @@ describe('repair draft admission', () => {
     await vi.waitFor(() => expect(bridge.openRepairAgent).toHaveBeenCalledOnce())
     ;(phone?.props.onClick as () => void)()
     await vi.waitFor(() => expect(bridge.openMobilePairing).toHaveBeenCalledOnce())
+  })
+  it('places a mobile pairing failure on its own row under the utility buttons', async () => {
+    const message = '手机连接端口仍被占用。请关闭另一个桌面端后再试。'
+    const bridge = {
+      openRepairAgent: vi.fn(async () => ({ ok: true })),
+      openMobilePairing: vi.fn(async () => ({ ok: false, error: message }))
+    }
+    const { registrations, resetHooks } = await load(bridge)
+    interface UtilityNode { props: Record<string, unknown>; children?: UtilityNode[] }
+    const render = () => {
+      resetHooks()
+      return registrations.get('desktop-utilities')!({ t: (key: string) => key, wide: true }) as { children: UtilityNode[] }
+    }
+    const first = render()
+    const phone = first.children[0]?.children?.[1]
+    ;(phone?.props.onClick as () => void)()
+    await vi.waitFor(() => expect(bridge.openMobilePairing).toHaveBeenCalledOnce())
+    await vi.waitFor(() => {
+      const pending = render()
+      expect(pending.children.some(child => child?.props['data-dsh-utility-error'] === true)).toBe(true)
+    })
+    const failed = render()
+    const actions = failed.children[0]
+    const alert = failed.children[1]
+    expect(actions?.props['data-dsh-desktop-utility-actions']).toBe(true)
+    expect(actions?.children?.some(child => child.props['data-dsh-utility-error'] === true)).toBe(false)
+    expect(actions?.children?.[0]?.children?.[0]?.props['data-dsh-repair-entry']).toBe(true)
+    expect(actions?.children?.[1]?.props['data-dsh-mobile-entry']).toBe(true)
+    expect(alert?.props['data-dsh-utility-error']).toBe(true)
+    expect(alert?.props.role).toBe('alert')
+    expect(alert?.children).toEqual([message])
   })
   it('does not persist a rejected revision or apply a draft after unmount', async () => {
     let finish: (value: { text: string; token: string }) => void = () => undefined

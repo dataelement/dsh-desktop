@@ -70,6 +70,7 @@ import {
   desktopMobilePort,
   hostSessionCookie,
   loopbackHarnessOrigin,
+  mobileOpenFailure,
   SAFE_MODE_RENDERER_FLAG
 } from './mobile-pairing'
 import { presentMobilePairing } from './mobile-window'
@@ -1161,6 +1162,8 @@ async function main(): Promise<void> {
     forceCloudflareFailure: process.env.DSH_TUNNEL_FORCE_PINGGY === '1',
     tunnelLog: message => { console.warn(message) },
     port: desktopMobilePort(app.isPackaged && !desktopDevelopmentBuild()),
+    // Two desktop apps can pair at once. The bridge still tries this port first.
+    fallbackOnAddressInUse: true,
     onReconnectRequested: () => {
       void openMobilePairing('reconnect').catch((error: unknown) => { console.error(error) })
     },
@@ -1202,9 +1205,14 @@ async function main(): Promise<void> {
     mobileWindow = opened
   }
   if (mobileBridge !== undefined) {
-    ipcMain.handle(DESKTOP_IPC.mobileOpen, event => {
+    ipcMain.handle(DESKTOP_IPC.mobileOpen, async event => {
       assertMain(event)
-      return openMobilePairing()
+      try {
+        await openMobilePairing()
+      } catch (error: unknown) {
+        console.error(error)
+        return mobileOpenFailure(error, menuLocale)
+      }
     })
     ipcMain.handle(DESKTOP_IPC.mobileStatus, event => {
       assertMain(event)
