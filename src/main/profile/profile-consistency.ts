@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path'
 import { isMap, isSeq, parseDocument } from 'yaml'
 import { profileCordisPatchPath, profilePackageJsonPath } from '../recovery/plugin-recovery'
 
-// Desktop owns these PPT layers. Image generation keeps its Profile bundle
-// declaration so a duplicate host/Profile installation enters Recovery.
+// Desktop owns these PPT layers. Optional market plugins retain their Profile
+// bundle declarations and are composed independently of the Desktop overlay.
 export const HOST_COMPOSED_BUNDLES = ['dsh-ppt', 'dsh-ppt-composer'] as const
 
 /**
