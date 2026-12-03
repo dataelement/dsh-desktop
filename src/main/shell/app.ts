@@ -1162,6 +1162,8 @@ async function main(): Promise<void> {
     forceCloudflareFailure: process.env.DSH_TUNNEL_FORCE_PINGGY === '1',
     tunnelLog: message => { console.warn(message) },
     port: desktopMobilePort(app.isPackaged && !desktopDevelopmentBuild()),
+    // Two desktop apps can pair at once. The bridge still tries this port first.
+    fallbackOnAddressInUse: true,
     onReconnectRequested: () => {
       void openMobilePairing('reconnect').catch((error: unknown) => { console.error(error) })
     },
