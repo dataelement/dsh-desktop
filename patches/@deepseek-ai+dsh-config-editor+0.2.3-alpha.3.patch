@@ -1,0 +1,53 @@
+diff --git a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+index e08e9ce..f75f851 100644
+--- a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+@@ -163,7 +163,7 @@ var ConfigEditor = class extends Service {
+ 			if (fiber?.state === 2) fiber.resolveConfig(next);
+ 			else if (requireActive) throw new Error("Configuration plugin is no longer active");
+ 			await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
+-				const index = items.items.findLastIndex((item, index) => isMap(item) && document.getIn([index, "id"]) === id && !item.has("insert") && (!item.has("name") || document.getIn([index, "name"]) === entry.options.name));
++				const index = items.items.findLastIndex((item, index) => isMap(item) && document.getIn([index, "id"]) === id && !item.has("insert"));
+ 				if (isDeepStrictEqual(next, inherited)) for (let index = items.items.length - 1; index >= 0; index--) {
+ 					const row = items.items[index];
+ 					if (!isMap(row) || document.getIn([index, "id"]) !== id || row.has("insert")) continue;
+@@ -175,7 +175,10 @@ var ConfigEditor = class extends Service {
+ 					name: entry.options.name,
+ 					config: next
+ 				}));
+-				else document.setIn([index, "config"], document.createNode(next));
++				else {
++					document.setIn([index, "config"], document.createNode(next));
++					if (document.getIn([index, "name"]) !== entry.options.name) document.setIn([index, "name"], entry.options.name);
++				}
+ 			});
+ 		});
+ 	}
+diff --git a/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts b/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
+index 9faaba4..faf2f8a 100644
+--- a/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
+@@ -190,9 +190,9 @@ export class ConfigEditor extends Service {
+       if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)
+       else if (requireActive) throw new Error('Configuration plugin is no longer active')
+       await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
++        // A file:// dev install and the published package name are the same row.
+         const index = items.items.findLastIndex((item, index) => isMap(item)
+-          && document.getIn([index, 'id']) === id && !item.has('insert')
+-          && (!item.has('name') || document.getIn([index, 'name']) === entry.options.name))
++          && document.getIn([index, 'id']) === id && !item.has('insert'))
+         if (isDeepStrictEqual(next, inherited)) {
+           for (let index = items.items.length - 1; index >= 0; index--) {
+             const row = items.items[index]
+@@ -201,7 +201,10 @@ export class ConfigEditor extends Service {
+             if (row.items.length === Number(row.has('id')) + Number(row.has('name'))) deleteItem(document, items, index)
+           }
+         } else if (index < 0) document.add(document.createNode({ id, name: entry.options.name, config: next }))
+-        else document.setIn([index, 'config'], document.createNode(next))
++        else {
++          document.setIn([index, 'config'], document.createNode(next))
++          if (document.getIn([index, 'name']) !== entry.options.name) document.setIn([index, 'name'], entry.options.name)
++        }
+       })
+     })
+   }
