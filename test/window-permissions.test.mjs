@@ -47,7 +47,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('audio-only window permission policy', () => {
   it('requires explicit audio types for media while preserving existing permissions', () => {
-    for (const url of [shellUrl, 'http://127.0.0.1:43127/session', 'http://localhost:43127/']) {
+    for (const url of [shellUrl, 'dsh-app://app/', 'http://127.0.0.1:43127/session', 'http://localhost:43127/']) {
       expect(canGrantWindowPermission('media', url, true, ['audio'])).toBe(true)
       for (const types of [[], ['video'], ['audio', 'video'], ['unknown'], ['audio', 'audio']]) {
         expect(canGrantWindowPermission('media', url, true, types)).toBe(false)
@@ -153,6 +153,38 @@ describe('audio-only window permission policy', () => {
     expect(fixture.check()).toBe(true)
     expect(await fixture.request()).toBe(true)
     expect(os.status).not.toHaveBeenCalled()
+    expect(os.request).not.toHaveBeenCalled()
+  })
+
+  it.each(['main-first', 'dialog-first'])('keeps application clipboard ownership across %s registration', async order => {
+    const mainUrl = 'dsh-app://app/'
+    const dialogUrl = 'http://127.0.0.1:43127/pairing'
+    const fixture = setup(order === 'main-first' ? mainUrl : dialogUrl)
+    const other = { getURL: () => order === 'main-first' ? dialogUrl : mainUrl, isDestroyed: vi.fn(() => false) }
+    installWindowPermissions(fixture.session, fixture.owner, order === 'main-first')
+    installWindowPermissions(fixture.session, other, order === 'dialog-first')
+    const main = order === 'main-first' ? fixture.owner : other
+    const dialog = order === 'main-first' ? other : fixture.owner
+    const write = { permission: 'clipboard-sanitized-write', contents: main, requestingUrl: mainUrl }
+    expect(fixture.check(write)).toBe(true)
+    expect(await fixture.request(write)).toBe(true)
+    expect(await fixture.request({ ...write, contents: dialog, requestingUrl: dialogUrl })).toBe(true)
+    expect(await fixture.request({ contents: dialog, requestingUrl: dialogUrl })).toBe(false)
+    for (const overrides of [
+      { contents: null }, { contents: {} }, { contents: dialog }, { isMainFrame: false },
+      { requestingUrl: 'dsh-app://app:80/' }, { requestingUrl: 'dsh-app://user@app/' },
+      { requestingUrl: 'dsh-app://other/' }, { permission: 'clipboard-read' }
+    ]) {
+      expect(fixture.check({ ...write, ...overrides })).toBe(false)
+      expect(await fixture.request({ ...write, ...overrides })).toBe(false)
+    }
+    dialog.isDestroyed.mockReturnValue(true)
+    expect(await fixture.request(write)).toBe(true)
+    main.isDestroyed.mockReturnValue(true)
+    expect(fixture.check(write)).toBe(false)
+    expect(await fixture.request(write)).toBe(false)
+    expect(fixture.session.setPermissionRequestHandler).toHaveBeenCalledTimes(1)
+    expect(fixture.session.setPermissionCheckHandler).toHaveBeenCalledTimes(1)
     expect(os.request).not.toHaveBeenCalled()
   })
 

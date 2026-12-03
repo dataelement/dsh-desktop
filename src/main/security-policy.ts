@@ -12,6 +12,16 @@ function isHarnessUrl(rawUrl: string): boolean {
   }
 }
 
+function isApplicationUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl)
+    return url.protocol === 'dsh-app:' && url.host === 'app' &&
+      url.username === '' && url.password === ''
+  } catch {
+    return false
+  }
+}
+
 export function isTrustedAppUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl)
@@ -34,6 +44,6 @@ export function canGrantWindowPermission(
       (permission === 'media' && mediaTypes.length === 1 && mediaTypes[0] === 'audio')) &&
     isMainFrame &&
     requestingUrl !== undefined &&
-    (isHarnessUrl(requestingUrl) || isHarnessShellUrl(requestingUrl))
+    (isApplicationUrl(requestingUrl) || isHarnessUrl(requestingUrl) || isHarnessShellUrl(requestingUrl))
   )
 }

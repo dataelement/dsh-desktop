@@ -48,6 +48,7 @@ export const WINDOWS_SERIAL_SUITES = [
   'test/renderer-recovery-electron.test.ts',
   'test/shell/startup-recovery-electron.test.ts',
   'test/shell/mobile-window-electron.test.ts',
+  'test/shell/clipboard-electron.test.ts',
   'test/ptc-electron-helper.test.js',
   'test/landlock-asar-layout.test.mjs'
 ]
