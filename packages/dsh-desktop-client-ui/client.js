@@ -284,19 +284,20 @@ window.__ModuleLoader__.load({
           React.createElement('path', { d: 'M10.2 5.5h3.6M10.5 18.35h3' }))
         : React.createElement('path', { d: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.91 7.91a2.12 2.12 0 0 1-3-3l7.91-7.91a6 6 0 0 1 7.94-7.94z' }))
       return React.createElement('div', { 'data-dsh-desktop-utilities': true, 'data-wide': wide },
-        typeof bridge.openRepairAgent === 'function' && React.createElement(Tooltip, {
-          label: t(busy ? 'opening' : 'description'), side: 'top', align: 'end',
-          portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0
-        }, React.createElement('button', {
-          type: 'button', disabled: busy,
-          'aria-label': t(busy ? 'opening' : 'open'), 'aria-description': t('description'), 'data-dsh-repair-entry': true,
-          onClick: () => { void open(() => bridge.openRepairAgent()) }
-        }, icon('repair'))),
-        typeof bridge.openMobilePairing === 'function' && (wide || connected) && React.createElement('button', {
-          type: 'button', disabled: busy, title: t(connected ? 'phoneManage' : 'phone'),
-          'aria-label': t(connected ? 'phoneManage' : 'phone'), 'data-dsh-mobile-entry': true,
-          onClick: () => { void open(() => bridge.openMobilePairing()) }
-        }, icon('phone'), connected && React.createElement('span', { 'data-connected': true, 'aria-hidden': true })),
+        React.createElement('div', { 'data-dsh-desktop-utility-actions': true },
+          typeof bridge.openRepairAgent === 'function' && React.createElement(Tooltip, {
+            label: t(busy ? 'opening' : 'description'), side: 'top', align: 'end',
+            portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0
+          }, React.createElement('button', {
+            type: 'button', disabled: busy,
+            'aria-label': t(busy ? 'opening' : 'open'), 'aria-description': t('description'), 'data-dsh-repair-entry': true,
+            onClick: () => { void open(() => bridge.openRepairAgent()) }
+          }, icon('repair'))),
+          typeof bridge.openMobilePairing === 'function' && (wide || connected) && React.createElement('button', {
+            type: 'button', disabled: busy, title: t(connected ? 'phoneManage' : 'phone'),
+            'aria-label': t(connected ? 'phoneManage' : 'phone'), 'data-dsh-mobile-entry': true,
+            onClick: () => { void open(() => bridge.openMobilePairing()) }
+          }, icon('phone'), connected && React.createElement('span', { 'data-connected': true, 'aria-hidden': true }))),
         error && React.createElement('span', { role: 'alert', 'data-dsh-utility-error': true }, error.key ? t(error.key) : error.diagnostic))
     }
 
@@ -489,9 +490,28 @@ window.__ModuleLoader__.load({
             outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px;
           }
           [data-dsh-desktop-utilities] button:disabled { opacity:.5; cursor:wait; }
-          [data-dsh-desktop-utilities] [role=alert] {
-            flex-basis:100%; min-width:0; overflow-wrap:anywhere; font-size:12px;
+          [data-dsh-desktop-utility-actions] { display:flex; align-items:center; gap:4px; }
+          [data-dsh-utility-error] {
+            min-width:0; overflow-wrap:anywhere; font-size:12px; line-height:1.4;
             color:var(--dsw-alias-label-primary);
+          }
+          [data-dsh-desktop-utilities][data-wide="false"] [data-dsh-utility-error] { flex-basis:100%; }
+          /* A long alert inside the shrink-to-fit action cluster covers Settings
+             and shifts the icons. Wide rows give the alert its own full-width line. */
+          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) {
+            display:grid; grid-template-columns:minmax(0, 1fr) auto;
+            align-items:center; column-gap:4px; row-gap:4px;
+          }
+          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) > [data-dsh-sidebar-settings-content] {
+            grid-column:1; grid-row:1; min-width:0;
+          }
+          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) > [data-dsh-sidebar-settings-actions],
+          [data-dsh-desktop-utilities][data-wide="true"]:has([data-dsh-utility-error]) { display:contents; }
+          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) [data-dsh-desktop-utility-actions] {
+            grid-column:2; grid-row:1;
+          }
+          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) [data-dsh-utility-error] {
+            grid-column:1 / -1; grid-row:2;
           }
           /* Top-level page titles align with the sidebar brand row. Keep
              conversation chrome and detail/dialog headers in their own layout. */

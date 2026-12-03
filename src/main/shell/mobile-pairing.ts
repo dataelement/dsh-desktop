@@ -1,3 +1,6 @@
+import { desktopDailyText } from '../../shared/desktop-daily-messages'
+import type { DesktopLocale } from '../../shared/desktop-locale'
+
 /** Renderer argument that marks a Safe Mode window. The bridge stays off there. */
 export const SAFE_MODE_RENDERER_FLAG = '--dsh-desktop-safe-mode'
 
@@ -43,6 +46,12 @@ export function desktopMobilePort(packaged: boolean, env: NodeJS.ProcessEnv = pr
     throw new Error('DSH_DEV_MOBILE_PORT must be an integer from 1024 to 65535.')
   }
   return parsed
+}
+
+/** A failed phone-open stays in the sidebar. The renderer paints `error` as-is. */
+export function mobileOpenFailure(error: unknown, locale: DesktopLocale): { ok: false; error: string } {
+  const busy = typeof error === 'object' && error !== null && 'code' in error && error.code === 'EADDRINUSE'
+  return { ok: false, error: desktopDailyText(locale, busy ? 'mobilePortBusy' : 'mobileFailed') }
 }
 
 /** Prefer internet pairing even on WiFi; never switch an already connected phone. */

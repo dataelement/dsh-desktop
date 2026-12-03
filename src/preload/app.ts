@@ -89,7 +89,7 @@ if (appDocument) {
 
 const desktopBridge: {
   protocolVersion: number
-  openMobilePairing?: () => Promise<void>
+  openMobilePairing?: () => Promise<{ ok?: boolean; error?: string } | void>
   getMobileStatus?: () => Promise<{ connected?: boolean }>
   onMobileStatus?: (listener: (status: { connected: boolean }) => void) => () => void
   openRepairAgent?: () => Promise<{ ok?: boolean; error?: string }>
@@ -155,7 +155,7 @@ if (appDocument) {
   desktopBridge.acknowledgeRepairDraft = (sessionId, token) => ipcRenderer.invoke(DESKTOP_IPC.repairDraftAck, sessionId, token) as Promise<{ ok: boolean }>
 }
 if (appDocument && !isSafeModeRenderer(process.argv)) {
-  desktopBridge.openMobilePairing = () => ipcRenderer.invoke(DESKTOP_IPC.mobileOpen) as Promise<void>
+  desktopBridge.openMobilePairing = () => ipcRenderer.invoke(DESKTOP_IPC.mobileOpen) as Promise<{ ok?: boolean; error?: string } | void>
   desktopBridge.getMobileStatus = () => ipcRenderer.invoke(DESKTOP_IPC.mobileStatus) as Promise<{ connected?: boolean }>
   desktopBridge.onMobileStatus = listener => {
     const receive = (_event: IpcRendererEvent, status: unknown): void => {
