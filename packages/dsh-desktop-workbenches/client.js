@@ -811,7 +811,7 @@ Start by asking for the first piece of information still missing.`,
       registrationFailure(source, stage, error) {
         const failure = { sourcePackage: source, stage, message: error instanceof Error ? error.message : String(error) }
         const key = `${source}:${stage}`
-        if (JSON.stringify(this.registrationFailures.get(key)) !== JSON.stringify(failure)) console.warn('[DSH workbench registration]', failure)
+        if (JSON.stringify(this.registrationFailures.get(key)) !== JSON.stringify(failure)) console.warn('[desktop-plugin] ' + JSON.stringify(failure))
         this.registrationFailures.set(key, failure)
       }
       clearRegistrationFailures(source) {
@@ -3237,7 +3237,21 @@ ${ACCEPTANCE_READING}先确认要公开的仓库和内容，不得公开密钥�
         }).catch(error => { if (!disposed) service.run(Promise.reject(error)) })
         return () => { disposed = true; service.instructionSourceDispose = null }
       })
-      ctx.effect(() => ctx.modules?.entries?.state?.subscribe?.(() => service.publish()), 'workbenches: client module failures')
+      ctx.effect(() => {
+        const state = ctx.modules?.entries?.state
+        let previous = new Map()
+        const report = () => {
+          const current = new Map()
+          for (const { id, message } of state?.getSnapshot?.().failures || []) {
+            current.set(id, message)
+            if (previous.get(id) !== message) console.warn('[desktop-plugin] ' + JSON.stringify({ sourcePackage: id, stage: 'client', message }))
+          }
+          previous = current
+          service.publish()
+        }
+        report()
+        return state?.subscribe?.(report)
+      }, 'workbenches: client module failures')
       ctx.effect(() => {
         const refresh = () => service.run(service.refreshNative())
         const disposeChanged = ctx.remote?.$on?.('plugin-manager/changed', refresh)

@@ -54,6 +54,7 @@ const code = (await readFile(new URL('../packages/dsh-desktop-workbenches/client
 let apply, clientInject, Workbenches, Market, submissionAgentPrompt, developmentWorkbenchAgentPrompt, submissionWorkbenchAgentPrompt, copySubmissionPrompt
 vm.runInNewContext(code, {
   window: clientWindow,
+  console,
   document,
   setTimeout: (...args) => setTimeout(...args), clearTimeout: (...args) => clearTimeout(...args), AbortController
 })
@@ -4699,6 +4700,7 @@ describe('repository-free local registration', () => {
     setFiberPackage(ctx, 'broken-local')
     expect(() => service.register({ title: 'Broken', repository: 'invalid' }, () => null)).toThrow()
     expect(service.getSnapshot().registrationFailures).toEqual([expect.objectContaining({ sourcePackage: 'broken-local', stage: 'register', message: expect.stringContaining('GitHub URL') })])
+    expect(warn).toHaveBeenCalledWith('[desktop-plugin] ' + JSON.stringify(service.getSnapshot().registrationFailures[0]))
     ctx.locale = { bind: vi.fn(namespace => key => `${namespace}:${key}`) }
     const ui = interactiveMarket(service, 'mine')
     // Diagnostics now belong to the global notification, never the market row.
