@@ -42,6 +42,14 @@ describe('macOS microphone packaging', () => {
     expect(dev.mac).toEqual(mac)
   })
 
+  it('declares local network usage so macOS 15+ prompts instead of silently blocking LAN hosts', async () => {
+    const { mac } = await signingOptions()
+    // Without this key macOS never lists the app under Local Network and every LAN connection fails with EHOSTUNREACH.
+    expect(mac.extendInfo.NSLocalNetworkUsageDescription).toMatch(/^This app connects to model services and devices on your local network.$/)
+    const dev = require('../electron-builder.dev.cjs')
+    expect(dev.mac.extendInfo.NSLocalNetworkUsageDescription).toBe(mac.extendInfo.NSLocalNetworkUsageDescription)
+  })
+
   it('checks signed main and helper bundles, rejecting missing audio capability or description', async () => {
     const list = vi.fn(async () => ['Electron Framework.framework', 'DSH Desktop Helper.app', 'DSH Desktop Helper (Renderer).app'])
     const run = vi.fn(async command => ({ stdout: command.endsWith('PlistBuddy') ? 'Microphone for speech input' : audio }))
