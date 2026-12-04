@@ -60,28 +60,36 @@ async function ghRange(route, start, end, destination) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     const child = spawn('gh', ['api', route, '-H', `Range: bytes=${start}-${end}`], { stdio: ['ignore', 'pipe', 'ignore'] })
     let bytes = 0
+    let timedOut = false
+    let transferError
     const bounded = new Transform({ transform(chunk, encoding, callback) {
       bytes += chunk.length
       callback(bytes > end - start + 1 ? new Error('Storage ignored the bounded Range request') : null, chunk)
     } })
     const exited = new Promise((resolveExit, reject) => {
       child.once('error', reject)
-      child.once('exit', code => code === 0 ? resolveExit() : reject(new Error(`gh range request exited with code ${code}`)))
+      child.once('exit', (code, signal) => code === 0 ? resolveExit() : reject(new Error(
+        timedOut ? `Range ${start}-${end} timed out after 300s (${bytes} bytes received)`
+          : `gh range request failed: ${signal ? `signal ${signal}` : `exit code ${code}`}`
+      )))
     })
-    const timer = setTimeout(() => child.kill('SIGTERM'), 180_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM') }, 300_000)
     try {
       const transfer = pipeline(child.stdout, bounded, createWriteStream(destination)).catch(error => {
+        transferError = error
         child.kill('SIGTERM')
         throw error
       })
       const results = await Promise.allSettled([exited, transfer])
       const rejected = results.find(result => result.status === 'rejected')
-      if (rejected) throw rejected.reason
+      if (rejected) throw timedOut ? rejected.reason : transferError ?? rejected.reason
       if (bytes !== end - start + 1) throw new Error('Incomplete range response')
       return
     } catch (error) {
       child.kill('SIGTERM')
+      console.error(`Range ${start}-${end}, attempt ${attempt}/3: ${error.message}`)
       if (attempt === 3) throw error
+      await new Promise(resolve => setTimeout(resolve, attempt * 2000))
     } finally {
       clearTimeout(timer)
     }
