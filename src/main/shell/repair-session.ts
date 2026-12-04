@@ -9,8 +9,10 @@ const SIDEBAR_PROMPT = {
   en: 'Help diagnose a problem during use. First ask what happened and how to reproduce it, then inspect the available diagnostics.'
 } as const
 
-export function sidebarRepairPrompt(locale: 'zh' | 'en'): string {
-  return SIDEBAR_PROMPT[locale]
+export function sidebarRepairPrompt(locale: 'zh' | 'en', diagnostics: readonly string[] = []): string {
+  if (!diagnostics.length) return SIDEBAR_PROMPT[locale]
+  const heading = locale === 'zh' ? '本次启动后记录的插件诊断（可能已恢复）' : 'Plugin diagnostics since launch (may have recovered)'
+  return [SIDEBAR_PROMPT[locale], '', heading, ...diagnostics].join('\n')
 }
 
 const SAFE_MODE_PROMPT = {

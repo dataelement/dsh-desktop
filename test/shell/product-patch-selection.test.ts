@@ -26,6 +26,12 @@ function insertRows(entries: unknown[]): Array<{ id?: string, name?: string, con
 }
 
 describe('explicit Desktop product plugin selection', () => {
+  it('disables URL token authentication in normal and Safe Mode composition', () => {
+    for (const source of [buildDesktopProductPatch({}), DESKTOP_SAFE_PRODUCT_PATCH]) {
+      expect(parse(source)).toContainEqual({ id: 'authentication-token', disabled: true })
+    }
+  })
+
   it.each([
     undefined,
     null,

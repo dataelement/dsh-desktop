@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { unresolvedPatchedIdentifiers } from '../scripts/verify/check-patched-js-identifiers.mjs'
 import { createRequire } from 'node:module'
-import ts from 'typescript'
 import { expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
@@ -36,12 +35,14 @@ it('checks scopes, shorthand and binding defaults with accurate locations withou
       'Optional.run();',
       'export { x as renamed };',
       'var C=class Ss{static is(t){return !!t?.[Ss.is]} static{Ss.is[Symbol.toPrimitive]=()=>Symbol.for("cordis.is");Ss.prototype[Ss.is]=true}};',
-      'const compact=({a:b})=>({b}); compact({a:x});'
+      'const compact=({a:b})=>({b}); compact({a:x});',
+      'navigation.navigate("/");'
     ].join('\n'))
     expect(unresolvedPatchedIdentifiers([file]).map(({ name, line }) => ({ name, line }))).toEqual([
       { name: 'absentDefault', line: 3 }, { name: 'absentShorthand', line: 3 },
       { name: 'blockOnly', line: 5 }, { name: 'missingReference', line: 5 },
-      { name: 'absentComputed', line: 6 }, { name: 'Optional', line: 10 }
+      { name: 'absentComputed', line: 6 }, { name: 'Optional', line: 10 },
+      { name: 'navigation', line: 14 }
     ])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
@@ -61,13 +62,12 @@ it('recognizes optional host globals only inside their typeof-defined control-fl
 })
 
 it('every patched client uses current primitives exports, including non-icon components', () => {
-  const source = ts.createSourceFile('primitives.js', readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-primitives'), 'utf8'), ts.ScriptTarget.Latest, true)
-  const exported = new Set(source.statements.filter(ts.isExportDeclaration).flatMap(statement =>
-    statement.exportClause && ts.isNamedExports(statement.exportClause) ? statement.exportClause.elements.map(element => element.name.text) : []))
+  const source = readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-primitives/client'), 'utf8')
+  const exported = new Set([...source.matchAll(/exports\.(\w+)\s*=/g)].map(match => match[1]))
   expect(exported.size).toBeGreaterThan(0)
   for (const file of patchedJs.filter(file => file.endsWith('/client.js'))) {
     const client = readFileSync(file, 'utf8')
-    for (const match of client.matchAll(/_deepseek_ai_dsh_client_ui_primitives\.(\w+)/g)) {
+    for (const match of client.matchAll(/_deepseek_ai_dsh_client_ui_primitives(?:_client)?\.(\w+)/g)) {
       expect(exported.has(match[1]), `${file}: missing primitives export ${match[1]}`).toBe(true)
     }
   }

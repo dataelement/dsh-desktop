@@ -1,6 +1,6 @@
-# Plugin Manager verified install 契约（rc.5）
+# Plugin Manager verified install 契约（0.2.3-alpha.3）
 
-目标包：`@deepseek-ai/dsh-plugin-manager@0.2.2-rc.5`。实现由现有 patch-package 补丁维护；企业目录、凭据、制品下载和 Web package backend 保留在下游。
+目标包：`@deepseek-ai/dsh-plugin-manager@0.2.3-alpha.3`。下列内容是本轮保留补丁的验收契约，验证仍在进行中；不能把旧基线的测试覆盖解释为 alpha.3 已通过。企业目录、凭据、制品下载和 Web package backend 保留在下游；最新状态见[升级记录](history/harness-0.2.3-alpha.3-upgrade.md)。
 
 ## 公开边界
 

@@ -33,6 +33,47 @@ function scheduled(job, name, input) {
 }
 
 describe('release CI scheduling', () => {
+  it('runs PR verification against the current V0.15.0 release branch', () => {
+    expect(workflow.on.pull_request.branches).toContain('V0.15.0')
+    expect(enabled(jobs['windows-x64'].if, { event: 'pull_request' })).toBe(true)
+  })
+
+  it('builds the exact-version Windows CUA payload after npm installation and before build or tests', () => {
+    const steps = jobs['windows-x64'].steps
+    const prepare = steps.findIndex(item => item.name === 'Prepare same-version Windows CUA native payload')
+    expect(prepare).toBeGreaterThan(steps.findIndex(item => item.run?.startsWith('npm ci')))
+    expect(prepare).toBeLessThan(steps.findIndex(item => item.run === 'npm run build'))
+    expect(prepare).toBeLessThan(steps.findIndex(item => item.name === 'Run complete Windows test suite'))
+    expect(steps[prepare].run).toContain('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }')
+    const source = JSON.parse(readFileSync('scripts/cua-windows/source.json', 'utf8'))
+    expect(steps.find(item => item.uses === 'actions/setup-dotnet@v4').with['dotnet-version']).toBe(source.sdkVersion)
+  })
+
+  it('records final signed runtime sidecars after signing and before uploading', () => {
+    const macSteps = jobs.macos.steps
+    const finalIndex = macSteps.findIndex(item => item.name === 'Record final signed macOS runtime bytes')
+    expect(finalIndex).toBeGreaterThan(macSteps.findIndex(item => item.name?.startsWith('Verify signed and notarized')))
+    const final = macSteps[finalIndex]
+    expect(final.run).toContain('DSH Desktop.app/Contents/Resources')
+    expect(final.run).toContain('sidecar="dist/dsh-desktop-mac-')
+    expect(final.run).toContain('final-runtime-manifest.cjs create')
+    expect(final.run).toContain('final-runtime-manifest.cjs verify')
+    expect(macSteps[finalIndex + 1].with.path).toContain('.runtime.json')
+    const sign = step('sign-windows', 'Sign Windows installer with SafeNet UKey').run
+    const create = sign.indexOf('final-runtime-manifest.cjs create')
+    const verify = sign.indexOf('final-runtime-manifest.cjs verify')
+    expect(create).toBeGreaterThan(sign.indexOf('--prepackaged'))
+    expect(verify).toBeGreaterThan(create)
+    expect(verify).toBeLessThan(sign.indexOf('rm -rf'))
+    expect(sign).toContain('release/win-unpacked/resources')
+    expect(sign).toContain('release/dsh-desktop-windows-x64.runtime.json')
+    expect(sign).toContain('"$sidecar" win32 x64')
+    const upload = jobs['sign-windows'].steps.find(item => item.with?.name === 'windows-x64')
+    expect(upload.with.path).toContain('release/dsh-desktop-windows-x64.runtime.json')
+    for (const mode of ['signed', 'prerelease']) expect(enabled(final.if, { mode })).toBe(true)
+    expect(enabled(final.if, { mode: 'development' })).toBe(false)
+  })
+
   it('cancels superseded pull-request checks while retaining running release builds', () => {
     const expression = workflow.concurrency['cancel-in-progress'].slice(3, -2).trim()
     expect(enabled(expression, { event: 'pull_request' })).toBe(true)

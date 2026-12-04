@@ -7,6 +7,8 @@ import {
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import {
   disableGeneration,
+  pruneMissingDesiredGenerations,
+  withRegistryLock,
   isGenerationPlugin,
   resolveEnabledGenerations,
   sweepRegistry
@@ -53,6 +55,14 @@ export async function prepareGenerationsForLaunch(dshHome: string, note: Note, p
       throw new Error(`dsh desktop: no profile template for ${profile}`)
     }
   }
+  await withRegistryLock(dshHome, async () => {
+    const missing = await pruneMissingDesiredGenerations(dshHome)
+    if (missing.length) note('[desktop] removed missing generation references: ' + missing.join(', '))
+    await projectAndSweep(dshHome, profile, note)
+  }, { timeoutMs: 1000 })
+}
+
+async function projectAndSweep(dshHome: string, profile: string, note: Note): Promise<void> {
   try {
     const projection = await projectGenerations(dshHome, profile)
     if (projection.linked.length > 0 || projection.unlinked.length > 0) {

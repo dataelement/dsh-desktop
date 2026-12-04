@@ -19,8 +19,9 @@ async function probe(appRoot, resources, fixtures) {
   const ctx = new Context()
   const fibers = []
   try {
-    for (const name of ['@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-skill']) {
-      fibers.push(await ctx.plugin((await load(name)).default))
+    for (const name of ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-projection', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-skill']) {
+      const plugin = await load(name)
+      fibers.push(await ctx.plugin(plugin.default ?? plugin))
     }
     fibers.push(await ctx.plugin(await load('dsh-desktop-office'), {
       resources: join(resources, 'office-runtime')
@@ -67,7 +68,7 @@ async function probe(appRoot, resources, fixtures) {
     assert(client.includes('window.__ModuleLoader__.load'))
     assert(client.includes('conversation.hero.options'))
     const officialSkillRoot = dirname(host.resolve('@deepseek-ai/dsh-skill-office/package.json'))
-    for (const name of ['office', 'office-docx', 'office-pptx', 'office-xlsx']) {
+    for (const name of ['office']) {
       assert(skills.some(skill => skill.name === name), `Missing packaged Office skill ${name}`)
       const skill = await ctx.skills.get(name)
       assert.equal(resolve(skill.resourceBase.path), join(officialSkillRoot, 'assets', name), `Unexpected resources for ${name}`)

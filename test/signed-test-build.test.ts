@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
@@ -8,7 +9,7 @@ const require = createRequire(import.meta.url)
 describe('signed test builds', () => {
   it('uploads only selected installers and never notifies after upload or download failures', () => {
     const output = execFileSync('python3', ['-c', String.raw`
-import sys, tempfile, types, os
+import sys, tempfile, types, os, json
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 sys.path.insert(0, '.github/scripts')
@@ -19,7 +20,15 @@ with tempfile.TemporaryDirectory() as work:
     for names in build.INSTALLERS.values():
         for _, name in names:
             (directory / name).write_bytes(b'installer')
+    for suffix, platform, arch in [('mac-arm64', 'darwin', 'arm64'), ('mac-x64', 'darwin', 'x64'), ('windows-x64', 'win32', 'x64')]:
+        (directory / f'dsh-desktop-{suffix}.runtime.json').write_text(json.dumps(dict(schemaVersion=1, stage='signed', release='1.0.0-test.1', platform=platform, arch=arch, files=[], packages=[])))
     (directory / 'latest.yml').write_text('not an installer')
+    (directory / 'qualification-diagnostic.json').write_text('must not upload')
+    for target, count in [('all', 3), ('macos', 2), ('windows', 1)]:
+        sidecars = build.runtime_paths(directory, target, '1.0.0-test.1')
+        assert len(sidecars) == count
+        if target == 'macos': assert all('windows' not in file.name for _, file in sidecars)
+        if target == 'windows': assert all('-mac-' not in file.name for _, file in sidecars)
     for target, count in [('all', 3), ('macos', 2), ('windows', 1)]:
         files = build.installer_paths(directory, target)
         assert len(files) == count
@@ -56,15 +65,37 @@ with tempfile.TemporaryDirectory() as work:
     argv = ['signed_test_build.py', '--directory', work, '--target', 'windows', '--version', '1.0.0-test.1', '--run-id', '42']
     with patch.dict(sys.modules, {'modelscope': types.ModuleType('modelscope'), 'modelscope.hub': types.ModuleType('modelscope.hub'), 'modelscope.hub.api': sdk}), patch.dict(os.environ, env), patch.object(sys, 'argv', argv), patch.object(build, 'summarize_test_changes', return_value='**功能**\n- 改善办公文档的预览体验。\n**问题修复**\n- 改善应用启动后的显示异常。'), patch.object(build, 'build_test_changes', return_value='feat: New Office preview\nDescription of preview') as changes, patch.object(build, 'verify_download', side_effect=lambda *args: events.append(('verify', args[0]))) as verify, patch.object(build, 'send_feishu_notification', side_effect=lambda *args, **kw: events.append(('notify', kw))) as notify:
         build.main()
-        assert [e[0] for e in events] == ['upload', 'verify', 'upload', 'verify', 'notify']
+        assert [e[0] for e in events] == ['upload', 'verify', 'upload', 'verify', 'upload', 'verify', 'notify']
         assert events[0][1] == 'test/1.0.0-test.1/42/dsh-desktop-windows-x64-setup.exe'
-        assert events[2][1] == 'test/1.0.0-test.1/42/test-changes.md'
-        assert events[4][1] == {'test_build': True}
+        assert events[2][1] == 'test/1.0.0-test.1/42/dsh-desktop-windows-x64.runtime.json'
+        assert events[4][1] == 'test/1.0.0-test.1/42/test-changes.md'
+        assert events[6][1] == {'test_build': True}
+        assert not any('diagnostic' in str(event) or '-mac-' in str(event) for event in events)
         assert '改善办公文档' in notify.call_args.args[2]
         assert 'Description of preview' not in notify.call_args.args[2]
         assert 'Description of preview' in (directory / 'test-changes.md').read_text(encoding='utf-8')
         assert 'Windows x64' in (directory / 'summary').read_text(encoding='utf-8')
         notify.reset_mock()
+        for suffix in ['mac-arm64', 'mac-x64']:
+            (directory / f'dsh-desktop-{suffix}.runtime.json').unlink()
+        assert len(build.runtime_paths(directory, 'windows', '1.0.0-test.1')) == 1
+        sidecar = directory / 'dsh-desktop-windows-x64.runtime.json'
+        original = json.loads(sidecar.read_text())
+        for mutation in [dict(stage='assembled'), dict(platform='darwin'), dict(arch='arm64'), dict(release='1.0.0-test.2'), dict(files=None)]:
+            sidecar.write_text(json.dumps({**original, **mutation}))
+            api.upload_file.reset_mock()
+            try: build.main()
+            except ValueError: pass
+            else: raise AssertionError('invalid final runtime accepted')
+            api.upload_file.assert_not_called()
+            notify.assert_not_called()
+        sidecar.unlink()
+        try: build.main()
+        except ValueError: pass
+        else: raise AssertionError('missing runtime accepted')
+        api.upload_file.assert_not_called()
+        notify.assert_not_called()
+        sidecar.write_text(json.dumps(original))
         api.upload_file.side_effect = RuntimeError('upload failed')
         try:
             build.main()
@@ -171,9 +202,27 @@ print('model summary behavior passed')
     const workflow = yaml.load(readFileSync('.github/workflows/release.yml', 'utf8'))
     const job = workflow.jobs['publish-signed-test']
     expect(job?.needs).toEqual(['macos', 'sign-windows'])
-    expect(job?.if).toContain("inputs.mode == 'signed'")
-    expect(job?.if).toContain("inputs.target == 'windows' || needs.macos.result == 'success'")
-    expect(job?.if).toContain("inputs.target == 'macos' || needs.sign-windows.result == 'success'")
+    if (!job) throw new Error('Missing signed test publication job')
+    const expression = job.if.replace(/needs[.]([a-z]+(?:-[a-z]+)+)/g, (_, name: string) => "needs['" + name + "']")
+    const enabled = (target: string, results: Record<string, string>, mode = 'signed') => runInNewContext(expression, {
+      github: { event_name: 'workflow_dispatch' },
+      inputs: { mode, target },
+      needs: Object.fromEntries(job.needs.map(name => [name, { result: results[name] ?? 'success' }])),
+      always: () => true
+    })
+    expect(enabled('all', {})).toBe(true)
+    expect(enabled('windows', { macos: 'skipped' })).toBe(true)
+    expect(enabled('macos', { 'sign-windows': 'skipped' })).toBe(true)
+    for (const result of ['failure', 'cancelled', 'skipped']) {
+      expect(enabled('all', { macos: result })).toBe(false)
+      expect(enabled('macos', { macos: result })).toBe(false)
+      for (const target of ['all', 'windows']) {
+        expect(enabled(target, { 'sign-windows': result })).toBe(false)
+      }
+    }
+    for (const mode of ['development', 'publish', 'prerelease', 'resign']) {
+      expect(enabled('all', {}, mode)).toBe(false)
+    }
   })
 
   it('lists features and descriptions since the nearest reachable tag using real git history', () => {

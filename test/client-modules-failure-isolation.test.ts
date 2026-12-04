@@ -8,7 +8,7 @@ interface ClientModuleExports {
   createClientModuleSystem(
     target: { mode: string; pendingQueue: unknown[]; load?: (registration: unknown) => void },
     bootstrap: { id: string; exports: unknown },
-    options: { boot: unknown; staticModules: Record<string, unknown> }
+    options: { boot: unknown; staticModules: readonly unknown[] }
   ): {
     entries: {
       state: { getSnapshot(): { failures: Array<{ id: string; message: string }> } }
@@ -26,7 +26,7 @@ interface FakeEntry {
 }
 
 interface FakeLoader {
-  ctx: { effect(register: () => unknown): void }
+  ctx: { effect(register: () => unknown): void; on(event: string, callback: (...args: unknown[]) => unknown, options?: { prepend: boolean }): void }
   ensureId(options: FakeEntry['options']): string
   create(options: FakeEntry['options'], parent: null, position: number, settleFailure: boolean): Promise<string>
   resolve(id: string): FakeEntry
@@ -40,6 +40,7 @@ async function loadClientModules(): Promise<ClientModuleExports> {
   )
   let loaded: ClientModuleExports | undefined
   vm.runInNewContext(source, {
+    structuredClone,
     window: {
       __ModuleLoader__: {
         load({ factory }: { factory: (require: (name: string) => never) => ClientModuleExports }) {
@@ -67,7 +68,7 @@ function boot(inject: string[]): {
 function failingLoader(): FakeLoader {
   const entries = new Map<string, FakeEntry>()
   return {
-    ctx: { effect(register) { register() } },
+    ctx: { effect(register) { register() }, on() {} },
     ensureId(options) {
       options.id ??= options.name
       return options.id
@@ -94,7 +95,7 @@ describe('client workbench failure isolation', () => {
     const modules = api.createClientModuleSystem(
       { mode: 'queue', pendingQueue: [] },
       { id: '@deepseek-ai/dsh-client-modules', exports: api },
-      { boot: wire, staticModules: {} }
+      { boot: wire, staticModules: [] }
     )
 
     await expect(modules.entries.start(failingLoader(), modules.manifest)).resolves.toBeUndefined()
@@ -110,7 +111,7 @@ describe('client workbench failure isolation', () => {
     const modules = api.createClientModuleSystem(
       { mode: 'queue', pendingQueue: [] },
       { id: '@deepseek-ai/dsh-client-modules', exports: api },
-      { boot: wire, staticModules: {} }
+      { boot: wire, staticModules: [] }
     )
 
     await expect(modules.entries.start(failingLoader(), modules.manifest)).rejects.toThrow(

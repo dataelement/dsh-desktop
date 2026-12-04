@@ -1,4 +1,5 @@
 const fs = require('node:fs')
+const { randomBytes } = require('node:crypto')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const { packagedLayout } = require('./packaged-layout.cjs')
@@ -110,7 +111,7 @@ async function prepareHarnessProbeProfile(home) {
   await fsp.writeFile(path.join(profile, 'cordis.patch.yml'), '[]\n')
   // Match the product telemetry opt-out without adding optional Desktop plugins.
   const patchFile = path.join(home, 'harness', 'desktop-product.patch.yml')
-  await fsp.writeFile(patchFile, '- id: desktop-product-telemetry\n  disabled: true\n- id: product-analytics\n  disabled: true\n')
+  await fsp.writeFile(patchFile, '- id: desktop-product-telemetry\n  disabled: true\n- id: product-analytics\n  disabled: true\n- id: authentication-token\n  disabled: true\n')
   return { profile, patchFile }
 }
 
@@ -124,6 +125,9 @@ async function verifyHarness(appRoot, resources, executable) {
       DSH_DESKTOP_PROFILE: 'desktop-safe-mode', DSH_DESKTOP_PATCH_FILE: patchFile, DEEPSEEK_BASE_URL: 'https://api.deepseek.com/anthropic' },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc']
   })
+  const secret = randomBytes(32).toString('base64url')
+  const cookie = `dsh-desktop-session=${secret}`
+  let delivered = false
   let output = ''
   let failure
   let url
@@ -131,7 +135,24 @@ async function verifyHarness(appRoot, resources, executable) {
   child.stdout.on('data', append)
   child.stderr.on('data', append)
   child.on('message', message => {
-    if (typeof message === 'object' && message !== null && message.type === 'ready' && typeof message.url === 'string') url = message.url
+    if (typeof message !== 'object' || message === null) return
+    if (message.type === 'starting') {
+      if (delivered) { failure = new Error('Packaged Host repeated authentication startup'); return }
+      delivered = true
+      child.send({ type: 'desktop-auth', secret }, error => {
+        if (error !== null) failure = new Error('Packaged Host private authentication handoff failed')
+      })
+    }
+    if (message.type === 'ready' && typeof message.url === 'string') {
+      try {
+        const target = new URL(message.url)
+        if (!delivered || target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || !target.port
+          || target.username || target.password || target.search || target.hash || target.pathname !== '/') {
+          failure = new Error('Packaged Host published unsafe private readiness'); return
+        }
+        url = message.url
+      } catch { failure = new Error('Packaged Host published invalid private readiness') }
+    }
   })
   child.once('error', error => { failure = error })
   const closed = new Promise(resolve => child.once('close', resolve))
@@ -142,9 +163,8 @@ async function verifyHarness(appRoot, resources, executable) {
       await new Promise(resolve => setTimeout(resolve, 100))
     }
     if (!url) throw new Error('Packaged Harness did not become ready', { cause: failure })
-    const exchange = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) })
-    const cookie = exchange.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
-    if (!cookie) throw new Error('Packaged Harness token exchange did not create a session')
+    const anonymous = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) })
+    if (anonymous.status !== 401 || anonymous.headers.has('set-cookie')) throw new Error('Packaged Harness accepted anonymous Desktop entry')
     const response = await fetch(new URL('/', url), { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000) })
     if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Packaged Harness authenticated HTML failed')
     const html = await response.text()
@@ -167,7 +187,7 @@ async function verifyHarness(appRoot, resources, executable) {
     runInNewContext(await script.text(), { window: { __ModuleLoader__: { load: registration => registrations.push(registration) } } }, { timeout: 10_000 })
     if (!registrations.some(registration => registration.id === '@deepseek-ai/dsh-client-modules')) throw new Error('Packaged Harness bootstrap did not register')
   } catch (error) {
-    throw new Error(`${error.message}\n${output.replace(/token=[^\s]+/gu, 'token=[redacted]')}`, { cause: error })
+    throw new Error(`${error.message}\n${output.replaceAll(secret, '[redacted]').replace(/token=[^\s]+/gu, 'token=[redacted]')}`, { cause: error })
   } finally {
     if (child.exitCode === null) {
       try { child.kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM') } catch {}

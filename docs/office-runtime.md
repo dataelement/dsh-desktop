@@ -1,5 +1,7 @@
 # Desktop Office authoring
 
+Harness 0.2.3-alpha.3 迁移说明：本页保留 Office 布局与功能契约，原有资源体积和平台实测属于旧基线。新版本 Office 激活、ASAR 引擎解析、转换及安装包验收仍待完成；当前状态见[升级记录](history/harness-0.2.3-alpha.3-upgrade.md)。
+
 本改动属于 Profile 组合与后端激活阶段，不改客户端 bootstrap。普通 Profile 由官方组合挂载 `dsh-skill-office`、`dsh-tool-workspace-dependencies`、`dsh-tool-office` 和 `office-kit`。`dsh-desktop-office` 只保留业务技能、案例模板和模板写入。Host 在加载 profile 之前把安装包里的 `primary-runtime` 写入 `DSH_PRIMARY_RUNTIME`。profile 名是 `desktop` 时，官方组合用这份内置 Python；Safe Mode 的 profile 名不同，模型改用用户自己的 Python。Safe Mode 不加载 `dsh-desktop-office`。内置运行时损坏时只关闭模板写入。
 
 资源从当前 Desktop 的 `resources/office-runtime` 读取；开发时读取 `.build/office-runtime`。Python 必须在 ASAR 外，不能从中立 launch-root、Profile 或用户项目查找。官方 Office 技能留在 `@deepseek-ai/dsh-skill-office` 的包内资源里，安装包不再复制 `office-skills`。首次调用 `load_workspace_dependencies` 会把运行时复制到 `DSH_HOME/dsh-runtimes/dsh-primary-runtime`。Word 模板写入仍直接使用安装目录里的 Python。
@@ -14,7 +16,7 @@ Python 和 wheel 的固定 URL/SHA-256 来源：[上游固定提交的 primary-r
 
 当前锁定的 LibreOffice Kit 0.2.3 在 Linux 上优先探测开发用的 native glibc 引擎，没有安装兼容 native 包时使用它正式声明的 `wasm` 引擎；这不是调用系统 `soffice` 的兜底。其 worker 实现提供 PDF 转换、表格重算和图片渲染，但源码具有实现不等于目标机器已验收。发布包必须携带 `@deepseek-ai/libreoffice-kit-wasm` 的 loader / wasm / data / metadata，且与 native 引擎一样从 ASAR 外的物理目录解析。只携带 Python 不足以启用 Office/PPT 预览。`dsh-office-kit` 和 PPT 运行时解析到同一份 kit。
 
-LibreOffice Kit 0.2.3 的 API、CLI 和 editor，以及 `dsh-office-kit` 的引擎解析，仍用 `!== undefined` 判断安装目录。Electron 对 ASAR 中不存在的路径返回 `null`，普通 Node 返回 `undefined`。补丁 [libreoffice-kit](../patches/@deepseek-ai+libreoffice-kit+0.2.3.patch) 和 [dsh-office-kit](../patches/@deepseek-ai+dsh-office-kit+0.2.2-rc.5.patch) 改为 `!= null`。kit 补丁另外保留 `renderImages` 的第三参数 `onImage(image, pageCount)`：原生 PNG 写完并校验后通知，WASM 路径按结果顺序通知。上游同时处理 `null` 和逐页通知后可以去掉这些补丁。真实存在但丢失 package.json 的 native 目录、无效 manifest 仍须 fail closed 并保留原始 cause。
+LibreOffice Kit 0.2.3 的 API、CLI 和 editor，以及 `dsh-office-kit` 的引擎解析，仍用 `!== undefined` 判断安装目录。Electron 对 ASAR 中不存在的路径返回 `null`，普通 Node 返回 `undefined`。补丁 [libreoffice-kit](../patches/@deepseek-ai+libreoffice-kit+0.2.3.patch) 和 [dsh-office-kit](../patches/@deepseek-ai+dsh-office-kit+0.2.3-alpha.3.patch) 改为 `!= null`。kit 补丁另外保留 `renderImages` 的第三参数 `onImage(image, pageCount)`：原生 PNG 写完并校验后通知，WASM 路径按结果顺序通知。上游同时处理 `null` 和逐页通知后可以去掉这些补丁。真实存在但丢失 package.json 的 native 目录、无效 manifest 仍须 fail closed 并保留原始 cause。
 
 [真实 ASAR 回归](../test/office-engine-asar.test.ts) 使用 Electron Node 模式、实际 kit 的 index.js / cli.js 两份 engine selection 源码及真实 ASAR 文件，覆盖未安装 native 时解析 unpacked WASM、损坏 native 目录、无效 native manifest；不替代完整 WASM 转换/PPT 门禁或重打包验收。该测试已登记 Windows serial；Windows 原生执行结果仍需独立验证。
 
@@ -28,11 +30,11 @@ Linux arm64、musl 及低于 glibc 2.28 的系统不在此次支持范围。跨�
 
 ## 通用 PPT 与模板 PPT
 
-普通会话使用上游 `office-pptx` / python-pptx；开启现有 PPT 模式后使用 `dsh-ppt`、选中的模板及 `pptd_*` / `pptd_render`。校验或导出失败时修正原工程，不自动切换引擎。用户明确要求改变工作流时仍遵循用户指令。Word/Excel 不受 PPT 模式影响。
+alpha.3 将普通文档制作技能合并为 `office`，普通 PPT 可按其指南使用 python-pptx；开启现有 PPT 模式后，演示文稿制作遵循 `dsh-ppt`、选中的模板及 `pptd_*` / `pptd_render`。校验或导出失败时修正原工程，不自动切换引擎。用户明确要求改变工作流时仍遵循用户指令。统一 Office 技能同时负责 Word/Excel 和 document 工具激活，不能因 PPT 模式整体禁用。
 
-`dsh-skill@0.2.0-rc.2` 的最小补丁增加 `skills/invocation` waterfall：目录和技能正文读取均在发现缓存之后解析当前调用策略，不改 provider、优先级或资源归属。PPT 插件根据已有的会话状态，仅在模板模式中关闭 `office-pptx` 的模型调用；保留用户显式调用。`dsh-api-session-controller@0.2.0-rc.2` 的目录查询传入 Session ID，以覆盖 Agent 尚未激活的冷会话。监听器随 PPT 插件卸载，卸载后恢复上游默认策略；不增加第二份模式状态。
+旧版通过 `skills/invocation` 在模板模式中关闭独立的 `office-pptx` 模型调用。alpha.3 已撤销这一独立技能，因此 Desktop 不再保留该禁用监听器；由当前会话的 PPT 模式提示限定演示文稿流程。Web opt-in 策略在现有 Agent 作用域内保留统一 `office` 的原始调用权限、正文和资源来源，只追加 PPT 路由说明。Word/Excel 及 document 工具激活仍可用，退出模式或卸载后解除作用域覆盖。
 
-上游当前没有目录/加载共用的动态调用策略接缝，provider 的发现结果又会缓存，因此不能只修改静态技能声明。上游提供等价接缝后移除该补丁并迁移监听器。回归需同时覆盖缓存命中、直接模型加载、模式反复切换、会话隔离、冷会话与宿主 HTTP 目录；实际模型创作和界面预览仍需独立验收。
+通用动态技能策略补丁仍服务于其他按会话筛选的技能，不能仅因 Office 合并就整体删除。回归覆盖缓存命中、直接模型加载、模式反复切换、会话隔离、冷会话和真实发布的统一 Office 技能；实际模型创作和界面预览仍需独立验收。
 
 ## Word 原生模板制作与交付
 

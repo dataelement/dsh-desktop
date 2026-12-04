@@ -41,7 +41,7 @@ it.each(['toolUse', 'length'])('preserves upstream malformed-tool validation wit
   ]
   const chunks = []
   const consume = async () => { for await (const chunk of run(events, 128000, undefined, 'test-model')) chunks.push(chunk) }
-  if (stopReason === 'toolUse') await expect(consume()).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+  if (stopReason === 'toolUse') await expect(consume()).rejects.toMatchObject({ code: 'INVALID_TOOL_ARGUMENTS' })
   else {
     await consume()
     expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'max-tokens' } })

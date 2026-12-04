@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require('react')
     const { Service } = require('@deepseek-ai/cordis')
-    const { Switch, Toast, Modal } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Switch, Toast, Modal } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
     const INSTALL_NS = 'dsh-desktop-workbenches.install'
     const installCopy = {
@@ -811,7 +811,7 @@ Start by asking for the first piece of information still missing.`,
       registrationFailure(source, stage, error) {
         const failure = { sourcePackage: source, stage, message: error instanceof Error ? error.message : String(error) }
         const key = `${source}:${stage}`
-        if (JSON.stringify(this.registrationFailures.get(key)) !== JSON.stringify(failure)) console.warn('[DSH workbench registration]', failure)
+        if (JSON.stringify(this.registrationFailures.get(key)) !== JSON.stringify(failure)) console.warn('[desktop-plugin] ' + JSON.stringify(failure))
         this.registrationFailures.set(key, failure)
       }
       clearRegistrationFailures(source) {
@@ -1873,6 +1873,14 @@ Start by asking for the first piece of information still missing.`,
         padding:6px 8px; color:var(--dsw-alias-label-secondary); background:transparent;
       }
       .dshRestartNotice .dshRestartToggle:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
+      /* Same corner glyph as the update and about dialogs. The label stays on aria-label. */
+      .dshWbOperationNotice { padding-right:44px; }
+      .dshRestartNotice .dshRestartClose {
+        position:absolute; top:8px; right:8px; z-index:1; display:grid; place-items:center;
+        width:28px; height:28px; min-height:28px; padding:0; background:transparent;
+        color:var(--dsw-alias-label-secondary); font-size:18px; line-height:1;
+      }
+      .dshRestartNotice .dshRestartClose:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
       .dshRestartNotice button:focus-visible { outline:2px solid var(--dsw-alias-label-primary); outline-offset:3px; }
       .dshRestartNotice button:disabled { opacity:.55; cursor:default; }
       .dshRestartDetails { margin-top:12px; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; }
@@ -1999,7 +2007,7 @@ Start by asking for the first piece of information still missing.`,
       .dshWbDetailLightbox img{max-width:92vw;max-height:92vh;object-fit:contain;border-radius:6px}.dshWbLightboxClose{position:fixed;right:22px;top:22px;width:36px;height:36px;border:0;border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:20px;line-height:1}
       .dshWbModalBackdrop{position:fixed;inset:0;z-index:9998;display:flex;align-items:center;justify-content:center;background:rgba(16,16,18,.52);padding:24px;overflow:auto;animation:dshWbFade .16s ease-out}
       .dshWbModal{background:var(--dsw-alias-bg-layer-1);border-radius:14px;max-width:880px;width:100%;max-height:85vh;overflow:auto;padding:24px;box-shadow:0 18px 52px rgba(0,0,0,.24);animation:dshWbRise .2s cubic-bezier(.2,.8,.2,1)}
-      .dshWbInstallModal{width:min(520px,100%)}.dshWbDropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;min-height:180px;margin-top:0;padding:24px;border:1px dashed var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;box-sizing:border-box}.dshWbDropzone strong{max-width:100%;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);font-size:15px}.dshWbDropzone span{font-size:12px}.dshWbDropzone:is(:hover,:focus-visible,[data-dragging=true]){border-color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.dshWbDropzone:disabled{cursor:default;opacity:.6}.dshWbInstallDiagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;font-size:12px}
+      .dshWbInstallModal{width:min(520px,100%);max-height:100%}.dshWbInstallContent{min-height:0;overflow:auto;overflow-wrap:anywhere}.dshWbInstallModal>.dshWbInstallContent+div{flex-shrink:0}.dshWbDropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;min-height:180px;margin-top:0;padding:24px;border:1px dashed var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;box-sizing:border-box}.dshWbDropzone strong{max-width:100%;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);font-size:15px}.dshWbDropzone span{font-size:12px}.dshWbDropzone:is(:hover,:focus-visible,[data-dragging=true]){border-color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.dshWbDropzone:disabled{cursor:default;opacity:.6}.dshWbInstallDiagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;font-size:12px}
       .dshWbModal h2{margin:0}.dshWbModal p{font-size:14px;line-height:22px;margin:12px 0 0}.dshWbConfirm{max-width:430px}.dshWbModal .dshWbMeta{margin-top:14px}.dshWbConfirmIcon{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);margin-bottom:18px}.dshWbConfirm .dshWbActions{justify-content:flex-end;margin-top:24px}.dshWbDanger{color:#b42318}.dshWbDanger:hover:not(:disabled){background:rgba(180,35,24,.08)!important}
       @keyframes dshWbFade{from{opacity:0}to{opacity:1}}@keyframes dshWbRise{from{opacity:.75;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
       .dshWbDisabledHint{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:48px 24px;text-align:center;color:var(--dsw-alias-label-secondary);gap:8px}
@@ -2111,10 +2119,15 @@ Start by asking for the first piece of information still missing.`,
       const details = React.useId()
       const [expanded, setExpanded] = React.useState(false)
       const [dismissedFailures, setDismissedFailures] = React.useState(null)
+      const [dismissedDrift, setDismissedDrift] = React.useState(null)
       const failureKey = JSON.stringify(registrationFailures)
+      const driftKey = JSON.stringify([...installationDrift].map(item => [item.name, item.path || '']).sort((left, right) => left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0))
       const driftError = installationDrift.length
         ? `${t('installationDriftDescription')}\n${installationDrift.map(item => `${item.name}\n${item.path || ''}`).join('\n')}` : null
-      const operationError = driftError || (workbenchError && !errorDismissed ? workbenchError : null)
+      // Page-local only. The host keeps reporting the same external entry, and a
+      // reload shows it again. Sorting keeps poll order from reopening it.
+      const driftVisible = Boolean(driftError) && dismissedDrift !== driftKey
+      const operationError = (driftVisible ? driftError : null) || (workbenchError && !errorDismissed ? workbenchError : null)
       const showRegistration = registrationFailures.length > 0 && dismissedFailures !== failureKey
       const registrationOnly = showRegistration && !operationError
       const hasFailure = !!operationError || showRegistration
@@ -2127,11 +2140,11 @@ Start by asking for the first piece of information still missing.`,
       const dialog = expanded && (hasFailure || restartNeeded) && require('react-dom').createPortal(
         h('div', { className: 'dshWbModalBackdrop', 'data-window-drag-exclude': true, onClick: closeDetails },
           h('section', { ref: dialogRef, id: details, className: 'dshWbModal dshRestartDialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${details}-title`, 'data-dsh-workbench-notice': '', tabIndex: -1, onClick: event => event.stopPropagation() },
-            h('div', { className: 'dshWbActions' }, h('h2', { id: `${details}-title` }, t(hasFailure ? (operationError ? 'operationFailed' : 'registrationFailed') : 'title')),
+            h('div', { className: 'dshWbActions' }, h('h2', { id: `${details}-title` }, t(driftVisible ? 'installationDrift' : hasFailure ? (operationError ? 'operationFailed' : 'registrationFailed') : 'title')),
               h(Button, { disabled: busy, onClick: closeDetails }, t('close'))),
             h('div', { className: 'dshRestartDetails', tabIndex: 0 },
               operationError && h('p', null, tr(operationError)),
-              !driftError && operationError && errorDiagnostic && h('p', null, `${service.ctx.locale.bind(DOWNLOAD_NS)('diagnostic')}: ${errorDiagnostic}`),
+              !driftVisible && operationError && errorDiagnostic && h('p', null, `${service.ctx.locale.bind(DOWNLOAD_NS)('diagnostic')}: ${errorDiagnostic}`),
               showRegistration && h(React.Fragment, null,
                 h('p', null, registrationText(service.ctx, 'guidance')),
                 ...registrationFailures.map(failure => h('p', { key: `${failure.sourcePackage}:${failure.stage}` }, `${failure.sourcePackage} · ${registrationText(service.ctx, failure.stage)}: ${failure.message}`))),
@@ -2155,21 +2168,21 @@ Start by asking for the first piece of information still missing.`,
           if (live.current) setBusy(false)
         }
       }
-      // Installation drift is not a restart request, even if another package
-      // independently has a pending change. Keep that reason in the details.
-      if (driftError || (!restartNeeded && hasFailure)) {
+      // Drift stays ahead of an independent restart until this page dismisses it.
+      // Dismissing does not clear the host entry or turn drift itself into a restart.
+      if (driftVisible || (!restartNeeded && hasFailure)) {
         return h(React.Fragment, null, h('aside', { className: 'dshRestartNotice dshWbOperationNotice', role: 'alert', 'data-dsh-workbench-notice': '' },
+          h('button', { type: 'button', className: 'dshRestartClose', 'aria-label': t('close'), onClick: () => { setExpanded(false); if (driftVisible) setDismissedDrift(driftKey); else { service.dismissError(); setDismissedFailures(failureKey) } } }, '×'),
           h('div', { className: 'dshRestartRow' },
             h('span', { className: 'dshRestartIcon', 'aria-hidden': true },
               h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' },
                 h('circle', { cx: 12, cy: 12, r: 9 }),
                 h('path', { d: 'M12 8v4m0 4h.01' }))),
-            h('div', { className: 'dshRestartBody' }, h('p', { className: 'dshRestartTitle' }, t(driftError ? 'installationDrift' : operationError ? 'operationFailed' : 'registrationFailed')),
-              h('p', { className: 'dshRestartDescription' }, !driftError && operationError && errorDiagnostic ? tr(operationError) : t(driftError ? 'installationDriftDescription' : registrationOnly ? 'registrationRecovery' : 'diagnostics'))),
+            h('div', { className: 'dshRestartBody' }, h('p', { className: 'dshRestartTitle' }, t(driftVisible ? 'installationDrift' : operationError ? 'operationFailed' : 'registrationFailed')),
+              h('p', { className: 'dshRestartDescription' }, !driftVisible && operationError && errorDiagnostic ? tr(operationError) : t(driftVisible ? 'installationDriftDescription' : registrationOnly ? 'registrationRecovery' : 'diagnostics'))),
             h('div', { className: 'dshRestartActions' },
-              !driftError && h('button', { type: 'button', className: 'dshRestartToggle', onClick: () => { setExpanded(false); service.dismissError(); setDismissedFailures(failureKey) } }, t('close')),
               h('button', { type: 'button', className: 'dshRestartToggle', 'aria-haspopup': 'dialog', 'aria-controls': expanded ? details : undefined, onClick: () => setExpanded(true) }, t('details')),
-              !driftError && h('button', { type: 'button', className: 'dshRestartPrimary', disabled: busy || workbenchPending > 0, onClick: () => registrationOnly ? service.reloadPage() : service.run(service.load()) }, registrationOnly ? t('reloadPage') : tr('重新加载'))))), dialog)
+              !driftVisible && h('button', { type: 'button', className: 'dshRestartPrimary', disabled: busy || workbenchPending > 0, onClick: () => registrationOnly ? service.reloadPage() : service.run(service.load()) }, registrationOnly ? t('reloadPage') : tr('重新加载'))))), dialog)
       }
       if (!restartNeeded) return null
       return h(React.Fragment, null, h('aside', { className: 'dshRestartNotice', 'data-dsh-workbench-notice': '', 'aria-label': t('title'), 'aria-live': 'polite', 'aria-busy': busy },
@@ -2275,7 +2288,12 @@ Start by asking for the first piece of information still missing.`,
         if (!open || !enabled || !wide) return
         const updateHeight = () => {
           const menu = menuRef.current
-          if (menu) menu.style.maxHeight = `${Math.max(0, window.innerHeight - menu.getBoundingClientRect().top - 8)}px`
+          if (!menu) return
+          // The sidebar viewport no longer scrolls, so a menu sized to the window
+          // is clipped above the footer and never becomes its own scrollport.
+          const bounds = menu.closest?.('[data-sidebar-scrollport]')?.getBoundingClientRect()
+          const bottom = bounds?.bottom ?? window.innerHeight
+          menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`
         }
         updateHeight()
         window.addEventListener('resize', updateHeight)
@@ -2698,7 +2716,7 @@ ${ACCEPTANCE_READING}先确认要公开的仓库和内容，不得公开密钥�
         h('span', { className: 'dshWbFailureIcon', tabIndex: 0, 'aria-label': both(`${label}详情：${tr(detail)}`, `${label} details: ${tr(detail)}`), 'aria-describedby': tooltipId }, h(MarketIcon, { name: 'failure', size: 17 })),
         h('span', { id: tooltipId, className: 'dshWbFailureTooltip', role: 'tooltip', tabIndex: 0 }, `${label}：${tr(detail)}`))
     }
-    const { Menu, Modal: InstallModal, Button: UiButton, IconDownloadOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Menu, Modal: InstallModal, Button: UiButton, IconDownloadOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     function WorkbenchInstallMenu({ service, onInstalled }) {
       const t = service.ctx.locale.bind(INSTALL_NS)
       const { localInstall: install } = useWorkbench(service)
@@ -2744,7 +2762,7 @@ ${ACCEPTANCE_READING}先确认要公开的仓库和内容，不得公开密钥�
         service.selectWorkbenchPackage(files[0])
       }
       return h(InstallModal, {
-        open: true, onClose: dismiss, title: t('upload'), closeLabel: t('close'), description: t('uploadHelp'), className: 'dshWbInstallModal',
+        open: true, onClose: dismiss, title: t('upload'), closeLabel: t('close'), description: t('uploadHelp'), className: 'dshWbInstallModal', contentClassName: 'dshWbInstallContent',
         footer: h(React.Fragment, null,
           h(UiButton, { variant: 'outline', disabled: busy, onClick: dismiss }, t('close')),
           selectionLocked && install.requestId && h(UiButton, { variant: 'outline', disabled: install.cancelling, onClick: () => void service.cancelWorkbenchPackageInstall() }, t('cancel')),
@@ -3219,7 +3237,21 @@ ${ACCEPTANCE_READING}先确认要公开的仓库和内容，不得公开密钥�
         }).catch(error => { if (!disposed) service.run(Promise.reject(error)) })
         return () => { disposed = true; service.instructionSourceDispose = null }
       })
-      ctx.effect(() => ctx.modules?.entries?.state?.subscribe?.(() => service.publish()), 'workbenches: client module failures')
+      ctx.effect(() => {
+        const state = ctx.modules?.entries?.state
+        let previous = new Map()
+        const report = () => {
+          const current = new Map()
+          for (const { id, message } of state?.getSnapshot?.().failures || []) {
+            current.set(id, message)
+            if (previous.get(id) !== message) console.warn('[desktop-plugin] ' + JSON.stringify({ sourcePackage: id, stage: 'client', message }))
+          }
+          previous = current
+          service.publish()
+        }
+        report()
+        return state?.subscribe?.(report)
+      }, 'workbenches: client module failures')
       ctx.effect(() => {
         const refresh = () => service.run(service.refreshNative())
         const disposeChanged = ctx.remote?.$on?.('plugin-manager/changed', refresh)

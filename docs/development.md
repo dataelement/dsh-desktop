@@ -4,11 +4,11 @@ This guide covers local development, validation, patch maintenance, and target-n
 
 ## Prerequisites
 
-- Node.js 22 or later
+- Node.js matching Harness `engines.node`: `^24.22.3 || >=26.13.1` (Node 22, Node 25, and earlier 24/26 builds do not satisfy this range)
 - npm
 - macOS on Apple Silicon or Intel, or Windows x64
 
-This baseline pins `@deepseek-ai/dsh@0.2.2-rc.5`. Windows packages run Harness in Electron Node mode, while macOS uses an Electron UtilityProcess. Both are independent of the Node.js version used to run development commands.
+The runtime pins `@deepseek-ai/dsh@0.2.3-alpha.3`. In `upstream-baseline.json`, `dshVersion` tracks that runtime pin for lockfile validation; `commit` and `portedDshVersion` retain the native Desktop/Host source baseline at `9c2670d3bce5275e0d1610272958121af87787bb` (`0.2.2-rc.5`). A runtime dependency upgrade alone does not advance the native port baseline. P1 selectively ports authentication, quit inspection/confirmation, diagnostics, preload guards, update transport and release verification principles from alpha.3 commit `841f76d3c51966375ebed9b25512ebce4ac02079`; module `sourceCommit` and `sourceDshVersion` identify that reference without claiming a full shell sync. Existing module divergences retain the earlier product decisions. Shared source files require each participating module to list the exact file in `splitUpstream` and describe its part in `divergences`; accidental duplicates and module/skipped overlap remain errors. The diff CLI retains the global `--from`/`--to` comparison and separately reports selective port sources; it does not compute per-port changes from those sources. The official shell spawns the Host in Electron Node mode (`ELECTRON_RUN_AS_NODE=1`) on macOS and Windows. macOS uses the application Helper executable; Windows uses the application executable. The packaged Node version comes from Electron, separately from the Node.js used for development commands, and must pass the target-runtime verification before packaging.
 
 ## Local setup
 

@@ -9,6 +9,7 @@ const flatten = node => !node || typeof node !== 'object' ? [] : Array.isArray(n
 async function settingsShell() {
   let plugin
   let root
+  const factories = new Map()
   const jsx = (type, props, key) => ({ type, props, key })
   const modal = vi.fn()
   const react = {
@@ -23,8 +24,8 @@ async function settingsShell() {
     react,
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     'react-dom': { createPortal: node => node },
-    '@deepseek-ai/dsh-client-ui-primitives': { useModalLayer: modal },
-    '@deepseek-ai/dsh-client-ui-slots': {},
+    '@deepseek-ai/dsh-client-ui-primitives/client': { useModalLayer: modal, ConnectionIndicator: 'ConnectionIndicator' },
+    '@deepseek-ai/dsh-client-ui-slots/client': {},
     '@deepseek-ai/dsh-client-store': {
       defineStore: () => ({ create: () => ({ actions: { open() {} } }) }),
       createSnapshotStore: value => ({ getSnapshot: () => value, subscribe: () => () => {} })
@@ -44,6 +45,7 @@ async function settingsShell() {
   sandbox.document = { body: {}, querySelector() { throw new Error('Focus must use owned refs') } }
   plugin.apply({
     slots: {
+      registerFactory(options, component) { factories.set(options.name, component); return () => factories.delete(options.name) },
       inject(name, callback) { if (name === 'sidebar.settings') return callback() },
       register(options, component) {
         if (options.name === 'sidebar.settings') root = component
@@ -62,6 +64,11 @@ async function settingsShell() {
   const slots = []
   const props = {
     wide: true,
+    useDocumentPortal: () => 'portal',
+    renderFactorySlot(name, owner) {
+      expect(factories.has(name)).toBe(true)
+      return factories.get(name)({ ...owner, renderSlot: props.renderSlot })
+    },
     actions,
     useStore: select => select({ open: true, activeId: 'custom' }),
     useShortcuts: select => select([]),
@@ -86,6 +93,20 @@ async function settingsShell() {
 }
 
 describe('settings public shell navigation', () => {
+  it.each([true, false])('renders launcher actions once beside the official indicators (wide=%s)', async wide => {
+    const shell = await settingsShell()
+    const renderSlot = vi.fn((name, owner) => ({ type: name, props: owner }))
+    const tree = shell.render({ wide, renderSlot })
+    const row = flatten(tree).find(node => Array.isArray(node.props.children)
+      && node.props.children.some(child => child?.type === 'settings.launcher'))
+    expect(row.props.children.map(child => child.type.name ?? child.type)).toEqual([
+      'settings.launcher', 'ConnectionIndicator', 'DesktopUpdateIndicator', 'settings.launcher.action'
+    ])
+    expect(renderSlot.mock.calls.filter(([name]) => name === 'settings.launcher.action')).toEqual([
+      ['settings.launcher.action', { wide }]
+    ])
+  })
+
   it('opens only a registered section through the launcher callback and preserves ordinary open', async () => {
     const shell = await settingsShell()
     shell.render()

@@ -23,6 +23,7 @@ export function resolveEnvironmentPath(
 }
 
 const PROFILE = 'web'
+const TERMINATION_GRACE_MS = 500
 const OPERATION_TIMEOUT_MS = 15 * 60 * 1000
 /**
  * The ceiling on a repair, not its budget. What actually ends a stalled repair
@@ -52,6 +53,7 @@ const MAX_OUTPUT_BYTES = 32 * 1024
 
 export interface ProfilePluginCommandOptions {
   dshHome: string
+  profile?: string
   dshEntryPath: string
   nodeExecutablePath: string
   pnpmEntryPath: string
@@ -77,6 +79,16 @@ export type PackageCommandRuntime = Omit<ProfilePluginCommandOptions, 'dshEntryP
 export interface ProfilePluginCommandResult {
   ok: boolean
   detail?: string
+  /** Descendants may still be writing; callers must not roll back their files. */
+  mayStillBeRunning?: boolean
+}
+
+// Match Harness resolveProfileDir without importing its runtime into the main process.
+function validateProfileName(profile: string): void {
+  if (profile === '' || profile.includes('/') || profile.includes('\\')
+    || profile === '.' || profile === '..' || profile === 'node_modules') {
+    throw new Error(`Invalid profile name ${JSON.stringify(profile)}`)
+  }
 }
 
 function shellQuote(value: string): string {
@@ -86,13 +98,15 @@ function shellQuote(value: string): string {
 export function buildProfilePluginRemoveArguments(
   dshEntryPath: string,
   pluginName: string,
-  workspaceRoot = false
+  workspaceRoot = false,
+  profile = PROFILE
 ): string[] {
+  validateProfileName(profile)
   return [
     dshEntryPath,
     'plugin',
     '--profile',
-    PROFILE,
+    profile,
     'remove',
     ...(workspaceRoot ? ['--workspace-root'] : []),
     pluginName
@@ -114,8 +128,9 @@ export function buildProfilePluginRemoveArguments(
  * path out of a damaged profile into another way to stay in it. The manifest
  * is what the profile is meant to be; the lockfile follows it.
  */
-export function buildProfileInstallArguments(dshEntryPath: string): string[] {
-  return [dshEntryPath, 'plugin', '--profile', PROFILE, 'install', '--no-frozen-lockfile']
+export function buildProfileInstallArguments(dshEntryPath: string, profile = PROFILE): string[] {
+  validateProfileName(profile)
+  return [dshEntryPath, 'plugin', '--profile', profile, 'install', '--no-frozen-lockfile']
 }
 
 export function buildPnpmShimCommand(options: PackageCommandRuntime): string[] {
@@ -127,10 +142,11 @@ export function buildPnpmShimCommand(options: PackageCommandRuntime): string[] {
 }
 
 export async function ensureProfilePnpmShim(options: PackageCommandRuntime): Promise<string> {
+  validateProfileName(options.profile ?? PROFILE)
   const directory = join(options.dshHome, '.desktop-bin')
   await mkdir(directory, { recursive: true })
   const command = buildPnpmShimCommand(options)
-  if (command.length === 1 && await profileHasGenerationProjection(options.dshHome)) {
+  if (command.length === 1 && await profileHasGenerationProjection(options.dshHome, options.profile ?? PROFILE)) {
     throw new Error(
       'The generation-aware pnpm runner is unavailable; refusing to mutate the projected Profile.'
     )
@@ -172,10 +188,10 @@ export async function ensureProfilePnpmShim(options: PackageCommandRuntime): Pro
   return directory
 }
 
-async function profileHasGenerationProjection(dshHome: string): Promise<boolean> {
+async function profileHasGenerationProjection(dshHome: string, profile: string): Promise<boolean> {
   try {
     const manifest = JSON.parse(
-      await readFile(join(dshHome, 'profiles', PROFILE, 'package.json'), 'utf8')
+      await readFile(join(dshHome, 'profiles', profile, 'package.json'), 'utf8')
     ) as {
       dsh?: { desktop?: { generationProjection?: { plugins?: unknown } } }
     }
@@ -318,20 +334,41 @@ export async function progressSignature(profileDirectory: string): Promise<strin
   return `${directories}:${latest}`
 }
 
-function killProcessTree(child: ReturnType<typeof spawn>): void {
-  if (child.exitCode !== null || !child.pid) return
+async function killProcessTree(child: ReturnType<typeof spawn>): Promise<void> {
+  const pid = child.pid
+  if (!pid) return
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
-      windowsHide: true,
-      stdio: 'ignore'
-    }).unref()
+    await new Promise<void>((resolve) => {
+      const killer = spawn('taskkill', ['/pid', String(pid), '/t', '/f'], {
+        windowsHide: true,
+        stdio: 'ignore'
+      })
+      const timer = setTimeout(() => {
+        killer.kill('SIGKILL')
+        killer.unref()
+        resolve()
+      }, TERMINATION_GRACE_MS * 2)
+      const finish = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      killer.once('error', finish)
+      killer.once('exit', finish)
+    })
     return
   }
-  try {
-    process.kill(-child.pid, 'SIGTERM')
-  } catch {
-    child.kill('SIGTERM')
+  const signalTree = (signal: NodeJS.Signals): void => {
+    try {
+      // The group can outlive its leader, so do not gate this on child.exitCode.
+      process.kill(-pid, signal)
+    } catch {
+      // A group already gone needs no cleanup; fall back for a live leader.
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+    }
   }
+  signalTree('SIGTERM')
+  await new Promise<void>((resolve) => setTimeout(resolve, TERMINATION_GRACE_MS))
+  signalTree('SIGKILL')
 }
 
 export async function removeProfilePluginWithDsh(
@@ -341,7 +378,7 @@ export async function removeProfilePluginWithDsh(
 ): Promise<ProfilePluginCommandResult> {
   return runProfileCommand(
     options,
-    buildProfilePluginRemoveArguments(options.dshEntryPath, pluginName, workspaceRoot),
+    buildProfilePluginRemoveArguments(options.dshEntryPath, pluginName, workspaceRoot, options.profile),
     'Plugin removal',
     OPERATION_TIMEOUT_MS
   )
@@ -361,7 +398,7 @@ export async function installProfileDependenciesWithDsh(
   options: ProfilePluginCommandOptions,
   timeoutMs = REPAIR_CAP_MS
 ): Promise<ProfilePluginCommandResult> {
-  return runProfileCommand(options, buildProfileInstallArguments(options.dshEntryPath), 'Profile repair', timeoutMs)
+  return runProfileCommand(options, buildProfileInstallArguments(options.dshEntryPath, options.profile), 'Profile repair', timeoutMs)
 }
 
 async function runProfileCommand(
@@ -380,9 +417,11 @@ async function runProfileCommand(
     return { ok: false, detail: 'The bundled DSH, Node.js, or pnpm runtime was not found.' }
   }
 
-  const profileDirectory = join(options.dshHome, 'profiles', PROFILE)
+  const profile = options.profile ?? PROFILE
+  validateProfileName(profile)
+  const profileDirectory = join(options.dshHome, 'profiles', profile)
   if (!existsSync(profileDirectory)) {
-    return { ok: false, detail: 'The web profile directory was not found.' }
+    return { ok: false, detail: `The ${profile} profile directory was not found.` }
   }
 
   try {
@@ -422,6 +461,11 @@ async function runProfileCommand(
     let lastProgress = started
     let signature = await progressSignature(profileDirectory)
     let expiry: 'idle' | 'cap' | undefined
+    let expire: () => void = () => {}
+    const expired = new Promise<{ timeout: true }>((resolve) => {
+      expire = () => resolve({ timeout: true })
+    })
+    let finished = false
 
     const noteProgress = (): void => {
       lastProgress = Date.now()
@@ -431,7 +475,9 @@ async function runProfileCommand(
 
     const monitor = setInterval(() => {
       void (async () => {
+        if (finished || expiry !== undefined) return
         const current = await progressSignature(profileDirectory)
+        if (finished || expiry !== undefined) return
         if (current !== signature) {
           signature = current
           noteProgress()
@@ -440,27 +486,42 @@ async function runProfileCommand(
         if (now - started >= timeoutMs) expiry = 'cap'
         else if (now - lastProgress >= idleTimeoutMs) expiry = 'idle'
         else return
-        killProcessTree(child)
+        expire()
       })()
-    }, PROGRESS_POLL_MS)
+    }, Math.max(1, Math.min(PROGRESS_POLL_MS, timeoutMs)))
 
     try {
-      const outcome = await completion
+      const outcome = await Promise.race([completion, expired])
+      finished = true
+      if ('timeout' in outcome || expiry !== undefined) {
+        await killProcessTree(child)
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        child.unref()
+      }
       if ('error' in outcome) throw outcome.error
-      const { exit } = outcome
       if (expiry !== undefined) {
         return {
           ok: false,
+          mayStillBeRunning: true,
           detail:
             expiry === 'idle'
               ? `${label} stalled: no progress for ${Math.round(idleTimeoutMs / 1000)}s.`
               : `${label} timed out after ${Math.round(timeoutMs / 60_000)} minutes.`
         }
       }
+      if (!('exit' in outcome)) return { ok: false, mayStillBeRunning: true }
+      const { exit } = outcome
+      if (exit.signal !== null) {
+        await killProcessTree(child)
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+      }
       if (exit.code !== 0) {
         const detail = diagnosticLine(output)
         return {
           ok: false,
+          ...(exit.signal !== null ? { mayStillBeRunning: true } : {}),
           detail:
             detail ||
             `${label} exited with ${exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`}.`
@@ -468,6 +529,7 @@ async function runProfileCommand(
       }
       return { ok: true }
     } finally {
+      finished = true
       clearInterval(monitor)
     }
   } catch (error) {

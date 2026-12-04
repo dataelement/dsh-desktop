@@ -51,3 +51,24 @@
 目标是：维护代码与模板原始输入 → 构建生成预览/清单及插件分发内容 → 应用打包。开发者提交代码、输入和脚本，CI 保存和分发产物；完整性值由生成流程计算。
 
 后续 PPT 构建迁移将根依赖改为可在干净 checkout 安装的本地源码包；统一准备入口在忽略的 `.build/ppt-runtime/` 中生成模板、预览和完整插件目录，再投影到开发 `node_modules` 并由 Electron Builder 显式装配。仓库不再跟踪 `ppt-bundles/*.tgz`、模板生成树或 `artifacts.json`，测试同时检查生成包内容和禁止回归的 Git 跟踪边界。
+
+## Windows CUA 同版本源码补建
+
+alpha.3 发布包缺失的 Windows helper 由 [固定官方源码与工具链](cua-windows-native-build.md) 补建；输入 commit、归档 SHA-256 和 SDK 维护在 [source.json](../scripts/cua-windows/source.json)，不提交第三方源码与生成的原生副本，不改 npm JS 包与 lock。Windows CI 在安装依赖后、消费前执行 locked NuGet restore、协议测试和完整 self-contained publish，原子投影并校验逐文件 receipt。失败不得退回旧输出，实际 Windows 编译和安装资源验收仍须通过。
+
+## 6. 安装资源运行时清单
+
+唯一维护入口是 [runtime-manifest.cjs](../scripts/release/runtime-manifest.cjs) 与 [runtime-requirements.cjs](../scripts/release/runtime-requirements.cjs)。清单由最终组装的 Resources 生成，不从开发目录推断安装资源存在，也不改变 Profile 的依赖解析拓扑。[after-pack.cjs](../scripts/release/after-pack.cjs) 在既有 Harness、ASAR、PPT 与 Office 行为门禁旁执行 assembled 清单生成与回读校验；普通 dev/build 不生成安装清单。
+
+Resources/desktop-runtime.json 的 stage=assembled 表示签名前组装状态。记录 ASAR 逻辑文件及实际 unpacked/额外资源的相对路径、size、SHA256、executable，包名、版本和路径；包版本由 checkout 的锁文件与本地权威源码包 manifest 独立约束，必须入口和目标 native payload 由单独 policy 明确列出。[runtime-package-graph.cjs](../scripts/release/runtime-package-graph.cjs) 以精确包身份和逐父包的实际依赖解析边验证锁定闭包，允许 Electron Builder 合法 hoist，但不允许父包解析到另一个锁内版本。npm file: 包按其物理源码位置的锁记录保留私有依赖，例如 PPT 私有 TypeScript 6 显式装配到该包下，不以根开发用 TypeScript 5 代替。缺包、混版、缺入口、缺 native、缺 POSIX 执行位在生成清单前失败，不能把缺文件正常化为新基线。拒绝路径逃逸和意外 symlink；Office Python 的具名相对别名只在目标仍位于 Resources 内且是普通文件时接受。
+
+codesign/Windows 签名会改变 native 字节，签名前清单不能用作签名后启动时的完整字节校验。最后一次签名后、上传前执行外置 sidecar，包含同一套独立要求、release/platform/arch 与 policy 摘要，重新记录全部 native 实际字节；不改写已签名 .app。signed 清单也纳入内置 assembled 清单本身，并允许签名生成的 `_CodeSignature` 槽位被记录：Mach-O bundle 只有 `CodeResources`；可执行文件不是 Mach-O 的 bundle（如 LibreOfficeDev.app）还会写出 `CodeDirectory`、`CodeRequirements` 和 `CodeSignature`。codesign 会把备用槽写成 `Name-N`（例如 `CodeRequirements-1`），这些编号文件同样记录。其它未出现在 ASAR 头里的 unpacked 文件仍然拒绝。清单比对不替代代码签名验证和既有真实运行 smoke。
+
+以下命令中的输出父目录必须存在，输出文件必须位于应用外；create 拒绝覆盖旧 sidecar。Resources 可以是 macOS .app/Contents/Resources、Windows unpacked/resources 或 Linux unpacked/resources，平台与架构必须显式传入；可在最后增加 checkout projectDir（默认当前目录）。CI 保存并分发 sidecar 与对应的同一安装产物。
+
+~~~bash
+node scripts/release/final-runtime-manifest.cjs create "<Resources>" "<external-output.json>" darwin arm64
+node scripts/release/final-runtime-manifest.cjs verify "<Resources>" "<external-output.json>" darwin arm64
+~~~
+
+测试 fixture 使用真实 ASAR 和 unpacked 文件，覆盖损坏、遗漏、混版、模式、路径与两阶段差异，并将本机已安装的 ripgrep 实际二进制装入受控 ASAR 验证。fixture 不代表完整签名安装包、Office 渲染、Sherpa native 加载或 Windows/Linux 原生验收；这些仍由各目标实际打包与 smoke 验证。

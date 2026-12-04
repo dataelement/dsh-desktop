@@ -54,6 +54,22 @@ describe('official release publication recovery', () => {
     expect(enabled('windows-x64', { mode }, {}, 'refs/pull/1/merge', 'pull_request')).toBe(true)
   })
 
+  it('requires successful Windows signing for publications containing Windows', () => {
+    expect(enabled('publish-prerelease', { mode: 'prerelease', version: '1.2.3-rc.1' })).toBe(true)
+    for (const result of ['failure', 'cancelled', 'skipped']) {
+      const results = { 'sign-windows': result }
+      expect(enabled('publish', {}, results, 'refs/tags/v1.2.3', 'push')).toBe(false)
+      expect(enabled('publish-prerelease', { mode: 'prerelease', version: '1.2.3-rc.1' }, results)).toBe(false)
+      for (const target of ['all', 'windows']) {
+        expect(enabled('publish-signed-test', { mode: 'signed', target }, results)).toBe(false)
+      }
+      expect(enabled('publish-signed-test', { mode: 'signed', target: 'macos' }, results)).toBe(true)
+    }
+    for (const job of ['publish', 'publish-signed-test', 'publish-prerelease']) {
+      expect(jobs[job].needs).toContain('sign-windows')
+    }
+  })
+
   it('validates the five-field form for every operation and rejects mismatched inputs', () => {
     const script = jobs['validate-dispatch'].steps.find(item => item.name === 'Validate workflow_dispatch inputs').run
     const validate = overrides => spawnSync('bash', ['-c', script], { env: {

@@ -1,12 +1,12 @@
 # Settings shell navigation 扩展
 
-目标版本为 Harness @deepseek-ai/dsh-client-ui-settings-general 与 @deepseek-ai/dsh-client-ui-settings 的 0.2.2-rc.5。运行时补丁与公共类型补丁分别保存在对应的 patch-package 原子补丁中；同文件原有 sidebar footer 与 onboarding 修复保留。
+当前迁移目标为 Harness @deepseek-ai/dsh-client-ui-settings-general 与 @deepseek-ai/dsh-client-ui-settings 的 0.2.3-alpha.3。新发布的 settings 客户端类型已经声明 openSettingsSection、focusShell 和 settings.sidebar.footer；本页原先描述的 rc.5 兼容补丁不能继续视为这些 API 的唯一来源。下列导航、回退与生命周期条目是迁移时需要保留的行为契约；alpha.3 实际壳焦点和插件激活仍待验证，不能由类型声明推断已验收。
 
 ## 问题与边界
 
-账号 launcher 已经有打开设置的能力，但无法通过公开 props 直达注册的 section；section 已经有 close，却无法把自有键盘循环交回壳的导航或关闭按钮。消费者不应查找壳的压缩类名、翻译文字或 DOM 来模拟点击和转移焦点。
+旧基线的账号 launcher 只有普通设置打开能力，section 只有 close，缺少精确 section 导航和焦点交还。alpha.3 已公开对应类型，消费者应迁移到公开 props。消费者不应查找壳的压缩类名、翻译文字或 DOM 来模拟点击和转移焦点。
 
-本扩展只增加回调，不增加 slot、不移动现有 slot，也不重复挂载贡献项。settings.launcher 仍为 root scope single；settings.section 仍为 root scope list，按已注册 id 选择一项。section 在原内容列中渲染；容器尺寸与顺序保持现有约定。
+本契约通过回调表达导航与焦点交还，不需要移动现有 slot 或重复挂载贡献项。settings.launcher 仍为 root scope single；settings.section 仍为 root scope list，按已注册 id 选择一项。section 在原内容列中渲染；容器尺寸与顺序保持现有约定。
 
 ## 公共契约
 
@@ -36,4 +36,4 @@ node node_modules/vitest/vitest.mjs run test/settings-shell-navigation.test.mjs
 
 VM 行为覆盖不等于浏览器焦点与真实 Harness 激活验收。桌面和 Web 集成时仍需验证实际插件贡献项、窄窗口、键盘边界、旧壳回退与卸载；本次不宣称已完成真实 UI 验收。
 
-上游提供等价的 launcher 精确 section 导航及 section 焦点交还契约后，先迁移消费者并验证行为和类型，再删除本次新增 hunk。两个原子补丁包含已有独立修复，不能因本扩展被上游接纳而整体删除；保留仍未被上游覆盖的 footer/onboarding 等 hunk。升级时重新确认实际发布 API 与回调语义，避免重复注入或依赖压缩内部实现。
+alpha.3 已声明 launcher 精确 section 导航及 section 焦点交还类型，本轮直接验证其实际实现并迁移消费者；不重复注入旧兼容 hunk。footer/onboarding 等独立需求也须逐项核对新实现，不以旧补丁文件整体存在作为验收条件。升级时重新确认实际发布 API 与回调语义，避免重复注入或依赖压缩内部实现。

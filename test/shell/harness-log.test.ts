@@ -15,6 +15,24 @@ afterEach(async () => {
 })
 
 describe('harness log', () => {
+  it('keeps attributed nonfatal plugin diagnostics for the current launch only', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'harness-log-'))
+    temporary.push(directory)
+    const log = new HarnessLog(join(directory, 'harness.log'))
+    log.writeProcessOutput('stderr', 'dsh: warning: 1 entry did not activate\nwidget (@team/widget): missing service\n')
+    log.notePluginWarning('warning', '[desktop-plugin] ' + JSON.stringify({
+      sourcePackage: '@team/panel', stage: 'client', message: 'failed at /?token=secret'
+    }))
+    for (let index = 0; index < 220; index++) log.note('[desktop] ordinary activity')
+    expect(log.pluginDiagnostics()).toEqual([
+      '[stderr] widget (@team/widget): missing service',
+      '[desktop-plugin] @team/panel (client): failed at /?token=[REDACTED]'
+    ])
+    log.note('[desktop] starting next run')
+    expect(log.pluginDiagnostics()).toEqual([])
+    await log.flush()
+  })
+
   it('keeps a child process tail that parsers and crash upload can read', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'harness-log-'))
     temporary.push(directory)

@@ -25,14 +25,14 @@ async function mountComponent(editorName) {
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value }]
     },
-    useMemo: fn => fn(), useEffect() {}, useRef(value) {
+    useId: () => 'model-row', useMemo: fn => fn(), useEffect() {}, useRef(value) {
       const index = cursor++
       if (!(index in states)) states[index] = { current: value }
       return states[index]
     }
   }
-  const primitivesSource = await readFile(require.resolve('@deepseek-ai/dsh-client-ui-primitives'), 'utf8')
-  const primitives = Object.fromEntries([...primitivesSource.matchAll(/const (Icon\w+) =/g)].map(match => [match[1], () => ({ type: 'svg', props: {} })]))
+  const primitivesSource = await readFile(require.resolve('@deepseek-ai/dsh-client-ui-primitives/client'), 'utf8')
+  const primitives = Object.fromEntries([...primitivesSource.matchAll(/exports\.(Icon\w+)\s*=/g)].map(match => [match[1], () => ({ type: 'svg', props: {} })]))
   primitives.useRowDragPreview = () => ({ start() {}, clear: () => false })
   primitives.AnimatedRows = props => ({ type: 'div', props })
   primitives.Tooltip = props => props.children
@@ -41,7 +41,7 @@ async function mountComponent(editorName) {
   primitives.Switch = props => ({ type: 'switch', props: { ...props, 'aria-label': props.label } })
   primitives.Modal = props => props.open ? ({ type: 'dialog', props }) : null
   vm.runInNewContext(source, { window: { __ModuleLoader__: { load({ factory }) {
-    editor = factory(id => ({ react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@deepseek-ai/dsh-client-ui-primitives': primitives, '@deepseek-ai/dsh-client-store': {} })[id]).editor
+    editor = factory(id => ({ react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, '@deepseek-ai/dsh-client-ui-primitives/client': primitives, '@deepseek-ai/dsh-client-store': {} })[id]).editor
   } } } })
   return props => { cursor = 0; return editor(props) }
 }
@@ -72,20 +72,27 @@ it.each(['DeepSeekModelsEditor', 'ModelListEditor'])('%s expands options and edi
   expect(imageChoice(render(), 1).props.checked).toBe(false)
   if (editorName === 'DeepSeekModelsEditor') {
     expect(models[0]).not.toHaveProperty('imagePixelBudget')
-    expect(models[0]).not.toHaveProperty('imageMaxBytes')
+    expect(models[0]).not.toHaveProperty('imageTargetBytes')
+    expect(models[0].imageMaxBytes).toBe(12345)
   } else {
     expect(models[0].imageMaxBytes).toBe(12345)
   }
   expect(models[0].contextWindow).toBe(256000)
   imageChoice(render(), 1).props.onChange(true)
   expect(models[0][inputField]).toEqual(['text', 'image'])
-  // 0.2.2 keeps row identity, disclosure, and typed capacities when reordered.
-  find(render(), 'reorderModel 1').props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} })
+  // Native alpha.3 drag handles are available when the row is collapsed.
+  find(render(), 'modelAdvanced 1').props.onClick({ currentTarget: { focus() {} } })
+  const draggable = () => flatten(render()).filter(node => node.props?.draggable === true)
+  expect(draggable()).toHaveLength(2)
+  draggable()[0].props.onDragStart({ dataTransfer: { setData() {} } })
+  draggable()[1].props.onDrop({ preventDefault() {}, clientY: 15, currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 20 }) } })
   expect(models.map(model => model.id)).toEqual(['other', 'model'])
+  find(render(), 'modelAdvanced 2').props.onClick({ currentTarget: { focus() {} } })
   tree = render()
   expect(find(tree, 'contextWindow 1')).toBeUndefined()
   expect(find(tree, 'contextWindow 2').props.value).toBe('256K')
-  expect(find(tree, 'modelId 1').props.value).toBe('other')
+  expect(find(tree, 'modelId 1')).toBeUndefined()
+  expect(flatten(tree).some(node => node.props.children === 'other')).toBe(true)
   expect(find(tree, 'modelId 2').props.value).toBe('model')
   find(tree, 'contextWindow 2').props.onChange({ target: { value: '512K' } })
   expect(models[0].contextWindow).toBe(64000)
@@ -95,14 +102,16 @@ it.each(['DeepSeekModelsEditor', 'ModelListEditor'])('%s expands options and edi
     find(render(), 'high modelReasoningValue').props.onChange({ target: { value: 'ultra' } })
     expect(models[1].reasoningEfforts).toEqual({ high: 'ultra' })
     expect(models[1].contextWindow).toBe(512000)
-    find(render(), 'modelReasoning 2').props.children[0].props.children[1].props.onChange(false)
+    flatten(find(render(), 'modelReasoning 2')).find(node => node.type === 'switch').props.onChange(false)
     expect(models[1]).not.toHaveProperty('reasoningEfforts')
   }
+  find(render(), 'removeModel 2').props.onClick()
+  expect(models.map(model => model.id)).toEqual(['other'])
+  expect(find(render(), 'modelSearch')).toBeUndefined()
   const buttons = flatten(render()).filter(node => node.type === 'button' && flatten(node).some(child => Array.isArray(child.props?.children) && child.props.children.includes('addModel')))
   expect(buttons).toHaveLength(1)
   buttons[0].props.onClick()
   expect(models.at(-1)).toEqual({ id: '' })
-
 })
 
 it.each(['loading', 'missing-key', 'ready', 'error'])('onboarding handles %s without an undefined readiness state', async status => {
@@ -114,12 +123,12 @@ it.each(['loading', 'missing-key', 'ready', 'error'])('onboarding handles %s wit
   const react = { useState: initial => [initial, () => {}], useEffect: fn => effects.push(fn) }
   const jsx = (type, props) => ({ type, props })
   vm.runInNewContext(source, { window: { __ModuleLoader__: { load({ factory }) {
-    dialog = factory(id => ({ react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '@deepseek-ai/dsh-client-ui-primitives': {}, '@deepseek-ai/dsh-client-store': {} })[id]).dialog
+    dialog = factory(id => ({ react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '@deepseek-ai/dsh-client-ui-primitives/client': {}, '@deepseek-ai/dsh-client-store': {} })[id]).dialog
   } } } })
   const row = { entry: { provider: 'deepseek-official', settingsNs: 'llm-deepseek', settingsPath: [], active: true }, apiKeyEnv: 'TEST_ONLY', credential: { configured: status === 'ready', writable: true } }
   const state = { status: status === 'error' ? 'error' : status === 'loading' ? 'loading' : 'ready', rows: status === 'loading' ? [] : [row], namespaces: new Map([['llm-deepseek', {}]]), credentialError: null, writable: true }
   let completed = 0
-  const result = dialog({ automatic: true, explicit: false, useModels: fn => fn(state), complete: () => completed++, controller: { load() {} }, t: key => key, renderSlot: (_name, _props, options) => options.fallback })
+  const result = dialog({ useAutomatic: () => true, explicit: false, useModels: fn => fn(state), complete: () => completed++, controller: { load() {} }, t: key => key, renderSlot: (_name, _props, options) => options.fallback })
   effects.forEach(fn => fn())
   expect(result === null).toBe(status !== 'missing-key')
   expect(completed).toBe(['ready', 'error'].includes(status) ? 1 : 0)
@@ -191,7 +200,9 @@ it('renders one native add action in the custom provider card and retains its ma
   find(render(), 'modelId 1').props.onChange({ target: { value: 'manual-model' } })
   expect(find(render(), 'modelId 1').props.value).toBe('manual-model')
   expect(flatten(render()).filter(node => node.type === 'button' && text(node) === 'addModel')).toHaveLength(1)
-  expect(button(render(), 'create').props.disabled).toBe(true)
+  button(render(), 'create').props.onClick()
+  expect(find(render(), 'customRoute').props['aria-invalid']).toBe(true)
+  expect(closed).toBe(0)
   button(render(), 'cancel').props.onClick()
   expect(closed).toBe(1)
 })

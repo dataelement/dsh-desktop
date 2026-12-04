@@ -5,6 +5,7 @@ const SOURCE_NAME = 'web'
 const TARGET_NAME = 'desktop'
 const MARKER_NAME = '.dsh-profile-rename.json'
 const PARTIAL_NAME = '.desktop-rename-partial'
+const LEGACY_FALLBACK_DIR = '.dsh-module-fallback'
 
 export type ProfileRenameStatus = 'source-absent' | 'already-migrated' | 'copied' | 'kept-existing-desktop'
 
@@ -139,7 +140,8 @@ export async function copyWindowsProfile(roots: ProfileCopyRoots, io: WindowsPro
 }
 
 async function copyEntry(sourcePath: string, roots: ProfileCopyRoots, io: WindowsProfileCopyIo): Promise<void> {
-  if (sourcePath === io.paths.join(roots.sourceRoot, 'lock')) return
+  const relativePath = io.paths.relative(roots.sourceRoot, sourcePath).toLowerCase()
+  if (relativePath === 'lock' || relativePath === LEGACY_FALLBACK_DIR) return
   const destination = stagingPath(sourcePath, roots, io.paths)
   const info = await io.lstat(sourcePath)
   if (info.isSymbolicLink()) {
@@ -158,6 +160,12 @@ async function copyEntry(sourcePath: string, roots: ProfileCopyRoots, io: Window
 
 async function copyLink(sourcePath: string, destination: string, roots: ProfileCopyRoots, io: WindowsProfileCopyIo): Promise<void> {
   const rawTarget = await io.readlink(sourcePath)
+  // Older Harness versions linked Profile package entries through this generated tree.
+  // Skip those links before probing the target, which may already be missing.
+  const paths = io.paths
+  const fallback = paths.toNamespacedPath(paths.join(roots.sourceRoot, LEGACY_FALLBACK_DIR, 'node_modules'))
+  const target = paths.toNamespacedPath(paths.resolve(paths.dirname(sourcePath), rawTarget))
+  if (isLexicalDescendant(paths.relative(fallback, target), paths)) return
   const kind = await classifyLinkTarget(sourcePath, io)
   if (kind === 'directory') {
     await io.symlink(directoryJunctionTarget(sourcePath, rawTarget, roots, io.paths), destination, 'junction')

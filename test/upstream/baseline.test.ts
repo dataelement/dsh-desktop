@@ -26,7 +26,6 @@ const officialUpdate = [
   'apps/desktop-host/src/update-tasks.ts',
   'apps/desktop/src/preload-update-dialog.ts',
   'apps/desktop/src/update-attention.ts',
-  'apps/desktop/src/locale.ts',
   'apps/desktop/src/settings.ts',
   'apps/desktop/src/update-channel.ts',
   'apps/desktop/src/update-coordinator.ts',
@@ -42,8 +41,7 @@ const officialUpdate = [
   'apps/desktop/src/update-schedule.ts',
   'apps/desktop/src/update-window.ts',
   'apps/desktop/src/updates/electron-updater/channel.ts',
-  'apps/desktop/src/updates/electron-updater/discard.ts',
-  'apps/desktop/src/updates/electron-updater/http-executor.ts'
+  'apps/desktop/src/updates/electron-updater/discard.ts'
 ]
 const feishuAuth = ['apps/desktop/src/policy-test-auth.ts']
 const productDecision = [
@@ -64,18 +62,71 @@ afterEach(async () => {
 })
 
 describe('upstream baseline', () => {
-  it('matches the locked @deepseek-ai/dsh version and keeps the three skipped groups', async () => {
+  it('keeps the old shell base while selectively porting alpha.3 and retaining unported update groups', async () => {
     const baseline = parseBaseline(JSON.parse(await readFile(resolve(root, 'upstream-baseline.json'), 'utf8')))
     const lock = JSON.parse(await readFile(resolve(root, 'package-lock.json'), 'utf8'))
     expect(baseline.dshVersion).toBe(resolvedDshVersion(lock))
     expect(baseline.commit).toBe('9c2670d3bce5275e0d1610272958121af87787bb')
     expect(baseline.skipped).toEqual([...mandatory, ...officialUpdate, ...feishuAuth, ...productDecision].sort())
-    expect(baseline.skipped.some(file => file.endsWith('update-http-executor.ts'))).toBe(false)
+    expect(baseline.portedDshVersion).toBe('0.2.2-rc.5')
+    // Transport and quit copy are now selectively ported; the rest of official updates stays skipped.
+    for (const file of ['apps/desktop/src/updates/electron-updater/http-executor.ts', 'apps/desktop/src/locale.ts']) {
+      expect(baseline.skipped).not.toContain(file)
+      expect(baseline.modules.some(module => module.upstream.includes(file)
+        && module.sourceCommit === '841f76d3c51966375ebed9b25512ebce4ac02079'
+        && module.sourceDshVersion === '0.2.3-alpha.3')).toBe(true)
+    }
     for (const required of ['electron-updater', 'update-configuration.ts', 'update-settings.ts', 'update-cleanup-log.ts']) {
       expect(baseline.skipped.some(file => file.includes(required))).toBe(true)
     }
     const errors = checkBaseline(baseline, { lockVersion: baseline.dshVersion, root })
     expect(errors).toEqual([])
+  })
+
+  it('allows only explicitly documented splits and keeps accidental duplicates invalid', () => {
+    const baseline = sampleBaseline()
+    const original = baseline.modules[0]
+    if (original === undefined) throw new Error('Missing fixture module')
+    const file = original.upstream[0]
+    if (file === undefined) throw new Error('Missing fixture source')
+    const first = { ...original, splitUpstream: [file], divergences: ['assembly'] }
+    const second = { ...first, path: 'src/preload/guest-keyboard.ts', divergences: ['keyboard only'] }
+    expect(parseBaseline({ ...baseline, modules: [first, second] }).modules).toHaveLength(2)
+    expect(() => parseBaseline({ ...baseline, modules: [original, second] })).toThrow('重复登记')
+    expect(() => parseBaseline({ ...baseline, modules: [first, { ...second, splitUpstream: undefined }] })).toThrow('重复登记')
+    expect(() => parseBaseline({ ...baseline, modules: [first, { ...second, path: first.path }] })).toThrow('模块路径重复')
+    expect(() => parseBaseline({ ...baseline, modules: [{ ...first, upstream: [file, file] }] })).toThrow('文件重复')
+    expect(() => parseBaseline({ ...baseline, modules: [{ ...first, splitUpstream: ['other.ts'] }] })).toThrow('splitUpstream')
+    expect(() => parseBaseline({ ...baseline, modules: [{ ...first, divergences: [] }] })).toThrow('splitUpstream')
+    expect(() => parseBaseline({ ...baseline, modules: [first, second], skipped: [file] })).toThrow('同时出现在')
+  })
+
+  it('validates paired selective source metadata and reports it separately from global changes', () => {
+    const baseline = sampleBaseline()
+    const original = baseline.modules[0]
+    if (original === undefined) throw new Error('Missing fixture module')
+    const sourceCommit = '841f76d3c51966375ebed9b25512ebce4ac02079'
+    for (const metadata of [{ sourceCommit }, { sourceDshVersion: '0.2.3-alpha.3' }, { sourceCommit: 'bad', sourceDshVersion: '0.2.3-alpha.3' }]) {
+      expect(() => parseBaseline({ ...baseline, modules: [{ ...original, ...metadata }] })).toThrow()
+    }
+    const selective = parseBaseline({ ...baseline, modules: [{ ...original, sourceCommit, sourceDshVersion: '0.2.3-alpha.3' }] })
+    const report = diffReport(new Map(), new Map(), selective)
+    expect(report.changes).toEqual([])
+    expect(report.selectivePorts).toEqual([{ path: original.path, sourceCommit, sourceDshVersion: '0.2.3-alpha.3', files: original.upstream }])
+    expect(diffReport(new Map(), new Map(), baseline).selectivePorts).toEqual([])
+  })
+
+  it.skipIf(!process.env.DSH_UPSTREAM_SNAPSHOT)('resolves all selective sources in the supplied official snapshot', async () => {
+    const snapshot = process.env.DSH_UPSTREAM_SNAPSHOT
+    if (snapshot === undefined) throw new Error('Snapshot not supplied')
+    const baseline = parseBaseline(JSON.parse(await readFile(resolve(root, 'upstream-baseline.json'), 'utf8')))
+    const selective = baseline.modules.filter(module => module.sourceCommit !== undefined)
+    expect(selective.length).toBeGreaterThan(0)
+    for (const module of selective) {
+      expect(module.sourceCommit).toBe('841f76d3c51966375ebed9b25512ebce4ac02079')
+      for (const file of module.upstream) expect((await readFile(resolve(snapshot, file))).length).toBeGreaterThan(0)
+    }
+    for (const file of baseline.skipped) expect((await readFile(resolve(snapshot, file))).length).toBeGreaterThan(0)
   })
 
   it('fails when dshVersion does not match the lockfile', () => {
@@ -151,7 +202,12 @@ describe('upstream baseline', () => {
     expect(await readFile(join(cache, second, 'apps/desktop/src/extra.ts'), 'utf8')).toBe('extra\n')
 
     const baselineFile = join(repository, 'baseline.json')
-    await writeFile(baselineFile, JSON.stringify(sampleBaseline()))
+    const cliBaseline = sampleBaseline()
+    for (const module of cliBaseline.modules) {
+      module.sourceCommit = second
+      module.sourceDshVersion = '0.2.3-alpha.3'
+    }
+    await writeFile(baselineFile, JSON.stringify(cliBaseline))
     const result = await runNode([
       'scripts/upstream-diff.mjs',
       '--from', first,
@@ -161,6 +217,8 @@ describe('upstream baseline', () => {
       '--baseline', baselineFile
     ])
     expect(result.code).toBe(1)
+    expect(result.stdout).toContain(`整体比较 ${first} → ${second}`)
+    expect(result.stdout).toContain(`选择性移植 src/main/shell/app.ts: ${second} (0.2.3-alpha.3)`)
     expect(result.stderr).toContain('apps/desktop/src/extra.ts')
   })
 })

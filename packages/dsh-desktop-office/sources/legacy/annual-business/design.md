@@ -1,6 +1,6 @@
 # 年度经营与客户分析：版式与使用说明
 
-业务方法：saas-metrics-coach。基础制作：office-xlsx。
+业务方法：saas-metrics-coach。基础制作：加载统一 office 技能，使用 load_workspace_dependencies 提供的安装级 Python，以 openpyxl 或 XlsxWriter 处理 Excel；用 document_recalculate 重算公式、document_render 核对最终打印布局，保留原生工作表、图表和公式。
 
 六张工作表依次为经营总览、增长测算、增长质量、客户留存、月度经营数据、客户批次数据。共 11 个原生图表，含 365 点日度新增 MRR、7 日均线、产品收入结构、MRR 增减、客户批次热力图及三种预测情景。原生公式关联输入与指标。
 

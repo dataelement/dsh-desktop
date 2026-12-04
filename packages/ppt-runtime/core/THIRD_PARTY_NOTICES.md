@@ -27,3 +27,9 @@ Other runtime dependencies retain their own package licenses. No font binary is 
 ## Zara template adaptations
 
 Copyright (c) 2026 Zara Zhang. Ten templates adapt beautiful-html-templates at e5e204fb1f3b06290846e7dcd7aceddabeceec8c under MIT. See licenses/zara/LICENSE and the pinned design/HTML source files. DSH rebuilt native editable layouts and expanded each of the ten templates to twelve layouts, added English and Chinese examples, replaced web-only typefaces with documented Office font pairs, and generated new previews.
+
+## PPT Master native PPTX workflow
+
+The development runtime supports PPT Master's Edit Native PPTX workspace and Python tools from [hugohe3/ppt-master v6.10.0](https://github.com/hugohe3/ppt-master/tree/v6.10.0), commit `d8f704bc8c1552d53a8769b55d1eecd22c782042`. Copyright (c) 2025–2026 Hugo He. The MIT license is in `licenses/ppt-master/LICENSE`.
+
+DSH integrates the local round-trip PPTX importer, page plan, editable SVG, native chart and table authoring, exporter and validation. The minimal round-trip Python script subset and workflow references from v6.10.0 are bundled under `vendor/ppt-master/`. This package does not distribute PPT Master's sample templates, assets, optional PDF conversion, TTS, or media-generation dependencies.

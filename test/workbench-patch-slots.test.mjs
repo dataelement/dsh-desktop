@@ -26,8 +26,8 @@ function loadSidebar() {
         if (name === 'react') return React
         if (name === 'react/jsx-runtime') return jsxRuntime
         if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: initial => ({ getSnapshot: () => initial, set: () => {} }) }
-        if (name === '@deepseek-ai/dsh-client-ui-slots') return { resolveSlotLabel: value => value }
-        if (name === '@deepseek-ai/dsh-client-ui-primitives') return new Proxy({ isDarwinDesktop: () => false, Tooltip: ({ children }) => children, Menu: ({ anchor, children }) => React.createElement(React.Fragment, null, anchor, children) }, { get: (target, key) => target[key] ?? (() => null) })
+        if (name === '@deepseek-ai/dsh-client-ui-slots/client') return { resolveSlotLabel: value => value }
+        if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return new Proxy({ isDarwinDesktop: () => false, Tooltip: ({ children }) => children, Menu: ({ anchor, children }) => React.createElement(React.Fragment, null, anchor, children) }, { get: (target, key) => target[key] ?? (() => null) })
         throw new Error(`Unexpected module ${name}`)
       })
     } }
@@ -38,10 +38,10 @@ function loadSidebar() {
   })
 }
 
-describe('0.2.2 workbench patch slots', () => {
+describe('0.2.3 workbench patch slots', () => {
   it('gives the workbench switcher its own sidebar grid row', async () => {
     const source = await readFile(sidebarPath, 'utf8')
-    expect(source).toContain('grid-template-rows:8px max-content max-content 2px max-content')
+    expect(source).toContain('grid-template-rows:8px max-content max-content 2px minmax(0,1fr)')
     expect(source).toContain('.hHd-Xa_quickSwitcher{grid-area:2/2;min-width:0}')
     expect(source).toContain('.hHd-Xa_panelList{flex-direction:column;flex:none;grid-area:3/2;')
     expect(source).toContain('.hHd-Xa_scrollArea:after{grid-row:4}')
@@ -63,7 +63,8 @@ describe('0.2.2 workbench patch slots', () => {
       locale: { register: () => {}, subscribe: () => {} },
       slots: {
         entriesOfSlot: () => [], subscribe: () => {},
-        inject: (_name, callback) => callback(),
+        inject: (_name, callback) => { const result = callback(); if (result?.[Symbol.iterator]) for (const _ of result) {} },
+        registerFactory: () => () => {},
         register: (options, Component) => registrations.push({ options, Component })
       },
       shortcuts: { catalog: {} },
@@ -79,7 +80,7 @@ describe('0.2.2 workbench patch slots', () => {
     expect(shell.options.children['sidebar.quickSwitcher']).toEqual({ kind: 'single', scope: 'root' })
     expect(shell.options.children['sidebar.panellist.actions']).toEqual({ kind: 'list', scope: 'root' })
     expect(shell.options.children['sidebar.settings']).toEqual({ kind: 'single', scope: 'root' })
-    expect(shell.options.children['sidebar.settings.action']).toEqual({ kind: 'list', scope: 'root' })
+    expect(shell.options.children['sidebar.footer.action']).toEqual({ kind: 'list', scope: 'root' })
     const selectPanel = vi.fn()
     const setPinned = vi.fn()
     const trackEntryClick = vi.fn()
@@ -93,7 +94,7 @@ describe('0.2.2 workbench patch slots', () => {
         rendered.push({ name, owner })
         if (name === 'sidebar.quickSwitcher') return React.createElement('span', null, 'Workbench switcher')
         if (name === 'sidebar.settings') return React.createElement('button', null, 'Settings contribution')
-        if (name === 'sidebar.settings.action') return React.createElement('button', null, 'Recovery contribution')
+        if (name === 'sidebar.footer.action') return React.createElement('button', null, 'Recovery contribution')
         return options?.fallback ?? null
       }
     }))
@@ -118,13 +119,11 @@ describe('0.2.2 workbench patch slots', () => {
     if (panelList) {
       expect(panelList.compareDocumentPosition(switcher) & placed.window.Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     }
+    const settings = placed.window.document.querySelector('[data-dsh-sidebar-settings]')
+    expect(settings?.textContent).toBe('Settings contribution')
+    expect(settings?.previousElementSibling?.textContent).toBe('Recovery contribution')
     placed.window.close()
-    expect(markup).toContain('<div data-dsh-sidebar-settings-content=""><button>Settings contribution</button></div>')
-    expect(markup).toContain('<div data-dsh-sidebar-settings-actions=""><button>Recovery contribution</button></div>')
-    expect(markup.match(/data-dsh-sidebar-settings=""/g)).toHaveLength(1)
-    expect(markup.match(/data-dsh-sidebar-settings-content=""/g)).toHaveLength(1)
-    expect(markup.match(/data-dsh-sidebar-settings-actions=""/g)).toHaveLength(1)
-    for (const name of ['sidebar.settings', 'sidebar.settings.action']) {
+    for (const name of ['sidebar.settings', 'sidebar.footer.action']) {
       const contributions = rendered.filter(item => item.name === name)
       expect(contributions).toHaveLength(1)
       expect(contributions[0].owner).toEqual({ wide: !collapsed })
@@ -161,16 +160,17 @@ describe('0.2.2 workbench patch slots', () => {
   it('isolates a failed optional workbench without hiding a failed core entry', async () => {
     const makeEntry = (id, workbench) => ({
       disabled: false,
+      parent: { tree: { import: async () => { throw new Error(`${id} import failed`) } } },
       options: { id, name: id, __dshPluginOwner: workbench ? { workbench: true } : undefined },
       lastImportError: new Error(`${id} import failed`),
       _failure: () => new Error(`${id} failed`)
     })
     const optional = makeEntry('third-party-workbench', true)
     const warnings = []
-    await expect(auditStartupEntries({ loader: { entries: () => [optional] } }, 'test', line => warnings.push(line))).resolves.toBeUndefined()
+    await expect(auditStartupEntries({ loader: { root: { data: [] }, entries: () => [optional] } }, 'test', line => warnings.push(line))).resolves.toBeUndefined()
     expect(warnings.join('')).toContain('third-party-workbench')
     const core = makeEntry('webserver', false)
-    await expect(auditStartupEntries({ loader: { entries: () => [optional, core] } }, 'test', () => {})).rejects.toBeInstanceOf(StartupError)
+    await expect(auditStartupEntries({ loader: { root: { data: [] }, entries: () => [optional, core] } }, 'test', () => {})).rejects.toBeInstanceOf(StartupError)
   })
 
   it('keeps the native conversation as fallback for the workbench frame', async () => {

@@ -1,4 +1,5 @@
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -11,9 +12,8 @@ import {
 import { listGenerations, registryLayout } from '../packages/dsh-desktop-market-installer/generations/registry'
 
 /**
- * These exercise the promotion and hoist logic with a stubbed install, so they
- * run anywhere. The real pnpm path is covered by the profile plugin command tests.
- * against live Market plugins on Windows.
+ * Promotion and hoist cases use stubbed installs. Workspace isolation also
+ * exercises the pinned pnpm with a real local package.
  */
 describe('the generation installer', () => {
   const homes: string[] = []

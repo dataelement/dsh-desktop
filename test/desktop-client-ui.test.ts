@@ -62,7 +62,7 @@ describe('DSH Desktop client slot occupants', () => {
           useState: (initial: unknown) => [initial, vi.fn()]
         }
       }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
         return { BrandWordmark }
       }
       throw new Error(`Unexpected client dependency: ${id}`)
@@ -90,7 +90,7 @@ describe('DSH Desktop client slot occupants', () => {
     expect(plugin.inject).toEqual(['locale', 'slots', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs'])
     expect(registrations.map(({ config }) => config.name)).toEqual([
       'conversation.input.dock',
-      'sidebar.settings.action',
+      'settings.launcher.action',
       'settings.sidebar.footer',
       'sidebar.brand.mark',
       'sidebar.brand.name',

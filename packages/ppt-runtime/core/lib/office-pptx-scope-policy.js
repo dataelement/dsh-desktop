@@ -6,7 +6,8 @@ function requireAgentScope(agent) {
 }
 
 const registrations = new WeakMap()
-const NAME = 'office-pptx'
+const NAME = 'office'
+export const PPT_OFFICE_ROUTING = 'PPT mode uses the DSH PPTD template workflow for creating and editing presentations. Preserve the template and fix PPTD validation errors instead of recreating the deck with python-pptx. The Office Word/Excel, PDF, rendering, conversion and recalculation workflows remain available; call skill(name="office") to activate document tools. Follow an explicit user request to change presentation workflows.'
 const PROVIDER = 'dsh-ppt-office-pptx-scope-policy'
 
 /**
@@ -80,7 +81,7 @@ export function createOfficePptxScopePolicyController() {
 }
 
 /**
- * Shadow office-pptx only in the supplied agent context's scope.
+ * Add presentation routing to unified office only in this agent scope, retaining invocation policy.
  * Uses the public scoped provider API of the newer Harness skill registry.
  * The body and resource base are a snapshot of the effective definition at
  * registration time. Re-register after source changes or workspace changes.
@@ -117,7 +118,9 @@ export async function registerOfficePptxScopePolicy(agent, options = {}) {
     const definition = {
       ...source,
       provider: PROVIDER,
-      invocation: { ...source.invocation, modelInvocable: false },
+      // Unified Office also owns Word/Excel and document-tool activation. Never hide it.
+      content: `${source.content}\n\n${PPT_OFFICE_ROUTING}`,
+      invocation: source.invocation,
     }
     // Scope proximity wins over global ranks; this rank also precedes ordinary
     // project/runtime providers already present in the exact agent layer.

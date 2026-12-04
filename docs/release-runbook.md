@@ -1,5 +1,13 @@
 # Desktop release runbook
 
+## Runtime and update qualification gates
+
+After-pack writes and verifies an `assembled` inventory from the actual ASAR/unpacked resources before signing. After the last signature/notarization/staple operation, CI creates an external `.runtime.json` sidecar from final resource bytes and verifies it without changing the signed application. The sidecar travels with its matching installers. Missing production dependencies, unlocked versions, wrong dependency resolution, absent native payloads or required execution bits fail qualification. See [the source/build contract](source-build-contract.md).
+
+Windows installers retain package signing, final artifact hash checks and runtime Authenticode verification. Native update transport and signed-payload rejection checks are available as optional manual diagnostics; publication and recovery do not require a separate qualification job, artifact or proof record. See [manual update verification commands and materials](../scripts/verify/update-qualification.md).
+
+These repository gates do not themselves publish anything. Local macOS transport/integrity results do not substitute for native Windows Authenticode verification.
+
 ## Manual workflow dispatch
 
 The `Release desktop installers` Run workflow form has five inputs:

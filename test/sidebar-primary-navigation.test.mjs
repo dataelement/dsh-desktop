@@ -18,11 +18,11 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
   }
   const primitives = { Tooltip: 'Tooltip', Menu: 'Menu', useModalLayer() {}, isDarwinDesktop: () => false }
   const dependencies = {
-    react: { useState: value => [value, () => {}], useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {} },
+    react: { useState: value => [value, () => {}], useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {}, useMemo: value => value(), useId: () => 'sidebar-test' },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@deepseek-ai/dsh-client-store': { createSnapshotStore: store },
-    '@deepseek-ai/dsh-client-ui-slots': { resolveSlotLabel: label => label },
-    '@deepseek-ai/dsh-client-ui-primitives': primitives
+    '@deepseek-ai/dsh-client-ui-slots/client': { resolveSlotLabel: label => label },
+    '@deepseek-ai/dsh-client-ui-primitives/client': primitives
   }
   const sandbox = { window: { __ModuleLoader__: { load({ factory }) { plugin = factory(id => dependencies[id]) } } } }
   // Capture the public slot registration from the actual unchanged factory.
@@ -35,7 +35,8 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
     get: name => name === 'uiWorkspace' ? { startSession } : undefined, layout: { selectPanel, toggleSidebar },
     locale: { register() {}, subscribe: () => () => {} }, effect() {}, shortcuts: { catalog: {} },
     slots: {
-      inject: (_name, callback) => callback(),
+      inject: (_name, callback) => { const result = callback(); if (result?.[Symbol.iterator]) for (const _ of result) {} },
+      registerFactory: () => () => {},
       register(options, component) { if (options.name === 'sidebar') { registration = options; Root = component }; return () => {} },
       entriesOfSlot: () => [], subscribe: () => () => {}
     }
