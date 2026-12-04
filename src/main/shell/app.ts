@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { DesktopStorageManager } from '../profile/desktop-storage'
 import { prepareDesktopProfileForHost } from './profile-startup'
-import { ShellProfileMaintenance } from './profile-maintenance'
 import { FATAL_REPORT_NAME, recordFatalFailure, redactFatalText } from '../recovery/fatal-entry'
+import { restoreLegacyModelLists } from '../profile/legacy-model-list'
 import { migrateWebProfile } from '../profile/profile-rename'
 import { desktopDiagnostics, initializeDesktopService } from '../desktop-service'
 import { emptyGpuExitContext, type GpuExitContext } from '../gpu-fallback'
@@ -36,6 +36,7 @@ import { workspaceDirectoryPrompt } from './directory-picker'
 import { clearNativeLocaleAttempt, confirmNativeLocaleRestart, NativeDirectoryPicker, nativeLocaleRelaunchArguments, shouldCalibrateNativeLocale } from './native-locale'
 import { nativeLocaleMessages } from './native-locale-messages'
 import { savedDesktopLocaleValue } from './desktop-locale-preference'
+import { inheritMissingDesktopTheme, savedDesktopThemePreference } from './desktop-theme-preference'
 import { desktopLocale as matchDesktopLocale, desktopLanguageState, effectiveNativeLocale, legacyLocale } from '../../shared/desktop-locale'
 import { updateText } from '../../shared/desktop-update-messages'
 import { desktopDailyText } from '../../shared/desktop-daily-messages'
@@ -605,6 +606,16 @@ async function main(): Promise<void> {
   registerUpdateHandlers({ locale: () => menuLocale })
   let shortcuts: DesktopShortcutController | undefined
   const dshHome = harnessHome()
+  const applySavedDesktopTheme = async (): Promise<void> => {
+    try {
+      const preference = await savedDesktopThemePreference(dshHome, safeMode ? SAFE_MODE_PROFILE : 'desktop')
+      if (preference !== undefined) nativeTheme.themeSource = preference
+    } catch (error) {
+      // Appearance is optional; the page can still publish its own choice later.
+      console.warn('[desktop-theme] unable to read the saved appearance; continuing', error)
+    }
+  }
+  await applySavedDesktopTheme()
   menuLocale = await savedDesktopMenuLocale(dshHome, safeMode, reportedLocale)
   const refreshApplicationMenu = (): void => {
     if (usesDesktopCaption(process.platform)) {
@@ -659,6 +670,11 @@ async function main(): Promise<void> {
   const splashPage = packagedPagePath('splash.html')
   let mainWindow: BrowserWindow | undefined
   const window = createWindow(preload, importPage, splashPage, safeMode ? [SAFE_MODE_RENDERER_FLAG] : [])
+  window.webContents.on('console-message', details => {
+    if (details.frame === window.webContents.mainFrame && details.frame.url.startsWith(`${SCHEME}://app/`)) {
+      harnessLog.notePluginWarning(details.level, details.message)
+    }
+  })
   desktopWindow = window
   let stopRecoveredHost = async (): Promise<void> => {}
   let releaseRecoveredPage = async (): Promise<void> => {}
@@ -765,6 +781,19 @@ async function main(): Promise<void> {
     if (imported !== 'not-offered') await showSplash(window, splashPage)
   }
   await migrateWebProfile(dshHome)
+  if (!safeMode) {
+    try {
+      await restoreLegacyModelLists(dshHome, (line) => console.warn(line))
+    } catch {
+      console.warn('[model-list] unable to restore saved models; continuing')
+    }
+    try {
+      await inheritMissingDesktopTheme(dshHome)
+    } catch (error) {
+      console.warn('[desktop-theme] unable to keep the saved appearance; continuing', error)
+    }
+  }
+  await applySavedDesktopTheme()
   const productPatch = await writeDesktopProductPatch(dshHome, safeMode ? 'safe' : 'desktop', readDesktopPackageMetadata(), {
     skipBlockingHmr: skipBlockingWindowsDevHmr(app.isPackaged, process.platform)
   })
@@ -1034,7 +1063,7 @@ async function main(): Promise<void> {
     const result = await loginShell
     hostEnvironment = result.environment
     await prepareDesktopProfileForHost({
-      dshHome, runtimeDir, safeMode,
+      dshHome, safeMode,
       note: line => { console.error(line); harnessLog.note(line) }
     })
     if (!safeMode) {
@@ -1265,7 +1294,7 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.repairOpen, event => {
     assertMain(event)
     const locale = legacyLocale(menuLocale)
-    return openRepairAgent(sidebarRepairPrompt(locale), true)
+    return openRepairAgent(sidebarRepairPrompt(locale, harnessLog.pluginDiagnostics()), true)
   })
   ipcMain.handle(DESKTOP_IPC.repairDraftGet, (event, sessionId: unknown) => {
     assertMain(event)
@@ -1302,7 +1331,7 @@ async function main(): Promise<void> {
       blocked: () => stability.blocksNavigation(),
       showWaiting: showHarnessRestartWaiting,
       stop: () => backend.stop(),
-      // Core repair and projection share the backend start preparation.
+      // Cold start and restart share the backend start preparation.
       // Repair failures must reject startup instead of continuing through this hook.
       prepareStart: () => Promise.resolve(),
       reportPrepareStartFailure: error => {
@@ -1384,9 +1413,10 @@ async function main(): Promise<void> {
     if (source !== undefined && themeSource === undefined) {
       throw new Error('The DSH Desktop native theme source must be light, dark or system.')
     }
-    // macOS sidebar material follows the published source. A resolved boolean
-    // would freeze "system". Windows and Linux keep the opaque caption path.
-    if (process.platform === 'darwin' && themeSource !== undefined) nativeTheme.themeSource = themeSource
+    // themeSource drives prefers-color-scheme on every platform. A resolved
+    // boolean would freeze "system". macOS also restyles the sidebar material;
+    // Windows and Linux keep the opaque caption path.
+    if (themeSource !== undefined) nativeTheme.themeSource = themeSource
     if (process.platform === 'darwin') applyMacosWindowBackdrop(owner, isDark)
     if (usesDesktopCaption(process.platform)) {
       owner.setTitleBarOverlay(windowsTitleBarOverlay(isDark))
@@ -1719,21 +1749,6 @@ async function main(): Promise<void> {
     }
   }
   if (safeMode) {
-    const profileMaintenance = new ShellProfileMaintenance({
-      dshHome, runtimeDir,
-      activeProfiles: () => [SAFE_MODE_PROFILE],
-      note: line => { console.info(line); harnessLog.note(line) },
-      packageRuntime: () => {
-        const pnpm = pnpmEntryPath(runtimeDir, existsSync)
-        if (pnpm === undefined) throw new Error('Bundled pnpm is unavailable for Profile maintenance')
-        return {
-          dshHome, nodeExecutablePath: electronNodeExecutable(process.execPath),
-          pnpmEntryPath: pnpm, pnpmRunnerPath: pluginPnpmRunnerPath(runtimeDir),
-          hideConsoleBootstrapPath: packagedPagePath('windows-hide-console-import.mjs'),
-          environment: hostEnvironment
-        }
-      }
-    })
     void runSafeModeManager({
       dshHome,
       profile: DESKTOP_PROFILE,
@@ -1749,37 +1764,6 @@ async function main(): Promise<void> {
       exitSafeMode,
       loadBackups: async () => (await snapshotPluginRemovalLedger(dshHome)).backups,
       loadHealthReports: () => loadDesktopHealthReports(),
-      loadProfiles: async () => {
-        const zh = legacyLocale(menuLocale) === 'zh'
-        const labels = {
-          ready: zh ? '就绪' : 'Ready', 'needs-repair': zh ? '需要维修' : 'Needs repair',
-          busy: zh ? '使用中' : 'In use', skipped: zh ? '已跳过' : 'Skipped',
-          invalid: zh ? '配置无效' : 'Invalid', error: zh ? '检查失败' : 'Inspection failed'
-        }
-        return (await profileMaintenance.inspect()).map(report => ({
-          name: report.name, status: labels[report.status],
-          repairable: report.kind === 'normal' && report.status !== 'busy' && report.status !== 'error',
-          detail: [report.detail,
-            ...report.conflicts.map(issue => issue.packageName + ': ' + issue.installedVersion + ' → ' + issue.bundledVersion + ' (' + issue.reason + ')'),
-            ...(report.missingDependencies.length ? [(zh ? '缺少依赖：' : 'Missing dependencies: ') + report.missingDependencies.join(', ')] : [])
-          ].filter(Boolean).join('\n')
-        }))
-      },
-      repairProfiles: async selection => {
-        const zh = legacyLocale(menuLocale) === 'zh'
-        const names = selection === 'all' ? (zh ? '全部普通 Profile' : 'all normal Profiles') : selection.join(', ')
-        if (!await confirmMaintenance(
-          zh ? '对 ' + names + ' 执行增量依赖修复？现有依赖树和锁文件将保留供 pnpm 更新，可能下载缺失依赖并运行安装脚本。使用中的 Profile 会跳过。'
-            : 'Incrementally repair ' + names + '? The existing tree and lockfile are retained for pnpm updates. Missing dependencies may download and installation scripts may run. Profiles in use are skipped.',
-          zh ? '修复依赖' : 'Repair dependencies'
-        )) return { ok: true, notice: zh ? '已取消，依赖未修改。' : 'Cancelled; dependencies were not changed.' }
-        const results = await profileMaintenance.repair(selection)
-        return {
-          ok: results.every(result => result.status === 'repaired'),
-          notice: results.length ? results.map(result => result.name + ': ' + (result.status === 'repaired' ? (zh ? '依赖复检完成；运行时需退出安全模式后验证' : 'Dependencies checked; runtime validation requires leaving Safe Mode') : (result.detail ?? result.status))).join('\n')
-            : (zh ? '没有可维修的普通 Profile。' : 'No normal Profiles are available for repair.')
-        }
-      },
       upgradePlugins: plugins => upgradeDesktopPlugins(plugins),
       openRecoveryDirectory: () => revealPath(dshHome, app.getLocale().toLowerCase().startsWith('zh')
         ? '已打开 Profile 恢复材料目录。'

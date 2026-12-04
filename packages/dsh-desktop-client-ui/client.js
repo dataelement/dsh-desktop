@@ -336,7 +336,7 @@ window.__ModuleLoader__.load({
       }))
       const bridge = window.dshDesktop
       if (typeof bridge?.getRepairDraft === 'function') ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'desktop-repair-draft' }, RepairDraft))
-      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('sidebar.settings.action', () => ctx.slots.register({ name: 'sidebar.settings.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
+      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('settings.launcher.action', () => ctx.slots.register({ name: 'settings.launcher.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
     }
 
     // Ordinary http(s) clicks inside a conversation follow Settings → General → link opening.
@@ -458,24 +458,11 @@ window.__ModuleLoader__.load({
           [data-dsh-enterprise-entry]:hover { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-interactive-bg-hover); }
           [data-dsh-enterprise-entry]:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
           :root { --dsh-page-title-top-spacing:56px; }
-          /* Keep Desktop actions beside Settings, without relocating other slot contributions. */
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) {
-            display:flex; flex-direction:row; align-items:center; gap:4px;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) > [data-dsh-sidebar-settings-content] {
-            flex:1; min-width:0;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) > [data-dsh-sidebar-settings-actions] {
-            flex:none;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="false"]) {
-            flex-direction:column;
-          }
           /* Utilities own their button layout; leave other contributions unconstrained. */
           [data-dsh-desktop-utilities] {
             display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:4px;
           }
-          [data-dsh-desktop-utilities][data-wide="false"] { justify-content:center; }
+          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; padding-inline:0; }
           [data-dsh-desktop-utilities] button {
             box-sizing:border-box; appearance:none; -webkit-appearance:none;
             display:inline-flex; align-items:center; justify-content:center; flex:none;

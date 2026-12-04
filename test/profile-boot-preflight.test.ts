@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -100,7 +100,7 @@ describe('normal Profile boot preflight', () => {
     expect((await check())?.packageName).toBe('test-startup-bundle')
   })
 
-  it.each(['dsh-image-generation', 'test-startup-bundle'])('sends a duplicate %s bundle to Recovery without changing the manifest', async (name) => {
+  it.each(['dsh-image-generation', 'test-startup-bundle'])('preserves %s market bundles and rejects only actual host duplicates', async (name) => {
     const { home, profile } = await fixture()
     const manifestPath = join(profile, 'package.json')
     const manifest = JSON.stringify({
@@ -109,8 +109,10 @@ describe('normal Profile boot preflight', () => {
     })
     await writeFile(manifestPath, manifest)
     if (name !== 'test-startup-bundle') {
-      await symlink(join(projectRoot, 'node_modules', name),
-        join(profile, 'node_modules', name), 'junction')
+      const marketBundle = join(profile, 'node_modules', name)
+      await mkdir(marketBundle)
+      await writeFile(join(marketBundle, 'package.json'), JSON.stringify({ name, dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
+      await writeFile(join(marketBundle, 'cordis.patch.yml'), '- insert:\n    - id: market-image\n      name: dsh-image-generation\n')
     }
     const entry = join(home, 'app', 'lib', 'bin.js')
     const hostPatch = name === 'test-startup-bundle'
@@ -120,7 +122,9 @@ describe('normal Profile boot preflight', () => {
       await writeFile(hostPatch, '- insert:\n    - id: host-test\n      name: test-startup-bundle\n')
     } else {
       expect(await inspectProfileBootInputs(home, entry, hostPatch)).toBeUndefined()
-      await setHostPluginEnabled(home, name, true)
+      expect(await readFile(hostPatch, 'utf8')).not.toContain(name)
+      expect(await readFile(manifestPath, 'utf8')).toBe(manifest)
+      return
     }
     expect(await inspectProfileBootInputs(home, entry, hostPatch)).toEqual({
       message: expect.stringContaining('enabled in both'),

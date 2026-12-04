@@ -32,6 +32,21 @@ async function verifyRuntime(appRoot) {
 
   const core = path.join(appRoot, 'node_modules', 'dsh-ppt')
   const adapter = path.join(appRoot, 'node_modules', 'dsh-ppt-composer')
+  const resources = path.dirname(appRoot)
+  const physicalCore = path.basename(appRoot) === 'app.asar'
+    ? path.join(resources, 'app.asar.unpacked', 'node_modules', 'dsh-ppt')
+    : core
+  // Python reads these entry points directly, outside Electron's ASAR filesystem.
+  for (const script of [
+    'vendor/ppt-master/scripts/pptx_to_svg.py',
+    'vendor/ppt-master/scripts/svg_to_pptx.py',
+    'lib/ppt-master-native.py',
+    'lib/ppt-master-workflow.py',
+    'lib/ppt-master-revision.py'
+  ]) {
+    await fs.access(path.join(physicalCore, script))
+  }
+  process.env.DSH_DESKTOP_OFFICE_RESOURCES = path.join(resources, 'office-runtime')
   const references = path.join(core, 'skills', 'dsh-ppt', 'references')
   await fs.access(path.join(core, 'skills', 'dsh-ppt', 'SKILL.md'))
 
@@ -51,6 +66,8 @@ async function verifyRuntime(appRoot) {
   if (!sharp?.versions?.vips) throw new Error('Packaged dsh-ppt cannot load the sharp native runtime')
   await import(pathToFileURL(path.join(core, 'lib', 'index.js')).href)
   await import(pathToFileURL(path.join(adapter, 'lib', 'index.js')).href)
+  const { pptMasterEnabled } = await import(pathToFileURL(path.join(core, 'lib', 'ppt-master-tools.js')).href)
+  if (!pptMasterEnabled) throw new Error('Packaged PPT Master cannot resolve its bundled scripts or Office Python')
 
   const { definitions } = await import(pathToFileURL(path.join(core, 'lib', 'catalog.js')).href)
   if (!Array.isArray(definitions) || definitions.length !== 16) {

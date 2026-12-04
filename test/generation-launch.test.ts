@@ -121,6 +121,34 @@ describe('the launch-process half of the generation model', () => {
     expect(manifest.dsh.profile.bundles).toContain('keeper')
   })
 
+  it('repairs a deleted generation before desktop projection and keeps healthy siblings on restart', async () => {
+    const home = await freshHome()
+    await fakeGeneration(home, 'keep+1+x', 'keeper')
+    await fakeGeneration(home, 'gone+1+y', '@demo/gone')
+    await writeDesired(home, ['keep+1+x', 'gone+1+y'])
+    await prepareGenerationsForLaunch(home, silent, 'desktop')
+    await rm(join(registryLayout(home).generations, 'gone+1+y'), { recursive: true })
+    for (let launch = 0; launch < 2; launch++) {
+      await prepareGenerationsForLaunch(home, silent, 'desktop')
+      const desktop = join(home, 'profiles', 'desktop')
+      expect(await readDesired(home)).toEqual(['keep+1+x'])
+      const manifest = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'))
+      expect(manifest.dsh.profile.bundles).toContain('keeper')
+      expect(manifest.dsh.profile.bundles).not.toContain('@demo/gone')
+      expect(manifest.dependencies['@demo/gone']).toBeUndefined()
+      await expect(lstat(join(desktop, 'node_modules', '@demo/gone'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  })
+
+  it('preserves desired when a generation exists but its metadata is unreadable', async () => {
+    const home = await freshHome()
+    await fakeGeneration(home, 'broken+1+x', 'broken')
+    await writeDesired(home, ['broken+1+x'])
+    await rm(join(registryLayout(home).generations, 'broken+1+x', 'generation.json'))
+    await expect(prepareGenerationsForLaunch(home, silent, 'desktop')).rejects.toThrow(/generation/i)
+    expect(await readDesired(home)).toEqual(['broken+1+x'])
+  })
+
   it('keeps the previous generation readable when a deferred launch cannot project its replacement', async () => {
     const home = await freshHome()
     const oldId = 'widget+1.0.0+old'

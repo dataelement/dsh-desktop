@@ -85,8 +85,8 @@ Start by asking for the first piece of information still missing.`,
     }
     const RESTART_NS = 'dsh-desktop-restart'
     const restartCopy = {
-      zh: { title: '有更改需重启 Harness 后生效', description: '会话记录和数据将保留', restart: '重启 Harness', restarting: '正在重启…', details: '查看详情', hide: '收起详情', close: '关闭', operationFailed: '工作台操作未完成', registrationFailed: '有工作台加载失败', reloadPage: '重新加载页面', registrationRecovery: '请查看详情。修复后，保存未提交的内容，再重新加载页面。', diagnostics: '查看详情以获取完整原因；修复后重新加载工作台。', failed: '无法重启 Harness，请重试。', unavailable: '请从菜单 Harness → 重启 Harness。', workbenches: '工作台安装变更', market: '插件市场安装变更', image: '内置生图插件变更', interrupted: '重启将中断正在执行的任务。', installationDrift: '安装状态异常', installationDriftDescription: '检测到安装目录被外部修改，重启无法修复。请停止外部更新并备份需要保留的文件，然后从插件管理器重新安装。', installationDriftDetails: '安装状态异常详情' },
-      en: { title: 'Restart Harness to apply changes', description: 'Session history and data will be preserved', restart: 'Restart Harness', restarting: 'Restarting…', details: 'View details', hide: 'Hide details', close: 'Close', operationFailed: 'Workbench operation incomplete', registrationFailed: 'A workbench failed to load', reloadPage: 'Reload page', registrationRecovery: 'View the details. After fixing the issue, save any unsaved work and reload the page.', diagnostics: 'View details for the full cause, then reload the workbench after fixing it.', failed: 'Could not restart Harness. Please try again.', unavailable: 'Use Harness → Restart Harness in the menu.', workbenches: 'Workbench installation changes', market: 'Plugin market installation changes', image: 'Built-in image plugin changes', interrupted: 'Restarting interrupts running tasks.', installationDrift: 'Installation state is abnormal', installationDriftDescription: 'The installation directory was modified externally. Restarting cannot fix this. Stop external updates, back up files you need, then reinstall from Plugin Manager.', installationDriftDetails: 'Installation state details' }
+      zh: { title: '有更改需重启 Harness 后生效', description: '会话记录和数据将保留', restart: '重启 Harness', restarting: '正在重启…', details: '查看详情', hide: '收起详情', close: '关闭', operationFailed: '工作台操作未完成', registrationFailed: '有工作台加载失败', reloadPage: '重新加载页面', registrationRecovery: '请查看详情。修复后，保存未提交的内容，再重新加载页面。', diagnostics: '查看详情以获取完整原因；修复后重新加载工作台。', failed: '无法重启 Harness，请重试。', unavailable: '请从菜单 Harness → 重启 Harness。', workbenches: '工作台安装变更', market: '插件市场安装变更', interrupted: '重启将中断正在执行的任务。', installationDrift: '安装状态异常', installationDriftDescription: '检测到安装目录被外部修改，重启无法修复。请停止外部更新并备份需要保留的文件，然后从插件管理器重新安装。', installationDriftDetails: '安装状态异常详情' },
+      en: { title: 'Restart Harness to apply changes', description: 'Session history and data will be preserved', restart: 'Restart Harness', restarting: 'Restarting…', details: 'View details', hide: 'Hide details', close: 'Close', operationFailed: 'Workbench operation incomplete', registrationFailed: 'A workbench failed to load', reloadPage: 'Reload page', registrationRecovery: 'View the details. After fixing the issue, save any unsaved work and reload the page.', diagnostics: 'View details for the full cause, then reload the workbench after fixing it.', failed: 'Could not restart Harness. Please try again.', unavailable: 'Use Harness → Restart Harness in the menu.', workbenches: 'Workbench installation changes', market: 'Plugin market installation changes', interrupted: 'Restarting interrupts running tasks.', installationDrift: 'Installation state is abnormal', installationDriftDescription: 'The installation directory was modified externally. Restarting cannot fix this. Stop external updates, back up files you need, then reinstall from Plugin Manager.', installationDriftDetails: 'Installation state details' }
     }
     const registrationText = (ctx, key) => ctx.locale?.bind
       ? ctx.locale.bind(REGISTRATION_NS)(key)
@@ -351,14 +351,6 @@ Start by asking for the first piece of information still missing.`,
         this.hostRestartNeeded = false
         this.restartPackages = []
         this.installationDrift = []
-        this.extraRestartSources = new Set()
-        try {
-          const pending = JSON.parse(window.sessionStorage?.getItem('dsh-desktop-pending-restart') || 'null')
-          if (typeof pending?.runtimeId === 'string') {
-            this.restartRuntimeId = pending.runtimeId
-            if (pending.image === true) this.extraRestartSources.add('image')
-          }
-        } catch { /* Restricted or stale storage must not prevent startup. */ }
         this.installFailures = new Map()
         this.draftNotes = new Map()
         this.noteTimers = new Map()
@@ -400,7 +392,7 @@ Start by asking for the first piece of information still missing.`,
         for (const item of this.marketCollections.values()) merged.set(item.id, { ...merged.get(item.id), ...item })
         return [...merged.values()].filter(item => item.visible !== false).sort((a, b) => (a.order ?? 30) - (b.order ?? 30))
       }
-      get restartNeeded() { return this.extraRestartSources.size > 0 || this.hostRestartNeeded || [...this.applicationOutcomes.values()].some(result => result.application === 'restart-required') }
+      get restartNeeded() { return this.hostRestartNeeded || [...this.applicationOutcomes.values()].some(result => result.application === 'restart-required') }
       get reloadNeeded() { return [...this.applicationOutcomes.values()].some(result => result.application === 'reload-required') }
       pendingApplications(application) {
         return new Set([...this.applicationOutcomes.values()].filter(result => result.stage === 'install' && result.application === application).map(result => result.catalogId))
@@ -505,20 +497,13 @@ Start by asking for the first piece of information still missing.`,
           await this.refreshRestartStatus()
           if (!stopped && !this.disposed) timer = setTimeout(poll, 5000)
         }
-        const changed = (event) => {
-          if (event.detail?.source !== 'image' || event.detail?.restartRequired !== true) return
-          this.extraRestartSources.add('image')
-          this.publish()
-        }
-        window.addEventListener?.('dsh-desktop-restart-required', changed)
         poll()
-        return () => { stopped = true; clearTimeout(timer); window.removeEventListener?.('dsh-desktop-restart-required', changed) }
+        return () => { stopped = true; clearTimeout(timer) }
       }
       restartReasons() {
         return [...new Set([
           ...(this.hostRestartNeeded ? (this.restartPackages.length ? this.restartPackages : ['workbenches']) : []),
-          ...[...this.applicationOutcomes].filter(([, result]) => result.application === 'restart-required').map(([name]) => name),
-          ...this.extraRestartSources
+          ...[...this.applicationOutcomes].filter(([, result]) => result.application === 'restart-required').map(([name]) => name)
         ])]
       }
       async refreshRestartStatus() {
@@ -535,16 +520,13 @@ Start by asking for the first piece of information still missing.`,
           if (Array.isArray(data.packages)) this.restartPackages = data.packages.filter(name => typeof name === 'string')
           this.installationDrift = Array.isArray(data.installationDrift)
             ? data.installationDrift.filter(item => item && typeof item.name === 'string' && item.code === 'external-modification') : []
-          if (restarted) this.extraRestartSources.delete('image')
           if (restarted && data.restartRequired === false) {
             this.hostRestartNeeded = false
-            this.extraRestartSources.clear()
             // A confirmed runtime replacement has applied local restart-only outcomes too.
             for (const [name, result] of this.applicationOutcomes) {
               if (result.application === 'restart-required') this.applicationOutcomes.delete(name)
             }
           }
-          this.persistRestartSources()
           if (before !== JSON.stringify([this.restartReasons(), this.installationDrift])) this.publish()
         })().catch(() => {
           // Restart guidance is supplementary; a disconnected host must not
@@ -829,7 +811,7 @@ Start by asking for the first piece of information still missing.`,
       registrationFailure(source, stage, error) {
         const failure = { sourcePackage: source, stage, message: error instanceof Error ? error.message : String(error) }
         const key = `${source}:${stage}`
-        if (JSON.stringify(this.registrationFailures.get(key)) !== JSON.stringify(failure)) console.warn('[DSH workbench registration]', failure)
+        if (JSON.stringify(this.registrationFailures.get(key)) !== JSON.stringify(failure)) console.warn('[desktop-plugin] ' + JSON.stringify(failure))
         this.registrationFailures.set(key, failure)
       }
       clearRegistrationFailures(source) {
@@ -963,14 +945,7 @@ Start by asking for the first piece of information still missing.`,
           }
         }, migrations))
       }
-      persistRestartSources() {
-        try {
-          if (this.extraRestartSources.has('image') && this.restartRuntimeId) window.sessionStorage?.setItem('dsh-desktop-pending-restart', JSON.stringify({ runtimeId: this.restartRuntimeId, image: true }))
-          else window.sessionStorage?.removeItem('dsh-desktop-pending-restart')
-        } catch { /* The server remains authoritative when storage is unavailable. */ }
-      }
       publish() {
-        this.persistRestartSources()
         const catalog = this.marketCatalog()
         if (this.error instanceof UnavailableWorkbenchError) {
           const id = this.error.workbenchId
@@ -2174,7 +2149,7 @@ Start by asking for the first piece of information still missing.`,
                 h('p', null, registrationText(service.ctx, 'guidance')),
                 ...registrationFailures.map(failure => h('p', { key: `${failure.sourcePackage}:${failure.stage}` }, `${failure.sourcePackage} · ${registrationText(service.ctx, failure.stage)}: ${failure.message}`))),
               restartNeeded && h(React.Fragment, null,
-                h('ul', null, ...restartReasons.map(reason => h('li', { key: reason }, ['workbenches', 'market', 'image'].includes(reason) ? t(reason) : reason))), h('p', null, t('interrupted')))))), document.body)
+                h('ul', null, ...restartReasons.map(reason => h('li', { key: reason }, ['workbenches', 'market'].includes(reason) ? t(reason) : reason))), h('p', null, t('interrupted')))))), document.body)
       React.useEffect(() => { live.current = true; return () => { live.current = false } }, [])
       const restart = async () => {
         if (pending.current) return
@@ -3262,7 +3237,21 @@ ${ACCEPTANCE_READING}先确认要公开的仓库和内容，不得公开密钥�
         }).catch(error => { if (!disposed) service.run(Promise.reject(error)) })
         return () => { disposed = true; service.instructionSourceDispose = null }
       })
-      ctx.effect(() => ctx.modules?.entries?.state?.subscribe?.(() => service.publish()), 'workbenches: client module failures')
+      ctx.effect(() => {
+        const state = ctx.modules?.entries?.state
+        let previous = new Map()
+        const report = () => {
+          const current = new Map()
+          for (const { id, message } of state?.getSnapshot?.().failures || []) {
+            current.set(id, message)
+            if (previous.get(id) !== message) console.warn('[desktop-plugin] ' + JSON.stringify({ sourcePackage: id, stage: 'client', message }))
+          }
+          previous = current
+          service.publish()
+        }
+        report()
+        return state?.subscribe?.(report)
+      }, 'workbenches: client module failures')
       ctx.effect(() => {
         const refresh = () => service.run(service.refreshNative())
         const disposeChanged = ctx.remote?.$on?.('plugin-manager/changed', refresh)
