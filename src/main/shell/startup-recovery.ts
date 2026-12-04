@@ -3,6 +3,7 @@ import { checkBlockingPluginUpdates } from '../plugin-recovery-market'
 import { buildPluginRecoveryViewModel, type PluginRecoveryLocale, type PluginRecoveryViewModel } from '../plugin-recovery-view'
 import { evaluatePluginMarketCompatibility } from '../recovery/plugin-market-check'
 import { readRepairJournal, recordRepairAttempt, repairAttemptsForVersion } from '../recovery/repair-job'
+import { COMPUTER_USE_BUNDLE } from '../recovery/plugin-recovery'
 import { extractPluginFailureReferences } from '../recovery/harness-log'
 import { buildRepairPlan, type RepairAttempt, type RepairPlan } from '../repair-policy'
 import { installedPluginVersion } from './plugin-maintenance'
@@ -13,7 +14,8 @@ const PACKAGE_BOUNDARY = '[^A-Za-z0-9._@/-]'
 export type StartupRecoveryAction = 'auto-process' | 'quit' | 'show-log' | 'rollback' | 'agent'
 
 /**
- * Installed third-party packages named by this failure.
+ * Select the configured Computer Use bundle on its own prepare failure, or
+ * installed third-party packages named by a loader failure.
  * An explicit loader reference in the short message or Host diagnostic wins.
  * When one exists but none of those packages are installed, other names in the
  * text are not added. Whole-token matching stays on the short message, and
@@ -24,12 +26,18 @@ export function startupRecoveryTargets(
   installed: readonly string[],
   diagnostic = ''
 ): string[] {
+  // The Host names the owning bundle in the outer prepare error. Its cause may
+  // name a platform provider that cannot be managed independently.
+  if (message === `dsh: failed to prepare profile bundle ${COMPUTER_USE_BUNDLE}`) {
+    return installed.includes(COMPUTER_USE_BUNDLE) ? [COMPUTER_USE_BUNDLE] : []
+  }
+  const marketPlugins = installed.filter(name => name !== COMPUTER_USE_BUNDLE)
   const explicit = explicitRecoveryReferences(message, diagnostic)
   if (explicit.length > 0) {
-    const allowed = new Set(installed)
+    const allowed = new Set(marketPlugins)
     return [...new Set(explicit.filter(name => allowed.has(name)))]
   }
-  return installed.filter(name => mentionsPackage(message, name))
+  return marketPlugins.filter(name => mentionsPackage(message, name))
 }
 
 /** Adapt bare Host text to the log extractor, which only reads `[stderr] ` lines. */
@@ -113,7 +121,7 @@ export async function loadStartupRecoveryPlan(options: {
     console.error(error)
   }
   const checks = await checkBlockingPluginUpdates({
-    plugins: options.plugins,
+    plugins: options.plugins.filter(name => name !== COMPUTER_USE_BUNDLE),
     attemptedUpgrades: attemptedUpgradeVersions(attempts),
     locale: options.locale,
     check: async plugin => evaluatePluginMarketCompatibility({

@@ -24,3 +24,9 @@ Host 进程的 `exit` 表示旧 Host 已结束。`close` 还要等待标准输�
 3. 真实 Host 子进程产生持有 stdout/stderr 的后代，验证 Host 已退出后停止不误超时。
 4. 在隔离开发 Profile 验证实际页面的错误、待重启和异常安装状态，不触碰真实用户 Profile。
 5. 构建、测试通过不等于正式包验收；macOS/Windows 安装包的重启、junction/占用文件和重连流程仍需各平台实测。
+
+## Computer Use 可选平台依赖
+
+`dsh-app-boot@0.2.3-alpha.3` 的安装包入口补丁在组合 Profile 时解析插件。对安装 bundle 显式声明的可选 provider，如其 `disabled: !!js process.platform !== 'win32'` 平台条件在本机成立且包未安装，组合时略过该行。当前平台缺包和其它解析错误继续报告 bundle、缺失的包和解析位置。Harness 自身支持这一行为后，可移除该补丁中的平台筛选。
+
+如果 Host 报告准备 `@deepseek-ai/dsh-cua-bundle` 失败，Recovery 可停用该 Profile 的 Computer Use 并重启。Safe Mode 也可切换普通 Profile 中已配置的 Computer Use。修好当前平台依赖后可重新启用。回归入口为 `test/host/plugin-resolution.test.ts`、`test/shell/startup-recovery.test.ts` 和 `test/shell/safe-mode-manager.test.ts`。
