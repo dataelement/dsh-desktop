@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
-import { resolveEnabledGenerations } from './registry.mjs'
+import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
+import { registryLayout, resolveEnabledGenerations } from './registry.mjs'
 import { readDisabledPlugins } from '../plugin-state.mjs'
 
 /**
@@ -344,7 +344,7 @@ export async function projectGenerations(dshHome, profile = 'web') {
     await rm(change.oldLink, { force: true, recursive: change.previousIsDirectory }).catch(() => {})
   }
   // Pruning before commit would lose disabled links if manifest publication fails.
-  const unlinked = await pruneStaleGenerationLinks(modulesDir, enabled)
+  const unlinked = await pruneStaleGenerationLinks(modulesDir, enabled, dshHome)
   return { linked, unlinked, bundles }
 }
 
@@ -580,28 +580,37 @@ async function prepareGenerationProjection(dshHome, profile) {
  * link is ours if it is a symlink whose target sits under the generations
  * tree; a real directory or a pnpm link elsewhere is never touched.
  */
-async function pruneStaleGenerationLinks(modulesDir, enabled) {
+async function pruneStaleGenerationLinks(modulesDir, enabled, dshHome) {
+  const live = registryLayout(dshHome).generations
+  const roots = [live, registryLayout(await realpath(dshHome)).generations]
+  try { roots.push(await realpath(live)) } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
   const removed = []
 
   const scan = async (base, prefix) => {
     let entries
     try {
       entries = await readdir(base, { withFileTypes: true })
-    } catch {
-      return
+    } catch (error) {
+      if (error?.code === 'ENOENT') return
+      throw error
     }
     for (const entry of entries) {
       const name = prefix ? `${prefix}/${entry.name}` : entry.name
       const full = join(base, entry.name)
       if (entry.name.startsWith('@') && !prefix) {
-        await scan(full, entry.name)
+        if (entry.isDirectory()) await scan(full, entry.name)
         continue
       }
       if (!entry.isSymbolicLink()) continue
-      const target = await readlink(full).catch(() => '')
-      if (!target.includes(GENERATION_LINK_MARKER)) continue
-      if (!enabled.has(name)) {
-        await rm(full, { recursive: true, force: true }).catch(() => undefined)
+      const target = resolve(base, await readlink(full))
+      const owned = roots.some(root => {
+        const [id] = relative(root, target).split(sep)
+        return id && id !== '..' && !isAbsolute(id) && relative(join(root, id, 'node_modules', name), target) === ''
+      })
+      if (owned && !enabled.has(name)) {
+        await unlink(full)
         removed.push(name)
       }
     }

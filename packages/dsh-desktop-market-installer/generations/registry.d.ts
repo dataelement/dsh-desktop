@@ -35,6 +35,7 @@ export function writeGenerationMeta(
 export function listGenerations(dshHome: string): Promise<Generation[]>
 export function readDesired(dshHome: string): Promise<string[]>
 export function writeDesired(dshHome: string, generationIds: string[]): Promise<void>
+export function pruneMissingDesiredGenerations(dshHome: string): Promise<string[]>
 export function disableGeneration(dshHome: string, pluginName: string): Promise<boolean>
 export function isGenerationPlugin(dshHome: string, pluginName: string): Promise<boolean>
 export function resolveEnabledGenerations(dshHome: string): Promise<Map<string, Generation>>
