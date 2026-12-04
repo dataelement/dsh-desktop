@@ -4583,19 +4583,6 @@ describe('local workbench installation restart notice', () => {
     service.dispose()
   })
 
-  it('persists image changes arriving before the first runtime snapshot and clears them after restart', async () => {
-    const { service, ctx, request } = await fixture()
-    service.extraRestartSources.add('image')
-    service.publish()
-    request.mockResolvedValue(Response.json({ restartRequired: false, runtimeId: 'before' }))
-    await service.refreshRestartStatus()
-    const reloaded = new Workbenches(ctx, request)
-    expect(reloaded.restartNeeded).toBe(true)
-    request.mockResolvedValue(Response.json({ restartRequired: false, runtimeId: 'after' }))
-    await reloaded.refreshRestartStatus()
-    expect(reloaded.restartNeeded).toBe(false)
-    reloaded.dispose(); service.dispose()
-  })
 
   it('preserves current notice on older hosts/errors and ignores late results after disposal', async () => {
     const { service, request } = await fixture()

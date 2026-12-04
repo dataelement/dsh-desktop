@@ -86,6 +86,7 @@ describe('desktop provider onboarding contract', () => {
     expect(rows.find(row => row.provider === 'openai')?.active).toBe(true)
     expect(rows.find(row => row.provider === 'openrouter')?.active).toBe(false)
     expect(directory.map(row => row.provider)).toEqual(['openrouter', 'deepseek-official', 'openai'])
+    expect(native.zh.onboardingTitle).toBe('接入模型提供方')
     expect(native.zh.addCatalog).toBe('第三方模型提供商')
     expect(native.zh.addCustom).toBe('自定义模型 API')
   })

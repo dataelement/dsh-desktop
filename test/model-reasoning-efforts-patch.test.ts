@@ -115,7 +115,7 @@ describe('native settings model reasoning efforts', () => {
     ])
     expect(catalog).toMatch(/reasoningEfforts\?:\s*false\s*\|\s*PiAiReasoningEfforts/)
     expect(config).toMatch(/PiAiReasoningEfforts[\s\S]*from '\.\/catalog\.ts'/)
-    expect(patch).toContain('candidate.reasoningEfforts === false ? false')
+    expect(patch).not.toContain('candidate.reasoningEfforts === false ? false')
     expect(client).not.toContain('ModelReasoningEffortsField')
     expect(client).not.toContain('modelReasoningDefault')
   })

@@ -52,6 +52,21 @@ describe('desktop plugin closure', () => {
     expect(readInstallationPlugins(projectRoot, true)).toBeUndefined()
   })
 
+  it('does not compose or distribute the removed built-in image plugin', async () => {
+    const name = 'dsh-image-generation'
+    const manifest = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8')) as Manifest
+    const lock = JSON.parse(await readFile(path.join(projectRoot, 'package-lock.json'), 'utf8')) as {
+      packages: Record<string, { dependencies?: Record<string, string> }>
+    }
+    const mounted = (await readProfilePatch()).flatMap(row => row.insert ?? []).map(row => row.name)
+    expect(mounted).not.toContain(name)
+    expect(manifest.dependencies[name]).toBeUndefined()
+    expect(readInstallationPlugins(projectRoot, false)?.names ?? []).not.toContain(name)
+    expect(lock.packages['']?.dependencies?.[name]).toBeUndefined()
+    expect(lock.packages['node_modules/' + name]).toBeUndefined()
+    expect(lock.packages['packages/' + name]).toBeUndefined()
+  })
+
   it('ships each mounted or installation-scoped plugin as a local production package', async () => {
     const manifest = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8')) as Manifest
     const lock = JSON.parse(await readFile(path.join(projectRoot, 'package-lock.json'), 'utf8')) as {
