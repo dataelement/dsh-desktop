@@ -1,11 +1,16 @@
 diff --git a/node_modules/@deepseek-ai/dsh-client-ui-settings/lib/types/client/contract/slots.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-settings/lib/types/client/contract/slots.d.ts
-index f18084a250..b6c772cca5 100644
 --- a/node_modules/@deepseek-ai/dsh-client-ui-settings/lib/types/client/contract/slots.d.ts
 +++ b/node_modules/@deepseek-ai/dsh-client-ui-settings/lib/types/client/contract/slots.d.ts
-@@ -68,6 +68,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+@@ -68,6 +68,23 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
              scope: 'root';
              owner: SettingsHeaderOwnerProps;
          };
++        /** Compact actions following the launcher row's connection and update indicators. */
++        'settings.launcher.action': {
++            kind: 'list';
++            scope: 'root';
++            owner: SettingsTriggerOwnerProps;
++        };
 +        /**
 +         * Ordered optional links/actions below the scrollable section list.
 +         * Root scope, empty owner props; rendered once in the nav footer.
@@ -20,7 +25,7 @@ index f18084a250..b6c772cca5 100644
          /**
           * Optional actions rendered in the content-column header before Close.
           * Registrants own visibility, behavior, copy, and failure presentation;
-@@ -201,6 +212,8 @@ export interface SettingsGeneralItemOwnerProps {
+@@ -201,6 +218,8 @@ export interface SettingsGeneralItemOwnerProps {
  }
  /** Caller props of the `settings.section.view` Factory. */
  export interface SettingsSectionViewProps {
@@ -29,7 +34,7 @@ index f18084a250..b6c772cca5 100644
      /** The `settings.section` entry id to render. */
      id: string;
      /** The rendering surface's leave action. */
-@@ -219,13 +232,16 @@ export interface SettingsHeaderOwnerProps {
+@@ -219,13 +238,16 @@ export interface SettingsHeaderOwnerProps {
  /**
   * Owner share of a settings section entry. The shell owns modal visibility
   * and navigation; a section's data arrives through its own inject faces and
@@ -47,7 +52,7 @@ index f18084a250..b6c772cca5 100644
  }
  /** Icon presentation supplied by the settings navigation row. */
  export interface SettingsSectionIconOwnerProps {
-@@ -263,6 +279,8 @@ export interface SettingsLauncherOwnerProps {
+@@ -263,6 +285,8 @@ export interface SettingsLauncherOwnerProps {
      };
      /** @param sectionId - section to open; absent uses the shell's default section. */
      openSettings: (sectionId?: string) => void;

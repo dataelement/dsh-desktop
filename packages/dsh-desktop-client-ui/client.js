@@ -336,7 +336,7 @@ window.__ModuleLoader__.load({
       }))
       const bridge = window.dshDesktop
       if (typeof bridge?.getRepairDraft === 'function') ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'desktop-repair-draft' }, RepairDraft))
-      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({ name: 'sidebar.footer.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
+      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('settings.launcher.action', () => ctx.slots.register({ name: 'settings.launcher.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
     }
 
     // Ordinary http(s) clicks inside a conversation follow Settings → General → link opening.
@@ -462,7 +462,7 @@ window.__ModuleLoader__.load({
           [data-dsh-desktop-utilities] {
             display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:4px;
           }
-          [data-dsh-desktop-utilities][data-wide="false"] { justify-content:center; }
+          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; padding-inline:0; }
           [data-dsh-desktop-utilities] button {
             box-sizing:border-box; appearance:none; -webkit-appearance:none;
             display:inline-flex; align-items:center; justify-content:center; flex:none;

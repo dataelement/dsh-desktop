@@ -38,7 +38,7 @@ describe('repair draft admission', () => {
     const { dom } = await load({ openRepairAgent: vi.fn(), openMobilePairing: vi.fn() })
     try {
       const { document } = dom.window
-      document.body.innerHTML = '<div data-slot="sidebar.footer.action"><button id="other">Long plugin action</button><div data-dsh-desktop-utilities data-wide="false"><button id="repair">Repair</button></div></div>'
+      document.body.innerHTML = '<div data-slot="settings.launcher.action"><button id="other">Long plugin action</button><div data-dsh-desktop-utilities data-wide="false"><button id="repair">Repair</button></div></div>'
       const button = document.querySelector('#repair')!
       const group = document.querySelector('[data-dsh-desktop-utilities]')!
       const style = dom.window.getComputedStyle(button)
@@ -48,7 +48,7 @@ describe('repair draft admission', () => {
       expect(style.borderTopWidth).toBe('0px')
       expect(style.borderRadius).toBe('8px')
       expect(dom.window.getComputedStyle(group).gap).toBe('4px')
-      expect(dom.window.getComputedStyle(group).justifyContent).toBe('center')
+      expect(dom.window.getComputedStyle(group).flexDirection).toBe('column')
       expect(dom.window.getComputedStyle(document.querySelector('#other')!).width).not.toBe('32px')
     } finally {
       dom.window.document.body.replaceChildren()
