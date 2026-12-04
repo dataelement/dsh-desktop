@@ -64,14 +64,14 @@ describe('safe mode page actions', () => {
 })
 
 describe('safe mode manager', () => {
-  it('disables and re-enables a plugin in the desktop profile, then exits', async () => {
+  it.each(['example-plugin', '@deepseek-ai/dsh-cua-bundle'])('disables and re-enables %s in the desktop profile, then exits', async plugin => {
     const home = join(tmpdir(), `dsh-safe-manager-${Date.now()}`)
     temporary.push(home)
-    await writeProfile(home, 'desktop', 'example-plugin')
+    await writeProfile(home, 'desktop', plugin)
     await writeProfile(home, 'web', 'web-plugin')
     const actions = [
-      { action: 'apply', selection: { plugins: ['example-plugin'] } },
-      { action: 'enable', selection: { plugins: ['example-plugin'] } },
+      { action: 'apply', selection: { plugins: [plugin] } },
+      { action: 'enable', selection: { plugins: [plugin] } },
       { action: 'agent', selection: { prompt: 'repair' } },
       { action: 'restart', selection: {} }
     ]
@@ -97,7 +97,7 @@ describe('safe mode manager', () => {
     expect(urls).toHaveLength(4)
     const first = new URL(urls[0] ?? '').searchParams.get('state')
     const last = new URL(urls[3] ?? '').searchParams.get('state')
-    expect(first).toContain('example-plugin')
+    expect(first).toContain(plugin)
     expect(last).toContain('智能修复代理还没有接上')
     const desktopState = JSON.parse(await readFile(join(home, 'profiles', 'desktop', '.dsh-market', 'state.json'), 'utf8')) as { disabled?: unknown }
     expect(desktopState.disabled).toEqual([])
