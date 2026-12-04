@@ -80,7 +80,7 @@ describe('0.2.3 workbench patch slots', () => {
     expect(shell.options.children['sidebar.quickSwitcher']).toEqual({ kind: 'single', scope: 'root' })
     expect(shell.options.children['sidebar.panellist.actions']).toEqual({ kind: 'list', scope: 'root' })
     expect(shell.options.children['sidebar.settings']).toEqual({ kind: 'single', scope: 'root' })
-    expect(shell.options.children['sidebar.settings.action']).toEqual({ kind: 'list', scope: 'root' })
+    expect(shell.options.children['sidebar.footer.action']).toEqual({ kind: 'list', scope: 'root' })
     const selectPanel = vi.fn()
     const setPinned = vi.fn()
     const trackEntryClick = vi.fn()
@@ -94,7 +94,7 @@ describe('0.2.3 workbench patch slots', () => {
         rendered.push({ name, owner })
         if (name === 'sidebar.quickSwitcher') return React.createElement('span', null, 'Workbench switcher')
         if (name === 'sidebar.settings') return React.createElement('button', null, 'Settings contribution')
-        if (name === 'sidebar.settings.action') return React.createElement('button', null, 'Recovery contribution')
+        if (name === 'sidebar.footer.action') return React.createElement('button', null, 'Recovery contribution')
         return options?.fallback ?? null
       }
     }))
@@ -119,13 +119,11 @@ describe('0.2.3 workbench patch slots', () => {
     if (panelList) {
       expect(panelList.compareDocumentPosition(switcher) & placed.window.Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     }
+    const settings = placed.window.document.querySelector('[data-dsh-sidebar-settings]')
+    expect(settings?.textContent).toBe('Settings contribution')
+    expect(settings?.previousElementSibling?.textContent).toBe('Recovery contribution')
     placed.window.close()
-    expect(markup).toContain('<div data-dsh-sidebar-settings-content=""><button>Settings contribution</button></div>')
-    expect(markup).toContain('<div data-dsh-sidebar-settings-actions=""><button>Recovery contribution</button></div>')
-    expect(markup.match(/data-dsh-sidebar-settings=""/g)).toHaveLength(1)
-    expect(markup.match(/data-dsh-sidebar-settings-content=""/g)).toHaveLength(1)
-    expect(markup.match(/data-dsh-sidebar-settings-actions=""/g)).toHaveLength(1)
-    for (const name of ['sidebar.settings', 'sidebar.settings.action']) {
+    for (const name of ['sidebar.settings', 'sidebar.footer.action']) {
       const contributions = rendered.filter(item => item.name === name)
       expect(contributions).toHaveLength(1)
       expect(contributions[0].owner).toEqual({ wide: !collapsed })
