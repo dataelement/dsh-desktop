@@ -91,7 +91,7 @@ import {
   snapshotPluginRemovalLedger
 } from '../profile/plugin-removal'
 import { electronNodeExecutable } from './backend/electron-node-executable'
-import { installedPluginVersion, pluginPnpmRunnerPath, pnpmEntryPath, upgradeTargets } from './plugin-maintenance'
+import { desktopHostPackageManager, installedPluginVersion, pluginPnpmRunnerPath, pnpmEntryPath, upgradeTargets } from './plugin-maintenance'
 import { applyRepairNavigation, safeModeRepairPrompt, sidebarRepairPrompt } from './repair-session'
 import { runSafeModeManager } from './safe-mode-manager'
 import { DESKTOP_IPC, PLATFORM_IPC, SCHEME, assertDesktopSender } from './window/ipc'
@@ -1014,6 +1014,7 @@ async function main(): Promise<void> {
       },
       hideConsoleBootstrapPath: packagedPagePath('windows-hide-console-import.mjs'),
       primaryRuntime,
+      packageManager: desktopHostPackageManager(runtimeDir, dshHome, electronNodeExecutable(process.execPath), safeMode),
       onFailure,
       onOutput: (source, chunk) => { harnessLog.writeProcessOutput(source, chunk) },
       onProcessExit: (code, signal) => {
