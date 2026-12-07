@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() } }))
 
+import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
 import { clearManifestCache } from '../../src/main/recovery/plugin-market-check'
 import { listInstalledProfilePlugins } from '../../src/main/recovery/plugin-recovery'
 import { buildRepairPlan } from '../../src/main/repair-policy'
@@ -161,6 +162,51 @@ describe('startup recovery page', () => {
 })
 
 describe('startup recovery session', () => {
+  it('recovers a configured installation CUA bundle without a profile dependency or a market upgrade', async () => {
+    const home = join(tmpdir(), `dsh-cua-recovery-${Date.now()}`)
+    temporary.push(home)
+    const profile = 'desktop'
+    const directory = join(home, 'profiles', profile)
+    const cua = '@deepseek-ai/dsh-cua-bundle'
+    const message = `dsh: failed to prepare profile bundle ${cua}`
+    const manifest = JSON.stringify({ dsh: { profile: { bundles: [cua] } } })
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'package.json'), manifest)
+    // An installation-owned bundle with its *active* optional provider missing.
+    const anchor = join(home, 'runtime', 'package.json')
+    const bundle = join(home, 'runtime', 'node_modules', cua)
+    const provider = 'missing-active-provider'
+    await mkdir(bundle, { recursive: true })
+    await writeFile(join(bundle, 'package.json'), JSON.stringify({
+      name: cua, version: '1.0.0', dsh: { bundle: { patch: './providers.yml' } },
+      optionalDependencies: { [provider]: '1' }
+    }))
+    await writeFile(join(bundle, 'providers.yml'), [
+      '- insert:', '    - id: native', `      name: ${provider}`,
+      `      disabled: !!js process.platform !== '${process.platform}'`
+    ].join('\n'))
+    const prepare = () => loadProfileDirectory('dsh', directory, anchor)
+    expect(prepare).toThrow(message)
+    const installed = await listInstalledProfilePlugins(home, profile, 'switchable')
+    expect(installed).toEqual([cua])
+    expect(startupRecoveryTargets('unrelated failure mentioning ' + cua, installed)).toEqual([])
+    const plugins = startupRecoveryTargets(message, installed, "Cannot find package '@deepseek-ai/dsh-cua-windows'")
+    expect(plugins).toEqual([cua])
+    const fetchFn = vi.fn<typeof fetch>()
+    const plan = await loadStartupRecoveryPlan({ dshHome: home, profile, plugins, appVersion: '1', runtimeVersion: '1', locale: 'en', fetchFn })
+    expect(plan.action).toBe('disable')
+    expect(fetchFn).not.toHaveBeenCalled()
+    const relaunch = vi.fn()
+    await runStartupRecovery(sessionOptions({
+      dshHome: home, message, plugins, loadPlan: async () => plan, relaunch,
+      bindRound: deliverQueued(['dsh-recovery://auto-process'])
+    }))
+    expect(relaunch).toHaveBeenCalledOnce()
+    expect(prepare().layers).toEqual([])
+    expect(JSON.parse(await readFile(join(directory, '.dsh-market/state.json'), 'utf8')).disabled).toEqual([cua])
+    expect(await readFile(join(directory, 'package.json'), 'utf8')).toBe(manifest)
+  })
+
   it('disables the named desktop plugin and relaunches, leaving the web profile alone', async () => {
     const home = join(tmpdir(), `dsh-startup-recovery-${Date.now()}`)
     temporary.push(home)

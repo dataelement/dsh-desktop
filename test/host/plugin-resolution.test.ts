@@ -27,6 +27,13 @@ it('loads the installation bundles on the new host', async () => {
   expect(result.diagnostic.includes('@deepseek-ai/dsh-client-modules')).toBe(true)
 }, 120_000)
 
+it.skipIf(!['darwin', 'win32'].includes(process.platform))('starts the Host with the installation Computer Use bundle for this platform', async () => {
+  const result = await boot(await temporaryHome(), { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
+  expect(result.ok, result.diagnostic).toBe(true)
+  const provider = process.platform === 'darwin' ? 'include:cua-macos' : 'include:cua-windows'
+  expect(result.enabledPlugins?.filter(name => ['include:cua-macos', 'include:cua-windows'].includes(name))).toEqual([provider])
+}, 120_000)
+
 it('keeps the installation schedule when a profile contains an incompatible same-name package', async () => {
   const home = await temporaryHome()
   const directory = join(home, 'profiles', 'desktop', 'node_modules', '@deepseek-ai', 'dsh-schedule')
@@ -142,7 +149,7 @@ async function installOrdinary(pluginDirectory: string, marker: string): Promise
   await writeFile(join(directory, 'index.js'), `export const marker = ${JSON.stringify(marker)}\n`)
 }
 
-async function boot(home: string, input: { marker?: string, plugin?: string }): Promise<{ ok: boolean, diagnostic: string }> {
+async function boot(home: string, input: { marker?: string, plugin?: string, bundles?: string[] }): Promise<{ ok: boolean, diagnostic: string, enabledPlugins?: readonly string[] }> {
   await ensureHostBundle()
   const profile = join(home, 'profiles', 'desktop')
   await mkdir(profile, { recursive: true })
@@ -150,7 +157,7 @@ async function boot(home: string, input: { marker?: string, plugin?: string }): 
     name: 'dsh-profile-desktop',
     private: true,
     dependencies: input.plugin === undefined ? {} : { [input.plugin]: '1.0.0' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...(input.bundles ?? [])] } }
   }))
   await writeFile(join(profile, 'cordis.yml'), '[]\n')
   await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
@@ -172,7 +179,7 @@ async function boot(home: string, input: { marker?: string, plugin?: string }): 
   })
   try {
     const ready = await host.start()
-    return { ok: true, diagnostic: JSON.stringify(ready.injections) }
+    return { ok: true, diagnostic: JSON.stringify(ready.injections), enabledPlugins: ready.enabledPlugins }
   } catch (error) {
     const diagnostic = error instanceof DesktopHostFatalError
       ? `${error.message}\n${error.diagnostic ?? ''}`

@@ -44,7 +44,7 @@ export async function runSafeModeManager(options: SafeModeManagerOptions): Promi
   let noticeTone: 'success' | 'error' | undefined
   let seq = 0
   while (!options.isQuitting()) {
-    const plugins = await listInstalledProfilePlugins(options.dshHome, options.profile)
+    const plugins = await listInstalledProfilePlugins(options.dshHome, options.profile, 'switchable')
     const disabled = await listDisabledProfilePlugins(options.dshHome, plugins, options.profile)
     const backups = await options.loadBackups?.().catch(() => []) ?? []
     const healthReports = await options.loadHealthReports?.().catch(() => []) ?? []
