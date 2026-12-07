@@ -101,6 +101,9 @@ export function isThirdPartyPackageName(packageName: string): boolean {
   )
 }
 
+// Shipped Computer Use is optional. Its profile switch is independent of market installation.
+export const COMPUTER_USE_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
+
 function configuredProfilePlugins(manifest: ProfileManifest): string[] {
   const dependencies = manifest.dependencies ?? {}
   const bundles = new Set(manifest.dsh?.profile?.bundles ?? [])
@@ -165,14 +168,18 @@ export async function isStaleGenerationBundle(
  * residue: its dependency is gone, while an active profile link still points
  * into the generation registry. Including it lets Safe Mode finish an
  * interrupted uninstall without treating arbitrary bundle entries as plugins.
+ * For profile switches, also expose the configured optional Computer Use bundle.
  */
-export async function listInstalledProfilePlugins(dshHome: string, profile = 'web'): Promise<string[]> {
+export async function listInstalledProfilePlugins(dshHome: string, profile = 'web', scope: 'market' | 'switchable' = 'market'): Promise<string[]> {
   try {
     const manifest = JSON.parse(
       await readFile(profilePackageJsonPath(dshHome, profile), 'utf8')
     ) as ProfileManifest
     const dependencies = manifest.dependencies ?? {}
     const configuredPlugins = configuredProfilePlugins(manifest)
+    if (scope === 'switchable' && manifest.dsh?.profile?.bundles?.includes(COMPUTER_USE_BUNDLE)) {
+      configuredPlugins.push(COMPUTER_USE_BUNDLE)
+    }
     const residualCandidates = (manifest.dsh?.profile?.bundles ?? []).filter(
       (bundle) => isThirdPartyPackageName(bundle) && !(bundle in dependencies)
     )

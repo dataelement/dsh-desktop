@@ -201,9 +201,12 @@ describe('profile consistency', () => {
 
     // Compose with the real shipped layers: installed core + composer bundles
     // used to activate the core twice (and could insert the composer twice).
-    const patches = new Map([...HOST_COMPOSED_BUNDLES, 'dsh-image-generation'].map((name) => [
+    const patches = new Map<string, ReturnType<typeof loadOverlayPatches>>(HOST_COMPOSED_BUNDLES.map((name) => [
       name, loadOverlayPatches('test', join(projectRoot, 'node_modules', name, 'cordis.patch.yml'))
     ]))
+    const imagePatch = join(modules, 'dsh-image-generation', 'cordis.patch.yml')
+    await writeFile(imagePatch, '- insert:\n    - id: market-image\n      name: dsh-image-generation\n')
+    patches.set('dsh-image-generation', loadOverlayPatches('test', imagePatch))
     const desktop = loadOverlayPatches('test', join(projectRoot, 'build', 'dsh-desktop.patch.yml'))
     const entries = composeEntries([
       ...after.dsh.profile.bundles.map((name: string) => patches.get(name) ?? []),
@@ -211,7 +214,7 @@ describe('profile consistency', () => {
     ])
     expect(entries.filter((entry) => !entry.disabled && entry.name === 'dsh-ppt')).toHaveLength(0)
     expect(entries.filter((entry) => !entry.disabled && entry.name === 'dsh-ppt-composer')).toHaveLength(1)
-    expect(entries.filter((entry) => !entry.disabled && entry.name === 'dsh-image-generation')).toHaveLength(2)
+    expect(entries.filter((entry) => !entry.disabled && entry.name === 'dsh-image-generation')).toHaveLength(1)
     const once = await readFile(join(profile, 'package.json'), 'utf8')
     await expect(healProfileBundles(home, HOST_COMPOSED_BUNDLES)).resolves.toEqual({ added: [], removed: [] })
     expect(await readFile(join(profile, 'package.json'), 'utf8')).toBe(once)

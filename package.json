@@ -287,7 +287,6 @@
     "dsh-desktop-onboarding": "file:packages/dsh-desktop-onboarding",
     "dsh-desktop-preset-transfer": "file:packages/dsh-desktop-preset-transfer",
     "dsh-desktop-workbenches": "file:packages/dsh-desktop-workbenches",
-    "dsh-image-generation": "file:packages/dsh-image-generation",
     "dsh-ppt": "file:packages/ppt-runtime/core",
     "dsh-ppt-composer": "file:packages/ppt-runtime/adapter",
     "electron-updater": "^6.8.9",
@@ -336,8 +335,8 @@
       "node_modules/sherpa-onnx-*/**/*",
       "node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*",
       "node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*",
-      "node_modules/dsh-ppt/vendor/ppt-master/**/*",
-      "node_modules/dsh-ppt/lib/*.py"
+      ".build/ppt-runtime/packages/dsh-ppt/vendor/ppt-master/**/*",
+      ".build/ppt-runtime/packages/dsh-ppt/lib/*.py"
     ],
     "npmRebuild": false,
     "compression": "maximum",

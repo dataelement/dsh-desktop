@@ -3,8 +3,8 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
-describe('Desktop host plugin control in Plugins settings', () => {
-  it.each([false, true])('serves the Desktop card with market composed: %s', async marketComposed => {
+describe('Desktop plugin market settings', () => {
+  it.each([false, true])('omits the built-in image card and preserves the market entry with market composed: %s', async marketComposed => {
     const registrations = []
     let client
     const source = readFileSync(new URL('../packages/dsh-desktop-market-installer/client.js', import.meta.url), 'utf8')
@@ -26,7 +26,11 @@ describe('Desktop host plugin control in Plugins settings', () => {
         register(options) { registrations.push(options) }
       }
     })
-    expect(registrations).toContainEqual(expect.objectContaining({ name: 'plugins.tab', id: 'desktop-host-plugins' }))
-    expect(registrations.some(entry => entry.name === 'plugins.tab' && entry.id === 'desktop-market-management')).toBe(marketComposed)
+    expect(registrations.some(entry => entry.id === 'desktop-host-plugins')).toBe(false)
+    expect(registrations).toHaveLength(1)
+    expect(registrations).toContainEqual(expect.objectContaining(marketComposed
+      ? { name: 'plugins.tab', id: 'desktop-market-management' }
+      : { name: 'settings.section', id: 'market' }))
+
   })
 })

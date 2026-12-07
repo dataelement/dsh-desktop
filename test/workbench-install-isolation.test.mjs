@@ -237,7 +237,7 @@ describe('packaged workbench acceptance isolation', () => {
   it('reaches a real Node inspect-brk entry with process available before the sentinel executes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-inspector-entry-'))
     const fixture = join(directory, 'entry.cjs')
-    await writeFile(fixture, 'globalThis.entrySentinel = true; setInterval(() => {}, 1000)\n')
+    await writeFile(fixture, 'globalThis.entrySentinel = true\nsetInterval(() => {}, 1000)\n')
     // This fixture has no Electron or profile access. Isolation expressions above
     // run only in a VM; this child proves the real inspector boot ordering.
     const child = spawn(process.execPath, ['--inspect-brk=127.0.0.1:0', fixture], {
@@ -281,9 +281,28 @@ describe('packaged workbench acceptance isolation', () => {
         expression: '({ process: typeof process, sentinel: typeof globalThis.entrySentinel })', returnByValue: true
       })
       expect(diagnostic.result.value).toEqual({ process: 'object', sentinel: 'undefined' })
-      await inspector.send('Debugger.resume')
-      const resumed = await inspector.send('Runtime.evaluate', { expression: 'globalThis.entrySentinel', returnByValue: true })
-      expect(resumed.result.value).toBe(true)
+      // Debugger.resume resolves before the paused statement runs. Windows can
+      // still evaluate in that pre-execution pause, so the next statement
+      // breakpoint is the proof that the assignment has executed.
+      const entryLine = paused.callFrames[0].location.lineNumber
+      const breakpoint = await inspector.send('Debugger.setBreakpoint', {
+        location: { scriptId: paused.callFrames[0].location.scriptId, lineNumber: entryLine + 1, columnNumber: 0 }
+      })
+      expect(breakpoint.actualLocation.lineNumber).toBeGreaterThan(entryLine)
+      const continued = inspector.waitForEvent('Debugger.paused', 10_000)
+      const continuedResult = continued.promise.then(value => ({ value }), error => ({ error }))
+      try {
+        await inspector.send('Debugger.resume')
+        const hit = await continuedResult
+        if (hit.error) throw hit.error
+        expect(hit.value.callFrames[0].location.scriptId).toBe(paused.callFrames[0].location.scriptId)
+        expect(hit.value.callFrames[0].location.lineNumber).toBe(breakpoint.actualLocation.lineNumber)
+        const resumed = await inspector.send('Runtime.evaluate', { expression: 'globalThis.entrySentinel', returnByValue: true })
+        expect(resumed.exceptionDetails).toBeUndefined()
+        expect(resumed.result.value).toBe(true)
+      } finally {
+        continued.cancel()
+      }
     } finally {
       inspector?.close()
       if (child.exitCode === null && child.signalCode === null) {

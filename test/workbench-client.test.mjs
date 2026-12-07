@@ -54,6 +54,7 @@ const code = (await readFile(new URL('../packages/dsh-desktop-workbenches/client
 let apply, clientInject, Workbenches, Market, submissionAgentPrompt, developmentWorkbenchAgentPrompt, submissionWorkbenchAgentPrompt, copySubmissionPrompt
 vm.runInNewContext(code, {
   window: clientWindow,
+  console,
   document,
   setTimeout: (...args) => setTimeout(...args), clearTimeout: (...args) => clearTimeout(...args), AbortController
 })
@@ -4583,19 +4584,6 @@ describe('local workbench installation restart notice', () => {
     service.dispose()
   })
 
-  it('persists image changes arriving before the first runtime snapshot and clears them after restart', async () => {
-    const { service, ctx, request } = await fixture()
-    service.extraRestartSources.add('image')
-    service.publish()
-    request.mockResolvedValue(Response.json({ restartRequired: false, runtimeId: 'before' }))
-    await service.refreshRestartStatus()
-    const reloaded = new Workbenches(ctx, request)
-    expect(reloaded.restartNeeded).toBe(true)
-    request.mockResolvedValue(Response.json({ restartRequired: false, runtimeId: 'after' }))
-    await reloaded.refreshRestartStatus()
-    expect(reloaded.restartNeeded).toBe(false)
-    reloaded.dispose(); service.dispose()
-  })
 
   it('preserves current notice on older hosts/errors and ignores late results after disposal', async () => {
     const { service, request } = await fixture()
@@ -4712,6 +4700,7 @@ describe('repository-free local registration', () => {
     setFiberPackage(ctx, 'broken-local')
     expect(() => service.register({ title: 'Broken', repository: 'invalid' }, () => null)).toThrow()
     expect(service.getSnapshot().registrationFailures).toEqual([expect.objectContaining({ sourcePackage: 'broken-local', stage: 'register', message: expect.stringContaining('GitHub URL') })])
+    expect(warn).toHaveBeenCalledWith('[desktop-plugin] ' + JSON.stringify(service.getSnapshot().registrationFailures[0]))
     ctx.locale = { bind: vi.fn(namespace => key => `${namespace}:${key}`) }
     const ui = interactiveMarket(service, 'mine')
     // Diagnostics now belong to the global notification, never the market row.

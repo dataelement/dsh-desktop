@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RepairDrafts } from '../../src/main/repair-drafts'
-import { applyRepairNavigation, REPAIR_NAVIGATION_KEY, REPAIR_SESSION_KEY } from '../../src/main/shell/repair-session'
+import { applyRepairNavigation, sidebarRepairPrompt, REPAIR_NAVIGATION_KEY, REPAIR_SESSION_KEY } from '../../src/main/shell/repair-session'
 
 describe('repair session navigation', () => {
   it('replaces an earlier navigation intent when repair is requested again', () => {
@@ -30,7 +30,7 @@ describe('repair session navigation', () => {
       },
       drafts,
       sessionId: 'repair-1',
-      prompt: '请先说明结论。',
+      prompt: sidebarRepairPrompt('zh', ['[desktop-plugin] demo (client): missing export']),
       rememberReturn: true,
       previousSessionId: 'old-repair'
     })
@@ -38,7 +38,7 @@ describe('repair session navigation', () => {
     expect(JSON.parse(storage.get(REPAIR_NAVIGATION_KEY) ?? 'null')).toEqual({ sessionId: 'repair-1', createdAt: expect.any(Number) })
     expect(storage.get('dsh.desktop.repair-return-navigation.v1')).toContain('work-session')
     const draft = drafts.get('repair-1')
-    expect(draft.text).toBe('请先说明结论。')
+    expect(draft.text).toContain('[desktop-plugin] demo (client): missing export')
     expect(typeof draft.token).toBe('string')
     expect(drafts.acknowledge('repair-1', draft.token ?? '')).toBe(true)
     expect(drafts.get('repair-1').text).toBeUndefined()

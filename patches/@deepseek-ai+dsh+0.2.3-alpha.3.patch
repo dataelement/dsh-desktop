@@ -41,7 +41,7 @@ diff --git a/node_modules/@deepseek-ai/dsh/package.json b/node_modules/@deepseek
 index bc5bba4..34aec5f 100644
 --- a/node_modules/@deepseek-ai/dsh/package.json
 +++ b/node_modules/@deepseek-ai/dsh/package.json
-@@ -121,6 +121,20 @@
+@@ -121,6 +121,19 @@
      "@deepseek-ai/dsh-client-ui-connectors": "0.2.3-alpha.3",
      "@deepseek-ai/dsh-office-frame-forwarding-bundle": "0.2.3-alpha.3"
    },
@@ -53,7 +53,6 @@ index bc5bba4..34aec5f 100644
 +    "dsh-desktop-log-bridge": "0.1.0",
 +    "dsh-desktop-market-installer": "0.1.0",
 +    "dsh-desktop-preset-transfer": "0.1.0",
-+    "dsh-image-generation": "0.1.0",
 +    "react-dom": "18.3.1",
 +    "dsh-desktop-onboarding": "0.1.0",
 +    "dsh-desktop-workbenches": "0.1.0",

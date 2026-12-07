@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, open, readFile, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
@@ -15,7 +15,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
  * exists.
  *
  * `desired.json` is the sole authority for the generations the user has asked
- * to run. A failed launch never rewrites it; recovery requires an explicit,
+ * to run. Launch can discard IDs whose directories were deleted. Plugin
+ * activation failures retain their selections; recovery requires an explicit,
  * exact plugin selection so one incompatible plugin cannot remove siblings.
  */
 
@@ -355,6 +356,35 @@ export async function readDesired(dshHome) {
 
 export async function writeDesired(dshHome, generationIds) {
   await writePointerAtomically(registryLayout(dshHome).desiredPointer, generationIds)
+}
+
+/**
+ * Called under the registry lock before launch projection. Directory entries
+ * include broken links and entries with unreadable metadata; keep both for diagnosis.
+ */
+export async function pruneMissingDesiredGenerations(dshHome) {
+  const desired = await readDesired(dshHome)
+  if (!desired.length) return []
+  const live = registryLayout(dshHome).generations
+  const liveInfo = await lstat(live).catch(error => {
+    if (error?.code !== 'ENOENT') throw error
+  })
+  if (liveInfo && !liveInfo.isDirectory()) throw new Error('Generation registry live root is not an owned directory')
+  const missing = []
+  for (const id of desired) {
+    if (!/^[a-z0-9][a-z0-9._+-]*$/iu.test(id)) throw new Error('Invalid desired generation id')
+    try {
+      await lstat(join(live, id))
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      missing.push(id)
+    }
+  }
+  if (missing.length) {
+    const removed = new Set(missing)
+    await writeDesired(dshHome, desired.filter(id => !removed.has(id)))
+  }
+  return missing
 }
 
 /**

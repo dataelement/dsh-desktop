@@ -12,7 +12,7 @@ function enabled(job, inputs = {}, results = {}, ref = 'refs/heads/main', event 
   return runInNewContext(expression, {
     github: { event_name: event, ref },
     inputs: { mode: 'development', target: 'all', version: '', ...inputs },
-    needs: Object.fromEntries(['validate-dispatch', 'macos', 'windows-x64', 'sign-windows', 'update-qualification'].map(name =>
+    needs: Object.fromEntries(['validate-dispatch', 'macos', 'windows-x64', 'sign-windows'].map(name =>
       [name, { result: results[name] ?? 'success' }])),
     always: () => true,
     startsWith: (value, prefix) => value.startsWith(prefix)
@@ -54,9 +54,10 @@ describe('official release publication recovery', () => {
     expect(enabled('windows-x64', { mode }, {}, 'refs/pull/1/merge', 'pull_request')).toBe(true)
   })
 
-  it('requires native Windows qualification for every publication containing Windows', () => {
+  it('requires successful Windows signing for publications containing Windows', () => {
+    expect(enabled('publish-prerelease', { mode: 'prerelease', version: '1.2.3-rc.1' })).toBe(true)
     for (const result of ['failure', 'cancelled', 'skipped']) {
-      const results = { 'update-qualification': result }
+      const results = { 'sign-windows': result }
       expect(enabled('publish', {}, results, 'refs/tags/v1.2.3', 'push')).toBe(false)
       expect(enabled('publish-prerelease', { mode: 'prerelease', version: '1.2.3-rc.1' }, results)).toBe(false)
       for (const target of ['all', 'windows']) {
@@ -65,25 +66,8 @@ describe('official release publication recovery', () => {
       expect(enabled('publish-signed-test', { mode: 'signed', target: 'macos' }, results)).toBe(true)
     }
     for (const job of ['publish', 'publish-signed-test', 'publish-prerelease']) {
-      expect(jobs[job].needs).toContain('update-qualification')
+      expect(jobs[job].needs).toContain('sign-windows')
     }
-    expect(enabled('update-qualification', { mode: 'resign', target: 'windows' }, { 'windows-x64': 'skipped' })).toBe(true)
-    expect(enabled('update-qualification', { mode: 'signed' }, { 'windows-x64': 'failure' })).toBe(false)
-    expect(enabled('update-qualification', {}, { 'sign-windows': 'skipped' })).toBe(false)
-    expect(jobs['update-qualification'].uses).toBe('./.github/workflows/update-qualification.yml')
-    expect(jobs['update-qualification'].with['source-run-id']).toContain('inputs.source_run_id')
-    expect(jobs['update-qualification'].with['signed-run-id']).toContain('github.run_id')
-    expect(jobs['update-qualification']['continue-on-error']).toBeUndefined()
-    const reusable = parse(readFileSync('.github/workflows/update-qualification.yml', 'utf8'))
-    const native = reusable.jobs['windows-update-downloads']
-    expect(native.name).toBe('Native Windows update qualification')
-    expect(native['runs-on']).toMatch(/^windows-/)
-    expect(native['continue-on-error']).toBeUndefined()
-    for (const item of native.steps) expect(item['continue-on-error']).toBeUndefined()
-    expect(Object.keys(jobs['update-qualification'].with).every(name =>
-      name in reusable.on.workflow_call.inputs)).toBe(true)
-    expect(readFileSync('.github/scripts/validate_publish_source.py', 'utf8'))
-      .toContain(jobs['update-qualification'].name + ' / ' + native.name)
   })
 
   it('validates the five-field form for every operation and rejects mismatched inputs', () => {

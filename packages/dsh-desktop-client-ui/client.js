@@ -256,23 +256,23 @@ window.__ModuleLoader__.load({
         })
         void bridge?.getMobileStatus?.().then(status => {
           if (mounted.current) setConnected(status.connected === true)
-        }).catch(() => { if (mounted.current) setError({ key: 'phoneFailed' }) })
+        }).catch(() => { if (mounted.current) setError({ key: 'phoneFailed', source: 'phone' }) })
         return () => { mounted.current = false; unsubscribe?.() }
       }, [t])
       const bridge = window.dshDesktop
       if (!bridge) return null
-      const open = async (operation) => {
+      const open = async (operation, source) => {
         if (busy) return
         setBusy(true); setError(null)
         try {
           const result = await operation()
           if (mounted.current && result?.ok === false) {
             setError(typeof result.error === 'string' && result.error !== ''
-              ? { diagnostic: result.error }
-              : { key: 'failed' })
+              ? { diagnostic: result.error, source }
+              : { key: 'failed', source })
           }
         } catch (reason) {
-          if (mounted.current) setError({ diagnostic: reason instanceof Error ? reason.message : String(reason) })
+          if (mounted.current) setError({ diagnostic: reason instanceof Error ? reason.message : String(reason), source })
         } finally { if (mounted.current) setBusy(false) }
       }
       const icon = (kind) => React.createElement('svg', {
@@ -283,22 +283,33 @@ window.__ModuleLoader__.load({
           React.createElement('rect', { x: 7, y: 2.75, width: 10, height: 18.5, rx: 2.25 }),
           React.createElement('path', { d: 'M10.2 5.5h3.6M10.5 18.35h3' }))
         : React.createElement('path', { d: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.91 7.91a2.12 2.12 0 0 1-3-3l7.91-7.91a6 6 0 0 1 7.94-7.94z' }))
-      return React.createElement('div', { 'data-dsh-desktop-utilities': true, 'data-wide': wide },
+      const message = error == null ? undefined : (error.key ? t(error.key) : error.diagnostic)
+      const phoneShown = typeof bridge.openMobilePairing === 'function' && (wide || connected)
+      // A collapsed rail is 36px wide. Keep the sentence off that column and on the
+      // button that failed, when that button is still rendered.
+      const narrowHint = (source, fallback) => {
+        if (wide || error == null || error.source !== source) return fallback
+        if (source === 'phone' && !phoneShown) return fallback
+        return message || fallback
+      }
+      return React.createElement('div', {
+        'data-dsh-desktop-utilities': true, 'data-wide': wide, ...(wide && message ? { 'data-has-error': true } : {})
+      },
         React.createElement('div', { 'data-dsh-desktop-utility-actions': true },
           typeof bridge.openRepairAgent === 'function' && React.createElement(Tooltip, {
-            label: t(busy ? 'opening' : 'description'), side: 'top', align: 'end',
+            label: narrowHint('repair', t(busy ? 'opening' : 'description')), side: 'top', align: 'end',
             portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0
           }, React.createElement('button', {
             type: 'button', disabled: busy,
             'aria-label': t(busy ? 'opening' : 'open'), 'aria-description': t('description'), 'data-dsh-repair-entry': true,
-            onClick: () => { void open(() => bridge.openRepairAgent()) }
+            onClick: () => { void open(() => bridge.openRepairAgent(), 'repair') }
           }, icon('repair'))),
-          typeof bridge.openMobilePairing === 'function' && (wide || connected) && React.createElement('button', {
-            type: 'button', disabled: busy, title: t(connected ? 'phoneManage' : 'phone'),
+          phoneShown && React.createElement('button', {
+            type: 'button', disabled: busy, title: narrowHint('phone', t(connected ? 'phoneManage' : 'phone')),
             'aria-label': t(connected ? 'phoneManage' : 'phone'), 'data-dsh-mobile-entry': true,
-            onClick: () => { void open(() => bridge.openMobilePairing()) }
+            onClick: () => { void open(() => bridge.openMobilePairing(), 'phone') }
           }, icon('phone'), connected && React.createElement('span', { 'data-connected': true, 'aria-hidden': true }))),
-        error && React.createElement('span', { role: 'alert', 'data-dsh-utility-error': true }, error.key ? t(error.key) : error.diagnostic))
+        wide && message && React.createElement('span', { role: 'alert', 'data-dsh-utility-error': true }, message))
     }
 
     // The session-scope slot supplies Harness's public editor actions. Capture the
@@ -337,7 +348,7 @@ window.__ModuleLoader__.load({
       }))
       const bridge = window.dshDesktop
       if (typeof bridge?.getRepairDraft === 'function') ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'desktop-repair-draft' }, RepairDraft))
-      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('sidebar.settings.action', () => ctx.slots.register({ name: 'sidebar.settings.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
+      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('settings.launcher.action', () => ctx.slots.register({ name: 'settings.launcher.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
     }
 
     // Ordinary http(s) clicks inside a conversation follow Settings → General → link opening.
@@ -459,24 +470,12 @@ window.__ModuleLoader__.load({
           [data-dsh-enterprise-entry]:hover { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-interactive-bg-hover); }
           [data-dsh-enterprise-entry]:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
           :root { --dsh-page-title-top-spacing:56px; }
-          /* Keep Desktop actions beside Settings, without relocating other slot contributions. */
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) {
-            display:flex; flex-direction:row; align-items:center; gap:4px;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) > [data-dsh-sidebar-settings-content] {
-            flex:1; min-width:0;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) > [data-dsh-sidebar-settings-actions] {
-            flex:none;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="false"]) {
-            flex-direction:column;
-          }
           /* Utilities own their button layout; leave other contributions unconstrained. */
           [data-dsh-desktop-utilities] {
             display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:4px;
+            flex:none; min-width:0; max-width:100%;
           }
-          [data-dsh-desktop-utilities][data-wide="false"] { justify-content:center; }
+          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; align-items:center; padding-inline:0; }
           [data-dsh-desktop-utilities] button {
             box-sizing:border-box; appearance:none; -webkit-appearance:none;
             display:inline-flex; align-items:center; justify-content:center; flex:none;
@@ -490,28 +489,14 @@ window.__ModuleLoader__.load({
             outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px;
           }
           [data-dsh-desktop-utilities] button:disabled { opacity:.5; cursor:wait; }
-          [data-dsh-desktop-utility-actions] { display:flex; align-items:center; gap:4px; }
+          [data-dsh-desktop-utility-actions] { display:flex; align-items:center; gap:4px; flex:none; }
+          [data-dsh-desktop-utilities][data-wide="false"] [data-dsh-desktop-utility-actions] { flex-direction:column; }
+          [data-dsh-desktop-utilities][data-wide="true"][data-has-error] {
+            flex-direction:column; align-items:flex-end;
+          }
           [data-dsh-utility-error] {
-            min-width:0; overflow-wrap:anywhere; font-size:12px; line-height:1.4;
+            min-width:0; max-width:11rem; overflow-wrap:anywhere; font-size:12px; line-height:1.4;
             color:var(--dsw-alias-label-primary);
-          }
-          [data-dsh-desktop-utilities][data-wide="false"] [data-dsh-utility-error] { flex-basis:100%; }
-          /* A long alert inside the shrink-to-fit action cluster covers Settings
-             and shifts the icons. Wide rows give the alert its own full-width line. */
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) {
-            display:grid; grid-template-columns:minmax(0, 1fr) auto;
-            align-items:center; column-gap:4px; row-gap:4px;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) > [data-dsh-sidebar-settings-content] {
-            grid-column:1; grid-row:1; min-width:0;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) > [data-dsh-sidebar-settings-actions],
-          [data-dsh-desktop-utilities][data-wide="true"]:has([data-dsh-utility-error]) { display:contents; }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) [data-dsh-desktop-utility-actions] {
-            grid-column:2; grid-row:1;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="true"] [data-dsh-utility-error]) [data-dsh-utility-error] {
-            grid-column:1 / -1; grid-row:2;
           }
           /* Top-level page titles align with the sidebar brand row. Keep
              conversation chrome and detail/dialog headers in their own layout. */
