@@ -519,6 +519,19 @@ window.__ModuleLoader__.load({
             outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px;
             background:var(--dsw-alias-bg-base);
           }
+          /* Light tooltips follow the page surface. :not() beats the theme's light
+             body rule without depending on stylesheet order, and does not match the
+             dark attribute. The bubble has no edge of its own, so a white fill needs
+             a border and shadow on the light canvas. Workbench hints omit data-side. */
+          body:not([data-ds-dark-theme]) {
+            --dsw-alias-tooltip-bg: var(--dsw-static-neutral-bluish-00);
+            --dsw-alias-tooltip-label: var(--dsw-alias-label-primary);
+            --dsw-alias-tooltip-key-bg: color-mix(in srgb, var(--dsw-alias-tooltip-bg), black 8%);
+          }
+          body:not([data-ds-dark-theme]) [role="tooltip"][data-side] {
+            border: 1px solid var(--dsw-alias-border-l2);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+          }
         `
         document.head.appendChild(style)
         return () => style.remove()
