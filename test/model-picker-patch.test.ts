@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { hasPatch, patchPath, projectRoot } from './patch-path'
+import { hasPatch, projectRoot } from './patch-path'
 import { modelControls } from './helpers/model-controls'
 
 const settingsModelsClient = path.join(
@@ -39,15 +39,8 @@ describe('DSH Desktop available-model picker', () => {
     expect(client).toContain('fetchDeselectAll:`取消全选`')
   })
 
-  it('leaves the toggle to Harness rather than re-patching it', async () => {
-    expect(hasPatch('@deepseek-ai/dsh-client-ui-settings-models')).toBe(true)
-    const patch = await readFile(
-      patchPath('@deepseek-ai/dsh-client-ui-settings-models'),
-      'utf8'
-    )
-
-    expect(patch).not.toContain('const allCandidatesPicked =')
-    expect(patch).not.toContain('fetchSelectAll: "Select all"')
+  it('uses the official settings and credential controls directly', () => {
+    expect(hasPatch('@deepseek-ai/dsh-client-ui-settings-models')).toBe(false)
   })
 })
 

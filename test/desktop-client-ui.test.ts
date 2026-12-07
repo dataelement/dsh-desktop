@@ -90,7 +90,7 @@ describe('DSH Desktop client slot occupants', () => {
     expect(plugin.inject).toEqual(['locale', 'slots', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs'])
     expect(registrations.map(({ config }) => config.name)).toEqual([
       'conversation.input.dock',
-      'sidebar.settings.action',
+      'settings.launcher.action',
       'settings.sidebar.footer',
       'sidebar.brand.mark',
       'sidebar.brand.name',

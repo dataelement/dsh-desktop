@@ -9,6 +9,7 @@ import { DesktopStorageManager } from '../profile/desktop-storage'
 import { prepareDesktopProfileForHost } from './profile-startup'
 import { ShellProfileMaintenance } from './profile-maintenance'
 import { FATAL_REPORT_NAME, recordFatalFailure, redactFatalText } from '../recovery/fatal-entry'
+import { restoreLegacyModelLists } from '../profile/legacy-model-list'
 import { migrateWebProfile } from '../profile/profile-rename'
 import { desktopDiagnostics, initializeDesktopService } from '../desktop-service'
 import { emptyGpuExitContext, type GpuExitContext } from '../gpu-fallback'
@@ -36,6 +37,7 @@ import { workspaceDirectoryPrompt } from './directory-picker'
 import { clearNativeLocaleAttempt, confirmNativeLocaleRestart, NativeDirectoryPicker, nativeLocaleRelaunchArguments, shouldCalibrateNativeLocale } from './native-locale'
 import { nativeLocaleMessages } from './native-locale-messages'
 import { savedDesktopLocaleValue } from './desktop-locale-preference'
+import { inheritMissingDesktopTheme, savedDesktopThemePreference } from './desktop-theme-preference'
 import { desktopLocale as matchDesktopLocale, desktopLanguageState, effectiveNativeLocale, legacyLocale } from '../../shared/desktop-locale'
 import { updateText } from '../../shared/desktop-update-messages'
 import { desktopDailyText } from '../../shared/desktop-daily-messages'
@@ -605,6 +607,16 @@ async function main(): Promise<void> {
   registerUpdateHandlers({ locale: () => menuLocale })
   let shortcuts: DesktopShortcutController | undefined
   const dshHome = harnessHome()
+  const applySavedDesktopTheme = async (): Promise<void> => {
+    try {
+      const preference = await savedDesktopThemePreference(dshHome, safeMode ? SAFE_MODE_PROFILE : 'desktop')
+      if (preference !== undefined) nativeTheme.themeSource = preference
+    } catch (error) {
+      // Appearance is optional; the page can still publish its own choice later.
+      console.warn('[desktop-theme] unable to read the saved appearance; continuing', error)
+    }
+  }
+  await applySavedDesktopTheme()
   menuLocale = await savedDesktopMenuLocale(dshHome, safeMode, reportedLocale)
   const refreshApplicationMenu = (): void => {
     if (usesDesktopCaption(process.platform)) {
@@ -659,6 +671,11 @@ async function main(): Promise<void> {
   const splashPage = packagedPagePath('splash.html')
   let mainWindow: BrowserWindow | undefined
   const window = createWindow(preload, importPage, splashPage, safeMode ? [SAFE_MODE_RENDERER_FLAG] : [])
+  window.webContents.on('console-message', details => {
+    if (details.frame === window.webContents.mainFrame && details.frame.url.startsWith(`${SCHEME}://app/`)) {
+      harnessLog.notePluginWarning(details.level, details.message)
+    }
+  })
   desktopWindow = window
   let stopRecoveredHost = async (): Promise<void> => {}
   let releaseRecoveredPage = async (): Promise<void> => {}
@@ -765,6 +782,19 @@ async function main(): Promise<void> {
     if (imported !== 'not-offered') await showSplash(window, splashPage)
   }
   await migrateWebProfile(dshHome)
+  if (!safeMode) {
+    try {
+      await restoreLegacyModelLists(dshHome, (line) => console.warn(line))
+    } catch {
+      console.warn('[model-list] unable to restore saved models; continuing')
+    }
+    try {
+      await inheritMissingDesktopTheme(dshHome)
+    } catch (error) {
+      console.warn('[desktop-theme] unable to keep the saved appearance; continuing', error)
+    }
+  }
+  await applySavedDesktopTheme()
   const productPatch = await writeDesktopProductPatch(dshHome, safeMode ? 'safe' : 'desktop', readDesktopPackageMetadata(), {
     skipBlockingHmr: skipBlockingWindowsDevHmr(app.isPackaged, process.platform)
   })
@@ -819,7 +849,7 @@ async function main(): Promise<void> {
       console.error(failure)
     }
     const diagnostic = error instanceof DesktopHostFatalError ? error.diagnostic ?? '' : ''
-    const plugins = startupRecoveryTargets(message, await listInstalledProfilePlugins(dshHome, DESKTOP_PROFILE), diagnostic)
+    const plugins = startupRecoveryTargets(message, await listInstalledProfilePlugins(dshHome, DESKTOP_PROFILE, 'switchable'), diagnostic)
     harnessLog.note(`[desktop] plugin recovery detection: ${plugins.length > 0 ? plugins.join(', ') : 'unresolved'}`)
     if (plugins.length === 0 || owner.isDestroyed()) return false
     await persistCrashReport(error, 'host')
@@ -1265,7 +1295,7 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.repairOpen, event => {
     assertMain(event)
     const locale = legacyLocale(menuLocale)
-    return openRepairAgent(sidebarRepairPrompt(locale), true)
+    return openRepairAgent(sidebarRepairPrompt(locale, harnessLog.pluginDiagnostics()), true)
   })
   ipcMain.handle(DESKTOP_IPC.repairDraftGet, (event, sessionId: unknown) => {
     assertMain(event)
@@ -1384,9 +1414,10 @@ async function main(): Promise<void> {
     if (source !== undefined && themeSource === undefined) {
       throw new Error('The DSH Desktop native theme source must be light, dark or system.')
     }
-    // macOS sidebar material follows the published source. A resolved boolean
-    // would freeze "system". Windows and Linux keep the opaque caption path.
-    if (process.platform === 'darwin' && themeSource !== undefined) nativeTheme.themeSource = themeSource
+    // themeSource drives prefers-color-scheme on every platform. A resolved
+    // boolean would freeze "system". macOS also restyles the sidebar material;
+    // Windows and Linux keep the opaque caption path.
+    if (themeSource !== undefined) nativeTheme.themeSource = themeSource
     if (process.platform === 'darwin') applyMacosWindowBackdrop(owner, isDark)
     if (usesDesktopCaption(process.platform)) {
       owner.setTitleBarOverlay(windowsTitleBarOverlay(isDark))

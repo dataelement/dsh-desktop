@@ -46,3 +46,6 @@ docs/history/harness-0.2.2-rc.4-rc.5-test-cases.md
 
 # Snapshots fetched by scripts/upstream-diff.mjs. Not source.
 /.upstream-cache/
+
+# Local scratch scripts. Not product source.
+/.tmp-work/

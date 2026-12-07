@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { patchPath, projectRoot } from './patch-path'
+import { projectRoot } from './patch-path'
 import { modelControls, settingsModelsClient } from './helpers/model-controls'
 
 // alpha.3 replaces the desktop comma-separated field with native level selects
@@ -107,15 +107,13 @@ describe('native settings model reasoning efforts', () => {
     expect(ui.native.zh.modelReasoning).toBeTruthy()
     expect(ui.native.en.modelReasoningHelpText).toContain('reasoning_effort')
     expect(ui.native.zh.modelReasoningHelpText).toContain('reasoning_effort')
-    const [catalog, config, patch, client] = await Promise.all([
+    const [catalog, config, client] = await Promise.all([
       readFile(path.join(projectRoot, 'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/types/catalog.d.ts'), 'utf8'),
       readFile(path.join(projectRoot, 'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/types/config.d.ts'), 'utf8'),
-      readFile(patchPath('@deepseek-ai/dsh-client-ui-settings-models'), 'utf8'),
       readFile(settingsModelsClient, 'utf8')
     ])
     expect(catalog).toMatch(/reasoningEfforts\?:\s*false\s*\|\s*PiAiReasoningEfforts/)
     expect(config).toMatch(/PiAiReasoningEfforts[\s\S]*from '\.\/catalog\.ts'/)
-    expect(patch).toContain('candidate.reasoningEfforts === false ? false')
     expect(client).not.toContain('ModelReasoningEffortsField')
     expect(client).not.toContain('modelReasoningDefault')
   })

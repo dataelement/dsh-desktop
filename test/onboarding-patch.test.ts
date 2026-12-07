@@ -3,7 +3,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { describe, expect, it } from 'vitest'
-import { patchPath, projectRoot } from './patch-path'
+import { projectRoot } from './patch-path'
 
 const PI_AI_ONBOARDING_PROVIDERS = [
   'openai',
@@ -86,6 +86,7 @@ describe('desktop provider onboarding contract', () => {
     expect(rows.find(row => row.provider === 'openai')?.active).toBe(true)
     expect(rows.find(row => row.provider === 'openrouter')?.active).toBe(false)
     expect(directory.map(row => row.provider)).toEqual(['openrouter', 'deepseek-official', 'openai'])
+    expect(native.zh.onboardingTitle).toBe('添加一个 API Key 开始使用')
     expect(native.zh.addCatalog).toBe('第三方模型提供商')
     expect(native.zh.addCustom).toBe('自定义模型 API')
   })
@@ -105,11 +106,5 @@ describe('desktop provider onboarding contract', () => {
     expect(native.onboardingReadiness({ ...state, credentialError: 'offline' })).toEqual({ kind: 'unavailable', reason: 'credentials-unavailable' })
     expect(native.onboardingReadiness({ ...state, rows: [] })).toEqual({ kind: 'adapter-absent' })
     expect(native.onboardingReadiness({ ...state, status: 'loading', rows: [] })).toEqual({ kind: 'loading' })
-  })
-
-  it('retires the former fixed-provider onboarding patch in favor of native directory and readiness', async () => {
-    const patch = await readFile(patchPath('@deepseek-ai/dsh-client-ui-settings-models'), 'utf8')
-    expect(patch).not.toContain('ONBOARDING_PROVIDERS')
-    expect(patch).not.toContain('SETTINGS_PROVIDER_PRIORITY')
   })
 })

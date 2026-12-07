@@ -24,7 +24,7 @@ async function settingsShell() {
     react,
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     'react-dom': { createPortal: node => node },
-    '@deepseek-ai/dsh-client-ui-primitives/client': { useModalLayer: modal },
+    '@deepseek-ai/dsh-client-ui-primitives/client': { useModalLayer: modal, ConnectionIndicator: 'ConnectionIndicator' },
     '@deepseek-ai/dsh-client-ui-slots/client': {},
     '@deepseek-ai/dsh-client-store': {
       defineStore: () => ({ create: () => ({ actions: { open() {} } }) }),
@@ -93,6 +93,20 @@ async function settingsShell() {
 }
 
 describe('settings public shell navigation', () => {
+  it.each([true, false])('renders launcher actions once beside the official indicators (wide=%s)', async wide => {
+    const shell = await settingsShell()
+    const renderSlot = vi.fn((name, owner) => ({ type: name, props: owner }))
+    const tree = shell.render({ wide, renderSlot })
+    const row = flatten(tree).find(node => Array.isArray(node.props.children)
+      && node.props.children.some(child => child?.type === 'settings.launcher'))
+    expect(row.props.children.map(child => child.type.name ?? child.type)).toEqual([
+      'settings.launcher', 'ConnectionIndicator', 'DesktopUpdateIndicator', 'settings.launcher.action'
+    ])
+    expect(renderSlot.mock.calls.filter(([name]) => name === 'settings.launcher.action')).toEqual([
+      ['settings.launcher.action', { wide }]
+    ])
+  })
+
   it('opens only a registered section through the launcher callback and preserves ordinary open', async () => {
     const shell = await settingsShell()
     shell.render()
