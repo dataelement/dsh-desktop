@@ -1,4 +1,4 @@
-import { buildSafeModeViewModel, type SafeModeLocale } from '../safe-mode'
+import { buildSafeModeViewModel, type SafeModeLocale, type SafeModeProfileReport } from '../safe-mode'
 import type { PluginHealthReport } from '../recovery/plugin-market-check'
 import type { PluginRemovalBackup } from '../profile/plugin-removal'
 import {
@@ -7,7 +7,7 @@ import {
   listDisabledProfilePlugins
 } from '../profile/plugin-disable'
 import { listInstalledProfilePlugins } from '../recovery/plugin-recovery'
-import { readSafeModeManagerAction, safeModePageUrl } from './safe-mode-page'
+import { isSafeModeMaintenanceProfileName, readSafeModeManagerAction, safeModePageUrl } from './safe-mode-page'
 
 export interface SafeModeManagerOptions {
   dshHome: string
@@ -21,6 +21,8 @@ export interface SafeModeManagerOptions {
   exitSafeMode: () => void
   /** Opens a repair session on the running Host. Absent callers keep the old notice. */
   openAgent?: (prompt: string | undefined) => Promise<{ ok: boolean; error?: string }>
+  loadProfiles?: () => Promise<readonly SafeModeProfileReport[]>
+  repairProfiles?: (profiles: readonly string[] | 'all') => Promise<{ ok: boolean; notice: string }>
   loadBackups?: () => Promise<readonly PluginRemovalBackup[]>
   loadHealthReports?: () => Promise<readonly PluginHealthReport[]>
   upgradePlugins?: (plugins: readonly string[]) => Promise<{ ok: boolean; notice: string }>
@@ -48,6 +50,20 @@ export async function runSafeModeManager(options: SafeModeManagerOptions): Promi
     const disabled = await listDisabledProfilePlugins(options.dshHome, plugins, options.profile)
     const backups = await options.loadBackups?.().catch(() => []) ?? []
     const healthReports = await options.loadHealthReports?.().catch(() => []) ?? []
+    let profiles: readonly SafeModeProfileReport[] = []
+    let profilesLoaded = false
+    if (options.loadProfiles !== undefined) {
+      try {
+        const loaded = await options.loadProfiles()
+        profiles = loaded.filter(report => isSafeModeMaintenanceProfileName(report.name))
+        profilesLoaded = true
+      } catch (error: unknown) {
+        const detail = error instanceof Error ? error.message : String(error)
+        notice = options.locale === 'zh' ? '检查 Profile 失败：' + detail : 'Profile inspection failed: ' + detail
+        noticeTone = 'error'
+      }
+    }
+    if (options.isQuitting()) return
     const model = buildSafeModeViewModel({
       locale: options.locale,
       productName: options.productName,
@@ -55,6 +71,9 @@ export async function runSafeModeManager(options: SafeModeManagerOptions): Promi
       disabledPlugins: disabled,
       backups,
       healthReports,
+      profileMaintenance: options.loadProfiles !== undefined || options.repairProfiles !== undefined
+        ? { reports: profiles, canInspect: options.loadProfiles !== undefined, canRepair: profilesLoaded && options.repairProfiles !== undefined }
+        : undefined,
       notice,
       noticeTone
     })
@@ -77,6 +96,32 @@ export async function runSafeModeManager(options: SafeModeManagerOptions): Promi
     if (action.type === 'restart') {
       options.exitSafeMode()
       return
+    }
+    if (action.type === 'profiles-inspect') {
+      if (options.loadProfiles === undefined) {
+        notice = options.locale === 'zh' ? '这个操作还不可用。' : 'That action is not available.'
+        noticeTone = 'error'
+      }
+      continue
+    }
+    if (action.type === 'profiles-repair') {
+      const known = new Set(profiles.filter(report => report.repairable !== false).map(report => report.name))
+      if (!profilesLoaded || options.repairProfiles === undefined ||
+        (action.profiles !== 'all' && action.profiles.some(name => !known.has(name)))) {
+        notice = options.locale === 'zh' ? '请选择已检查的普通 Profile。' : 'Select an inspected normal Profile.'
+        noticeTone = 'error'
+        continue
+      }
+      try {
+        const result = await options.repairProfiles(action.profiles)
+        notice = result.notice
+        noticeTone = result.ok ? 'success' : 'error'
+      } catch (error: unknown) {
+        const detail = error instanceof Error ? error.message : String(error)
+        notice = options.locale === 'zh' ? '修复 Profile 失败：' + detail : 'Profile repair failed: ' + detail
+        noticeTone = 'error'
+      }
+      continue
     }
     if (action.type === 'agent') {
       if (options.openAgent === undefined) {
