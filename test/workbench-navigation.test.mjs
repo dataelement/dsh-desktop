@@ -262,7 +262,7 @@ describe('native Workspace navigation with workbench routing', () => {
   it('removes workspace folders that have no sessions in the active scope', () => {
     expect(source).toContain('sessionIds: workspace.sessionIds.filter(isSessionVisible)')
     expect(source).toContain('.filter((workspace) => workspace.sessionIds.length > 0)')
-    expect(source).toContain('if (g.sessions.length === 0) continue;')
+    expect(source).toContain('if (g.sessions.length === 0 && !workspaces.some(workspace => workspace.workspaceId === g.workspaceId && workspace.sessionIds.some(id => { const session = list.byId[id]; return session !== void 0 && session.blank === true && !archived.has(id) && session.origin !== `subagent` && session.origin !== `side` }))) continue;')
   })
 
   it('registers one reactive sidebar session filter and restores all sessions on release', () => {
