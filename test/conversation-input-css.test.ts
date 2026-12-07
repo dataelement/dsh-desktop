@@ -27,7 +27,9 @@ describe('packaged conversation input CSS', () => {
     style.textContent = stylesheet.text({})
     document.head.appendChild(style)
     expect(styles).toHaveLength(1)
-    expect(styles[0]?.textContent).toContain('.uV2eYG_promptRow>.uV2eYG_accessory:has(>[data-slot]:only-child:empty){display:none}')
+    // Slot outlets keep an empty data-slot-item wrapper, so :empty never matches
+    // and the accessory's 12px padding keeps pushing the draft past the image.
+    expect(styles[0]?.textContent).toContain('.uV2eYG_promptRow>.uV2eYG_accessory:has([data-slot]):not(:has([data-slot-item]:not(:empty))){display:none}')
     expect(styles[0]?.textContent).toContain('.uV2eYG_input{padding-left:12px}')
     expect(styles[0]?.textContent).toContain('.uV2eYG_placeholder{left:12px}')
   })
