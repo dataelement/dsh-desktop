@@ -729,7 +729,8 @@ async function main(): Promise<void> {
     window.focus()
   }
   const refreshWindowsTray = (): void => {
-    if (process.platform !== 'win32') return
+    // Windows and Linux hide the window to the tray; macOS uses its own app lifecycle.
+    if (process.platform !== 'win32' && process.platform !== 'linux') return
     const icon = packagedPagePath(app.isPackaged ? 'icon.png' : 'app-icon.png')
     if (!existsSync(icon)) return
     if (windowsTray === undefined || windowsTray.isDestroyed()) {
@@ -748,6 +749,7 @@ async function main(): Promise<void> {
   attachBackgroundClose(window, {
     platform: process.platform,
     quitting: () => quitting || stability.isQuitting(),
+    hasTrayIcon: () => windowsTray !== undefined && !windowsTray.isDestroyed(),
     onClose: () => { flushOnClose() },
     onHidden: refreshWindowsTray
   })
