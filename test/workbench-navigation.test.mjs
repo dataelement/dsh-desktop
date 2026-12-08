@@ -703,4 +703,38 @@ describe('native Workspace navigation with workbench routing', () => {
     expect(uiWorkspace.selection.getSnapshot()).toEqual({})
     expect(uiWorkspace.ctx.layout.selectPanel).toHaveBeenLastCalledWith('desktop-workbenches')
   })
+
+  it('keeps archive-all on the workspace row menu', () => {
+    expect(source).toContain('id:`workspace.archiveAllSessions`')
+    expect(source).toContain('target:`workspace`,order:250')
+    expect(source).toContain('归档所有会话')
+    expect(source).toContain('toast.workspaceSessionsArchived.one')
+  })
+
+  it('clears the open session when archiving its workspace includes that session', async () => {
+    const { service: uiWorkspace, sessionState } = fixture()
+    const current = 'open'
+    sessionState.ids.push(current)
+    sessionState.byId[current] = { id: current, sessionId: current, cwd: '/project' }
+    uiWorkspace.openSession(current)
+    uiWorkspace.workspaces.archiveAllSessions = vi.fn(async () => [current, 'other'])
+
+    await expect(uiWorkspace.archiveAllSessions('project')).resolves.toEqual([current, 'other'])
+
+    expect(uiWorkspace.workspaces.archiveAllSessions).toHaveBeenCalledWith('project')
+    expect(mainViewOf(sessionState)).toBeUndefined()
+  })
+
+  it('keeps the open session when workspace archive does not include it', async () => {
+    const { service: uiWorkspace, sessionState } = fixture()
+    const current = 'kept'
+    sessionState.ids.push(current)
+    sessionState.byId[current] = { id: current, sessionId: current, cwd: '/project' }
+    uiWorkspace.openSession(current)
+    uiWorkspace.workspaces.archiveAllSessions = vi.fn(async () => ['other'])
+
+    await expect(uiWorkspace.archiveAllSessions('project')).resolves.toEqual(['other'])
+
+    expect(mainViewOf(sessionState)).toBe(current)
+  })
 })

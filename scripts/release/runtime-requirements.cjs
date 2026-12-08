@@ -104,11 +104,10 @@ function runtimeRequirements(projectDir, platform, arch) {
     files.push({ path: 'app.asar/node_modules/' + name + '/' + directory + 'current.json', sha256: createHash('sha256').update(currentBytes).digest('hex') })
     native(name, directory + current.bundle + '/DSH Computer Use.app/Contents/MacOS/dsh-cua-native', true)
   } else if (platform === 'win32') {
-    // Self-contained CUA needs its managed entry, runtime, license and build evidence beside the exe.
-    for (const file of ['dsh-cua-windows.exe', 'dsh-cua-windows.dll', 'dsh-cua-windows.deps.json',
-      'dsh-cua-windows.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll',
-      'LICENSE.deepseek.txt', 'desktop-cua-build.json']) {
-      native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/' + file)
+    // The published helper is framework-dependent. The gate names its executable, protocol, config and sidecars.
+    const { officialWindowsPayloadFiles } = require('../cua-windows/official-payload.cjs')
+    for (const file of officialWindowsPayloadFiles) {
+      native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/' + file, file.endsWith('.exe'))
     }
   }
   // pnpm's published distribution intentionally contains these npm aliases.

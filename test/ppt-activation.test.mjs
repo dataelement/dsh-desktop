@@ -7,7 +7,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { detachedSession } from './helpers/detached-session.mjs'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { SkillRegistry, isModelInvocable, isUserInvocable } from '@deepseek-ai/dsh-skill'
 import { apply as registerSkillTools } from '@deepseek-ai/dsh-tool-skill'
@@ -68,7 +70,7 @@ async function fixture(existingRoot) {
   cleanups.push(() => plugin.dispose())
 
   async function agent({ id = randomUUID(), seed, complete = false } = {}) {
-    const instance = { id, session: Session.create(SessionId(id), seed) }
+    const instance = { id, session: detachedSession(SessionId(id), seed) }
     const scope = createScope(ctx, instance)
     instance.ctx = scope.ctx
     cleanups.push(() => scope.dispose())

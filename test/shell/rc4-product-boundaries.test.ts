@@ -68,7 +68,9 @@ describe('optional-capability product boundaries', () => {
       'dsh-cua-macos/native/bin/darwin-x64/generation/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
       'dsh-cua-macos/native/bin/darwin-x64/generation/DSH Computer Use.app/Contents/_CodeSignature/CodeResources',
       'dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.exe',
-      'dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.runtimeconfig.json'
+      'dsh-cua-windows/native/bin/win-x64/CuaProtocol.dll',
+      'dsh-cua-windows/native/bin/win-x64/cua-helper.json',
+      'dsh-cua-windows/native/bin/win-x64/zh-Hans/System.CommandLine.resources.dll'
     ]) expect(covered('node_modules/@deepseek-ai/' + file), file).toBe(true)
   })
 
@@ -97,11 +99,11 @@ describe('optional-capability product boundaries', () => {
   it.runIf(process.platform === 'win32')('ships the actual Windows helper selected by the installed provider', async () => {
     // This target-native check deliberately fails if the upstream optional package
     // omits native/bin, even when the unpack glob itself is correct.
-    const { verifyPayload } = await import('../../scripts/cua-windows/payload.mjs')
+    const { officialWindowsPayloadFiles } = require('../../scripts/cua-windows/official-payload.cjs') as { officialWindowsPayloadFiles: string[] }
     const directory = join(root, 'node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-' + process.arch)
     await access(join(directory, 'dsh-cua-windows.exe'), constants.X_OK)
-    // A lone exe cannot prove the self-contained runtime or same-version source.
-    await verifyPayload(directory)
+    for (const file of officialWindowsPayloadFiles) await access(join(directory, file))
+    await access(join(root, 'node_modules/@deepseek-ai/dsh-cua-windows/LICENSE'))
   })
 
   it('keeps application updates on the product feed and out of the official update modules', async () => {

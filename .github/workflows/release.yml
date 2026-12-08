@@ -412,15 +412,6 @@ jobs:
           path: ${{ runner.temp }}/npm-timings/*-timing.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Install pinned Windows CUA build SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.404
-      - name: Prepare same-version Windows CUA native payload
-        shell: pwsh
-        run: |
-          node scripts/cua-windows/prepare.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Cache generated Office and PPT assets
         uses: actions/cache@v4
         with:

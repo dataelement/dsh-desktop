@@ -7,12 +7,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolRuntime, defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { SessionStore } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { detachedSession } from './helpers/detached-session.mjs'
 import { createDocxWorkflow, docxWorkerArgv, docxWorkerEnvironment, docxWorkerPython, docxWriteTool, registerDocxDelivery } from '../packages/dsh-desktop-office/lib/docx-workflow.js'
 const cleanups = []
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn() })
@@ -51,7 +52,7 @@ async function fixture(templateId = 'government-notice') {
   const profile = await readFile(join(sourceRoot, 'generation.json')).catch(error => { if (error.code === 'ENOENT') return null; throw error })
   const item = { id: 'notice', mode: 'word', revision: 'a'.repeat(24), sampleFile: 'example.docx', files: { 'example.docx': sha(source), ...(profile ? { 'generation.json': sha(profile) } : {}) } }
   const library = { entry: () => item, asset: async (_id, file) => file === 'example.docx' ? source : profile }
-  const id = SessionId(randomUUID()); const agent = { id, session: Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(), isSeeded: false, cwd: workspace }) }
+  const id = SessionId(randomUUID()); const agent = { id, session: detachedSession(id, undefined, { cwd: workspace }) }
   let mode = 'workspace-write', selection = { documentMode: 'word', selectedDocumentTemplate: { id: item.id, mode: 'word', revision: item.revision } }
   const modes = { state: async () => selection, record: vi.fn(async () => true) }
   let currentDirectory = workspace

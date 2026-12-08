@@ -26,7 +26,7 @@ describe('optional product content slots', () => {
     const { AppFrame } = await components('dsh-client-ui-layout', ['AppFrame', 'MainPanel', 'CenterColumn', 'RightbarColumn', 'DragHandle', 'DocumentTitle', 'computeColumns', 'clampWidth', 'inertProps'])
     const calls = []
     let wrapperProps
-    const frame = AppFrame({ useStore: selector => selector({ layoutInfo: { viewportWidth: 1400, sidebar: 280, rightbar: 400, rightbarTrack: true, rightbarShown: true } }), useFoldedLandscape: selector => selector(false), useSessions: selector => selector({ byId: {} }), usePanelInfo: selector => selector({ activePanelId: null }), actions: {}, t: key => key,
+    const frame = AppFrame({ useStore: selector => selector({ layoutInfo: { viewportWidth: 1400, sidebar: 280, rightbar: 400, rightbarTrack: true, rightbarShown: true } }), useFoldedLandscape: selector => selector(false), useSidebarOccupied: selector => selector(true), useSessions: selector => selector({ byId: {} }), usePanelInfo: selector => selector({ activePanelId: null }), actions: {}, t: key => key,
       renderSlot(name, props, options) {
         calls.push(name)
         if (name === 'main') return jsx('main-sentinel', {})
