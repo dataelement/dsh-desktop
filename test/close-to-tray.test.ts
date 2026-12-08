@@ -10,7 +10,12 @@ describe('shouldKeepRunningInBackground', () => {
     expect(shouldKeepRunningInBackground(platform, true)).toBe(false)
   })
 
-  it('does not change native linux close behavior', () => {
-    expect(shouldKeepRunningInBackground('linux', false)).toBe(false)
+  it('keeps linux running only while a tray icon is available', () => {
+    expect(shouldKeepRunningInBackground('linux', false, true)).toBe(true)
+    expect(shouldKeepRunningInBackground('linux', false, false)).toBe(false)
+  })
+
+  it('allows an explicit linux quit to close the window', () => {
+    expect(shouldKeepRunningInBackground('linux', true, true)).toBe(false)
   })
 })
