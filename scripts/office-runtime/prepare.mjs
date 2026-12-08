@@ -2,8 +2,8 @@
  * Lock provenance and deployment contract: docs/office-runtime.md.
  */
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync } from 'fflate'
 import { x as extractTar } from 'tar'
@@ -113,6 +113,33 @@ async function stripUnusedPythonPayload(dependencies, pythonLib, sitePackages) {
   }
 }
 
+/** The Linux Python payload ships ncurses terminfo entries and interpreter aliases as
+ * relative symlinks, while the packaged runtime manifest (scripts/release/runtime-manifest.cjs)
+ * records regular files only. Materialize every in-payload link as a copy of its target;
+ * a link that resolves outside the payload is an error instead of silently dropped. */
+export async function materializePythonLinks(root) {
+  const physicalRoot = await realpath(root)
+  const links = []
+  const visit = async directory => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const child = join(directory, entry.name)
+      if (entry.isDirectory()) await visit(child)
+      else if (entry.isSymbolicLink()) links.push(child)
+    }
+  }
+  await visit(physicalRoot)
+  for (const link of links) {
+    const target = await realpath(link)
+    const targetRelative = relative(physicalRoot, target)
+    if (targetRelative.startsWith('..') || isAbsolute(targetRelative)) {
+      throw new Error(`Office runtime symlink escapes the payload: ${relative(physicalRoot, link)}`)
+    }
+    const { mode } = await stat(target)
+    await rm(link)
+    await writeFile(link, await readFile(target), { mode })
+  }
+}
+
 /** Always assemble this build's payload. Keep only verified downloads as cache. */
 export async function prepareOfficeRuntime({ target = officeTarget(), output = join(project, '.build/office-runtime'), cache = join(project, '.build/office-downloads') } = {}) {
   const artifact = lock.targets[target]
@@ -136,6 +163,8 @@ export async function prepareOfficeRuntime({ target = officeTarget(), output = j
       await unpackWheel(await downloadAsset(wheel.url, wheel.sha256, cache), sitePackages)
     }
     await stripUnusedPythonPayload(dependencies, pythonLib, sitePackages)
+    // The Linux payload's terminfo aliases are not part of runtime-requirements' allowlist.
+    if (target.startsWith('linux-')) await materializePythonLinks(join(dependencies, 'python'))
     const manifest = {
       desktopVersion: version,
       ...officeRuntimeIdentity(target),
