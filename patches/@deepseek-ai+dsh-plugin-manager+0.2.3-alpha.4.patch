@@ -1,7 +1,8 @@
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
+index c69c869..d8ea7aa 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,7 @@ import semver from "semver";
  import { Remote, RemoteError, TypertRemoteService, remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";
  import { DetailFailure, NPM_FILE_SOURCES, detailImage, detailImageResponse, languageChain, localFiles, npmFileSourceOrder, npmFiles, readPackageDocument } from "@deepseek-ai/dsh-plugin-detail";
  import { MAX_TIMER_DELAY_MS } from "@deepseek-ai/dsh-timeout";
@@ -10,7 +11,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  import { pluginEntryId, readPluginInventory } from "@deepseek-ai/dsh-host-plugin-inventory";
  import { OFFICIAL_ON_DEMAND_CATALOG, OPTIONAL_BUNDLES, PROTECTED_PLUGINS } from "@deepseek-ai/dsh-official-bundles";
  import { once } from "node:events";
-@@ -735,6 +735,13 @@
+@@ -735,6 +735,13 @@ async function runProfilePnpm(context, args, options) {
  			};
  		};
  		const preflight = [];
@@ -24,7 +25,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		const exemptions = readProfileVersionExemptions(dir);
  		const registryFlags = args.filter((argument) => argument.startsWith("--registry="));
  		for (const raw of namedSpecs(args)) try {
-@@ -742,8 +749,7 @@
+@@ -742,8 +749,7 @@ async function runProfilePnpm(context, args, options) {
  			if (manifest === void 0) continue;
  			const issue = evaluatePluginCompatibility(manifest, exemptions);
  			if (issue !== void 0 && !issue.exempted) {
@@ -34,7 +35,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  			}
  		} catch (error) {
  			continue;
-@@ -874,8 +880,7 @@
+@@ -874,8 +880,7 @@ async function runProfilePnpm(context, args, options) {
  						for (const candidate of [manifest, ...bundleComponentManifests(manifest, packageDir, context.installAnchor)]) {
  							const issue = evaluatePluginCompatibility(candidate, readProfileVersionExemptions(dir));
  							if (issue !== void 0 && !issue.exempted) {
@@ -44,7 +45,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  							}
  						}
  					} catch (error) {
-@@ -956,11 +961,13 @@
+@@ -956,11 +961,13 @@ async function runProfilePnpm(context, args, options) {
  * @returns The registry URL as pnpm printed it, or null when pnpm did not answer with one.
  */
  async function readProfileRegistry(dir, options) {
@@ -59,7 +60,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  	], {
  		cwd: dir,
  		env: {
-@@ -2281,6 +2288,40 @@
+@@ -2281,6 +2288,40 @@ let PluginManager = (() => {
  		* URLs against its default registry unless they belong to a named registry, so a later removal names it again.
  		*/
  		installedFrom = /* @__PURE__ */ new Map();
@@ -100,7 +101,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		ownerEntryId;
  		packageOperations = /* @__PURE__ */ new Set();
  		profile;
-@@ -2331,8 +2372,14 @@
+@@ -2338,8 +2379,14 @@ let PluginManager = (() => {
  				this.abort.abort();
  				await Promise.allSettled([...this.packageOperations]);
  			}, "plugin-manager: package cancellation");
@@ -113,10 +114,10 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
 +					const selected = new Set(names);
 +					return (await this.listBundles()).filter((bundle) => selected.has(bundle.name));
 +				},
- 				readInventory: () => readPluginInventory(ctx),
+ 				readInventory: () => readPluginInventory(ctx, (specifier, parentURL) => this.metaOf(specifier, parentURL)),
  				bundleDir: (name) => resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir),
  				profile: this.profile
-@@ -2448,8 +2495,18 @@
+@@ -2455,8 +2502,18 @@ let PluginManager = (() => {
  		* @throws {PluginManagerError} `PLUGIN_MANAGER_PROFILE_READ_FAILED` to in-process callers when a profile or
  		*   installation manifest cannot be read; Remote callers receive `gateway/internal`.
  		*/
@@ -137,7 +138,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		}
  		/** The `listBundles()` records, limited to `only` when given; each named record equals its full-listing record. */
  		listing(only) {
-@@ -2471,6 +2528,7 @@
+@@ -2498,6 +2555,7 @@ let PluginManager = (() => {
  			const selected = bundleSelection(manifest);
  			const recorded = manifest.dependencies ?? {};
  			const dependencies = Object.keys(recorded);
@@ -145,7 +146,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  			const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map((entry) => [entry.packageName, entry]));
  			const names = [...new Set([
  				...selected,
-@@ -2483,7 +2541,7 @@
+@@ -2510,7 +2568,7 @@ let PluginManager = (() => {
  			for (const name of names) {
  				const installed = dependencies.includes(name);
  				const optional = OPTIONAL_BUNDLES.includes(name);
@@ -154,7 +155,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  				const shipped = Object.hasOwn(installation.dependencies ?? {}, name);
  				const offered = catalog.get(name);
  				const official = optional || offered !== void 0;
-@@ -3154,8 +3212,11 @@
+@@ -3182,8 +3240,11 @@ let PluginManager = (() => {
  		* @returns Persisted and runtime outcomes.
  		*/
  		setBundleEnabled(name, enabled) {
@@ -167,7 +168,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  				Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map((row) => row.id)) : await this.reload());
  			}), {
  				stage: "enable",
-@@ -3178,7 +3239,14 @@
+@@ -3206,7 +3267,14 @@ let PluginManager = (() => {
  		* @returns Package-manager diagnostics, the registries asked, and the observed activation outcome.
  		*/
  		installBundle(spec, options) {
@@ -182,7 +183,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  			const control = {
  				abort: new AbortController(),
  				phase: "installing",
-@@ -3194,24 +3262,66 @@
+@@ -3222,24 +3290,66 @@ let PluginManager = (() => {
  				});
  			};
  			const result = this.change(async (result) => {
@@ -254,7 +255,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  						timeoutMs: this.githubConnectionTimeoutMs,
  						outputBytes: this.outputBytes,
  						signal,
-@@ -3240,7 +3350,7 @@
+@@ -3268,7 +3378,7 @@ let PluginManager = (() => {
  						});
  						throw new Error(connectionFailure.output);
  					}
@@ -263,7 +264,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  						timeoutMs: this.gitTransportTimeoutMs,
  						signal,
  						...env
-@@ -3254,8 +3364,6 @@
+@@ -3282,8 +3392,6 @@ let PluginManager = (() => {
  					}
  					if (stopped()) throw new InstallCancelledError();
  					const plan = registryPlan(options?.registry, await this.registries());
@@ -272,7 +273,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  					for (const [index, registry] of plan.entries()) {
  						if (index > 0) await this.restoreFiles(files);
  						if (stopped()) throw new InstallCancelledError();
-@@ -3287,10 +3395,17 @@
+@@ -3315,10 +3423,17 @@ let PluginManager = (() => {
  					}
  					/* v8 ignore next -- the plan is never empty, so a run always settled */
  					if (run === void 0) throw new Error("no registry was asked");
@@ -291,7 +292,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  							result.pendingBuilds = await recordPendingBuilds(this.profile.dir, run.output);
  						} catch (error) {
  							this.ownerContext.logger.warn("Could not read pending build approvals after pnpm failed", error);
-@@ -3298,55 +3413,102 @@
+@@ -3326,55 +3441,102 @@ let PluginManager = (() => {
  						throw new Error(run.output);
  					}
  					const after = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
@@ -416,7 +417,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		}
  		/** Stop an installation this manager owns and wait until its files are back.
  		* @param requestId The id the installation was started with.
-@@ -3372,26 +3534,30 @@
+@@ -3400,26 +3562,30 @@ let PluginManager = (() => {
  		* @returns Removal diagnostics and the remaining profile state.
  		*/
  		removeBundle(name) {
@@ -453,7 +454,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  				this.installedFrom.delete(name);
  				Object.assign(result, await this.configure(() => this.publishAndReload()));
  			}, {
-@@ -3437,6 +3603,46 @@
+@@ -3464,6 +3630,46 @@ let PluginManager = (() => {
  				overrides: [...new Set(patches.flatMap((item) => item.insert === void 0 && typeof item.id === "string" && !declared.has(item.id) ? [item.id] : []))]
  			};
  		}
@@ -500,7 +501,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		/** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
  		async runPnpm(args, signal, requestId, expected) {
  			const jobId = randomUUID();
-@@ -3515,22 +3721,23 @@
+@@ -3542,22 +3748,23 @@ let PluginManager = (() => {
  			for (const [path, content] of files) if (content === void 0) await rm(path, { force: true });
  			else await writeFileAtomic(path, content, { mode: 384 });
  		}
@@ -528,7 +529,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  			const bundles = enabled ? [...previous, ...previous.includes(name) ? [] : [name]] : previous.filter((item) => item !== name);
  			if (JSON.stringify(previous) === JSON.stringify(bundles)) return;
  			manifest.dsh = {
-@@ -3543,10 +3750,10 @@
+@@ -3570,10 +3777,10 @@ let PluginManager = (() => {
  			await saveManifest(this.profile.dir, manifest);
  			if (enabled) this.protectsManager(name);
  		}
@@ -542,7 +543,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		}
  		protectsManager(name) {
  			if (this.managementBundles.has(name)) return true;
-@@ -3609,6 +3816,7 @@
+@@ -3636,6 +3843,7 @@ let PluginManager = (() => {
  				restartReason: restart
  			};
  		}
@@ -550,7 +551,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
  		async change(operation, request, reason, identity) {
  			const id = randomUUID();
  			const target = identity === void 0 ? this.operationTarget(reason, request.target) : identity.target;
-@@ -3651,7 +3859,12 @@
+@@ -3678,7 +3886,12 @@ let PluginManager = (() => {
  						}
  					}
  					if (result.application !== "restart-required") delete result.restartReason;
@@ -561,13 +562,14 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_mo
 +						this.applicationResults ??= new Map();
 +						this.applicationResults.set(key, structuredClone(result));
 +					}
+ 					this.metas.clear();
  					this.ownerContext.emit("plugin-manager/changed", { reason });
  					return result;
- 				}, { waitMs: this.lockWaitMs });
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js
+index af20282..3ae533d 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js
-@@ -35,6 +35,10 @@
+@@ -35,6 +35,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$sche
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$schema$value ??= z.string())
  let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema$value ??= z.union([z.undefined(), z.object({
@@ -578,7 +580,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'enabled': z.boolean().optional(),
    'saveExact': z.boolean().optional().describe('Save the resolved dependency version without a range; applies to any bundle installation.'),
    'requestId': z.string().optional(),
-@@ -49,6 +53,7 @@
+@@ -49,6 +53,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema$va
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -586,7 +588,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -90,6 +95,7 @@
+@@ -90,6 +95,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema
  let _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value ??= z.array(z.object({
    'name': z.string(),
@@ -594,7 +596,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'official': z.boolean().describe('Project-maintained shipped optional bundle or on-demand catalog entry, independent of installation and selection.'),
    'availability': z.union([z.literal("profile"), z.literal("missing"), z.literal("installation")]).describe('Readable package location; on-demand catalog entries exclude undeclared transitive copies, and declared files may be missing.'),
    'installTarget': z.object({
-@@ -257,6 +263,7 @@
+@@ -257,6 +263,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$val
  const _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -602,7 +604,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -303,6 +310,7 @@
+@@ -303,6 +310,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -610,7 +612,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -349,6 +357,7 @@
+@@ -349,6 +357,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -618,7 +620,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -399,6 +408,7 @@
+@@ -399,6 +408,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$sch
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -626,7 +628,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -456,6 +466,7 @@
+@@ -456,6 +466,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'result': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -634,7 +636,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -497,6 +508,7 @@
+@@ -497,6 +508,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'restore': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -642,7 +644,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -542,6 +554,7 @@
+@@ -542,6 +554,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$v
  const _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$value ??= z.union([z.literal(null), z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -650,7 +652,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -592,6 +605,10 @@
+@@ -592,6 +605,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_stri
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema$value ??= z.string())
  let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value ??= z.union([z.undefined(), z.strictObject({
@@ -661,7 +663,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
    'enabled': z.boolean().optional(),
    'saveExact': z.boolean().optional().describe('Save the resolved dependency version without a range; applies to any bundle installation.'),
    'requestId': z.string().optional(),
-@@ -765,13 +782,13 @@
+@@ -765,13 +782,13 @@ const $remote = createTypertRemoteInfo({
              mode: 'strict',
              typeSymbol: '@deepseek-ai/dsh-plugin-manager/types#InstallBundleOptions',
              create: _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema,
@@ -678,9 +680,10 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/n
          },
        ],
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js
+index e12a428..8f6b793 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js
-@@ -35,6 +35,10 @@
+@@ -35,6 +35,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$sche
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$schema$value ??= z.string())
  let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema$value ??= z.union([z.undefined(), z.object({
@@ -691,7 +694,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'enabled': z.boolean().optional(),
    'saveExact': z.boolean().optional().describe('Save the resolved dependency version without a range; applies to any bundle installation.'),
    'requestId': z.string().optional(),
-@@ -49,6 +53,8 @@
+@@ -49,6 +53,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema$va
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -700,7 +703,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -90,6 +96,7 @@
+@@ -90,6 +96,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_result$schema
  let _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value ??= z.array(z.object({
    'name': z.string(),
@@ -708,7 +711,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'official': z.boolean().describe('Project-maintained shipped optional bundle or on-demand catalog entry, independent of installation and selection.'),
    'availability': z.union([z.literal("profile"), z.literal("missing"), z.literal("installation")]).describe('Readable package location; on-demand catalog entries exclude undeclared transitive copies, and declared files may be missing.'),
    'installTarget': z.object({
-@@ -257,6 +264,8 @@
+@@ -257,6 +264,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$val
  const _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -717,7 +720,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -303,6 +312,8 @@
+@@ -303,6 +312,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -726,7 +729,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -349,6 +360,8 @@
+@@ -349,6 +360,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -735,7 +738,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -399,6 +412,8 @@
+@@ -399,6 +412,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$sch
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -744,7 +747,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -456,6 +471,8 @@
+@@ -456,6 +471,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'result': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -753,7 +756,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -497,6 +514,8 @@
+@@ -497,6 +514,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'restore': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -762,7 +765,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -542,6 +561,8 @@
+@@ -542,6 +561,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$v
  const _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$value ??= z.union([z.literal(null), z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -771,7 +774,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -592,6 +613,10 @@
+@@ -592,6 +613,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_stri
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema$value ??= z.string())
  let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value ??= z.union([z.undefined(), z.strictObject({
@@ -782,7 +785,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-clie
    'enabled': z.boolean().optional(),
    'saveExact': z.boolean().optional().describe('Save the resolved dependency version without a range; applies to any bundle installation.'),
    'requestId': z.string().optional(),
-@@ -765,13 +790,13 @@
+@@ -765,13 +790,13 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
              mode: 'strict',
              typeSymbol: '@deepseek-ai/dsh-plugin-manager/types#InstallBundleOptions',
              create: _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema,
