@@ -34,8 +34,8 @@ describe('Windows subprocess console inheritance', () => {
     vi.restoreAllMocks()
   })
 
-  it('forwards the console preload to both Electron hops without rewriting it', () => {
-    process.env[marker] = '1'
+  it('forwards the console preload to both Electron hops even when allocation failed', () => {
+    delete process.env[marker]
     vi.spyOn(process, 'versions', 'get').mockReturnValue({ ...process.versions, electron: '44.7.0' })
     const preload = 'file:///C:/Program%20Files/DSH/%E4%B8%AD%E6%96%87/windows-hide-console-import.mjs'
     vi.spyOn(process, 'execArgv', 'get').mockReturnValue(['--import', preload])

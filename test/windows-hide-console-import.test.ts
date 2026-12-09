@@ -6,129 +6,101 @@ import {
   HIDDEN_CONSOLE_ENV
 } from '../build/windows-hide-console-import.mjs'
 
-interface NativeCall {
-  library: string
-  name: string
-  args: unknown[]
-}
+const STD_HANDLES = [0xFFFFFFF6, 0xFFFFFFF5, 0xFFFFFFF4]
 
-type NativeResult = boolean | number | null
-
-const STD_INPUT_HANDLE = 0xFFFFFFF6
-const STD_OUTPUT_HANDLE = 0xFFFFFFF5
-const STD_ERROR_HANDLE = 0xFFFFFFF4
-
-function fakeLoad(handlers: Record<string, NativeResult | ((call: number) => NativeResult)>, calls: NativeCall[]) {
-  return (library: string) => ({
-    func(name: string) {
-      return (...args: unknown[]) => {
-        calls.push({ library, name, args })
-        const handler = handlers[name]
-        const call = calls.filter(entry => entry.name === name).length
-        if (typeof handler === 'function') return handler(call)
-        if (handler === undefined) return true
-        return handler
+function nativeConsole({ hr = 0, result = 1, restoreFails = false, missing = false } = {}) {
+  const originals = [410, 420, 430]
+  const handles = [...originals]
+  const calls: string[] = []
+  let creationOptions: number[] | undefined
+  let detached = false
+  return {
+    originals, handles, calls,
+    get creationOptions() { return creationOptions },
+    get detached() { return detached },
+    load(library: string) {
+      expect(library).toBe('kernel32.dll')
+      const methods = {
+        GetStdHandle: (id: number) => handles[STD_HANDLES.indexOf(id)],
+        SetStdHandle(id: number, handle: number) {
+          if (restoreFails && !detached && id === STD_HANDLES[1]) return 0
+          handles[STD_HANDLES.indexOf(id)] = handle
+          return 1
+        },
+        FreeConsole() {
+          detached = true
+          handles.fill(0)
+          return 1
+        },
+        AllocConsoleWithOptions(options: Buffer, output: Buffer) {
+          creationOptions = [options.readInt32LE(0), options.readInt32LE(4), options.readUInt16LE(8)]
+          handles.fill(900)
+          output.writeInt32LE(result)
+          return hr
+        }
+      }
+      return {
+        func(name: keyof typeof methods) {
+          if (missing && name === 'AllocConsoleWithOptions') throw new Error('missing AllocConsoleWithOptions')
+          const method = methods[name]
+          if (!method) throw new Error(`unexpected native operation ${name}`)
+          return new Proxy(method, { apply(target, receiver, args) {
+            calls.push(name)
+            return Reflect.apply(target, receiver, args)
+          } })
+        }
       }
     }
-  })
-}
-
-function names(calls: NativeCall[]) {
-  return calls.map(call => `${call.library}:${call.name}`)
+  }
 }
 
 describe('windows hidden console bootstrap', () => {
-  it('allocates a hidden console and puts the original standard handles back', () => {
-    const calls: NativeCall[] = []
+  it('creates a console without a window and restores all original standard handles', () => {
+    const native = nativeConsole()
     const env: NodeJS.ProcessEnv = {}
-    expect(attachHiddenConsole({ load: fakeLoad({ AllocConsole: true, GetConsoleWindow: 7 }, calls), env, platform: 'win32' })).toBe(true)
+    expect(attachHiddenConsole({ load: native.load, env, platform: 'win32' })).toBe(true)
+    expect(native.creationOptions).toEqual([2, 0, 0])
+    expect(native.handles).toEqual(native.originals)
+    expect(native.detached).toBe(false)
     expect(env[HIDDEN_CONSOLE_ENV]).toBe('1')
-    expect(names(calls)).toEqual([
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:AllocConsole',
-      'kernel32.dll:GetConsoleWindow',
-      'user32.dll:ShowWindow',
-      'kernel32.dll:SetStdHandle',
-      'kernel32.dll:SetStdHandle',
-      'kernel32.dll:SetStdHandle'
-    ])
-    expect(calls[0]?.args).toEqual([STD_INPUT_HANDLE])
-    expect(calls[1]?.args).toEqual([STD_OUTPUT_HANDLE])
-    expect(calls[2]?.args).toEqual([STD_ERROR_HANDLE])
-    expect(calls[5]?.args).toEqual([7, 0])
-    expect(calls[6]?.args).toEqual([STD_INPUT_HANDLE, true])
-    expect(calls[7]?.args).toEqual([STD_OUTPUT_HANDLE, true])
-    expect(calls[8]?.args).toEqual([STD_ERROR_HANDLE, true])
-    expect(calls.some(call => call.name === 'AttachConsole')).toBe(false)
   })
 
-  it('skips ShowWindow when the new console has no window', () => {
-    const calls: NativeCall[] = []
-    const env: NodeJS.ProcessEnv = {}
-    expect(attachHiddenConsole({
-      load: fakeLoad({ AllocConsole: true, GetConsoleWindow: null }, calls),
-      env,
-      platform: 'win32'
-    })).toBe(true)
-    expect(env[HIDDEN_CONSOLE_ENV]).toBe('1')
-    expect(names(calls)).toEqual([
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:AllocConsole',
-      'kernel32.dll:GetConsoleWindow',
-      'kernel32.dll:SetStdHandle',
-      'kernel32.dll:SetStdHandle',
-      'kernel32.dll:SetStdHandle'
-    ])
+  it('does not claim or detach an existing console', () => {
+    const native = nativeConsole({ result: 2 })
+    const env = { [HIDDEN_CONSOLE_ENV]: '1' }
+    expect(attachHiddenConsole({ load: native.load, env, platform: 'win32' })).toBe(false)
+    expect(native.handles).toEqual(native.originals)
+    expect(native.detached).toBe(false)
+    expect(env[HIDDEN_CONSOLE_ENV]).toBeUndefined()
   })
 
-  it('restores standard handles when AllocConsole fails', () => {
-    const calls: NativeCall[] = []
-    const env: NodeJS.ProcessEnv = {}
+  it.each([
+    { options: { hr: -2147024891 }, diagnostic: 'HRESULT 0x80070005' },
+    { options: { result: 0 }, diagnostic: 'Unexpected allocation result 0' },
+    { options: { missing: true }, diagnostic: 'missing AllocConsoleWithOptions' },
+    { options: { restoreFails: true }, diagnostic: 'SetStdHandle failed' }
+  ])('leaves the marker unset and preserves handles after $diagnostic', ({ options, diagnostic }) => {
+    const native = nativeConsole(options)
+    const env = { [HIDDEN_CONSOLE_ENV]: '1' }
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    expect(attachHiddenConsole({
-      load: fakeLoad({ AllocConsole: false }, calls),
-      env,
-      platform: 'win32'
-    })).toBe(false)
-    expect(env[HIDDEN_CONSOLE_ENV]).toBeUndefined()
-    expect(names(calls)).toEqual([
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:GetStdHandle',
-      'kernel32.dll:AllocConsole',
-      'kernel32.dll:SetStdHandle',
-      'kernel32.dll:SetStdHandle',
-      'kernel32.dll:SetStdHandle'
-    ])
-    expect(write).toHaveBeenCalledWith(expect.stringContaining('AllocConsole returned false'))
-    write.mockRestore()
+    try {
+      expect(attachHiddenConsole({ load: native.load, env, platform: 'win32' })).toBe(false)
+      expect(native.handles).toEqual(native.originals)
+      expect(native.detached).toBe(options.restoreFails === true)
+      if (options.missing) expect(native.calls).toEqual([])
+      expect(env[HIDDEN_CONSOLE_ENV]).toBeUndefined()
+      expect(write).toHaveBeenCalledWith(expect.stringContaining(diagnostic))
+    } finally {
+      write.mockRestore()
+    }
   })
 
-  it('swallows a loader failure', () => {
-    const env: NodeJS.ProcessEnv = {}
-    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    expect(attachHiddenConsole({
-      load: () => { throw new Error('koffi missing') },
-      env,
-      platform: 'win32'
-    })).toBe(false)
-    expect(env[HIDDEN_CONSOLE_ENV]).toBeUndefined()
-    expect(write).toHaveBeenCalledWith(expect.stringContaining('koffi missing'))
-    write.mockRestore()
-  })
-
-  it('does nothing off Windows', () => {
-    const env: NodeJS.ProcessEnv = {}
-    expect(attachHiddenConsole({
-      load: () => { throw new Error('should not load') },
-      env,
-      platform: 'darwin'
-    })).toBe(false)
-    expect(env[HIDDEN_CONSOLE_ENV]).toBeUndefined()
+  it('leaves the environment and native handles alone off Windows', () => {
+    const native = nativeConsole()
+    const env = { [HIDDEN_CONSOLE_ENV]: 'unchanged' }
+    expect(attachHiddenConsole({ load: native.load, env, platform: 'darwin' })).toBe(false)
+    expect(native.calls).toEqual([])
+    expect(env[HIDDEN_CONSOLE_ENV]).toBe('unchanged')
   })
 })
 
