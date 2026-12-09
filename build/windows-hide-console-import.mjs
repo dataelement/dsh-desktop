@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 /**
  * Set on the Host after a hidden console is attached. Job runner spawns read
@@ -79,6 +80,18 @@ export function enforceWindowsChildProcessHide(cp = childProcess, sync = syncBui
       return originalExecFile.call(this, file, args, applyWindowsHide(undefined), options)
     }
     return originalExecFile.call(this, file, args, applyWindowsHide(options), callback)
+  }
+
+  // Node's custom adapter preserves both output streams and the Promise's child handle.
+  const promiseExecFile = originalExecFile[promisify.custom]
+  if (promiseExecFile) {
+    Object.defineProperty(cp.execFile, promisify.custom, {
+      value(file, args, options) {
+        if (Array.isArray(args)) return promiseExecFile(file, args, applyWindowsHide(options))
+        return promiseExecFile(file, [], applyWindowsHide(args ?? options))
+      },
+      configurable: true
+    })
   }
 
   cp.execFileSync = function patchedExecFileSync(file, args, options) {
