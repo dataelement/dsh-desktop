@@ -48,7 +48,7 @@ it('retries a real generation install through PluginManager with its exact pendi
   const manager = Object.assign(Object.create(PluginManager.prototype), {
     profile: { dir, name: profile, installAnchor: resolve('node_modules/@deepseek-ai/dsh/package.json') },
     ownerContext: { get: service => service === 'profileBundlePackageBackend' ? observedBackend : service === 'hmr' ? {} : undefined, emit: vi.fn(), parallel: vi.fn(async () => {}), logger: { warn: vi.fn() } },
-    abort: new AbortController(), installs: new Map(), installedFrom: new Map(), packageOperations: new Set(),
+    abort: new AbortController(), installs: new Map(), installedFrom: new Map(), packageOperations: new Set(), metas: new Map(),
     managementBundles: new Set(), ownerEntryId: 'include:manager',
     configure: async operation => operation(),
     publishAndReload: vi.fn(async () => ({ warnings: [] })),

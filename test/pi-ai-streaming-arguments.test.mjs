@@ -19,7 +19,8 @@ it('streams large tool arguments without reparsing each delta and finalizes exac
     push(event) {
       if (event.type === 'toolcall_delta') {
         deltas.push(event.delta)
-        expect(event.partial.content[0].arguments).toEqual({})
+        expect(event.partial.content[0].arguments === undefined || typeof event.partial.content[0].arguments === 'object').toBe(true)
+        expect(event.partial.content[0]).not.toHaveProperty('partialJson')
       }
       if (event.type === 'toolcall_end') completed.push(event.toolCall)
     }

@@ -117,6 +117,7 @@ describe('desktop HMR fallback', () => {
     manager.profile = { dir: directory }
     manager.abort = new AbortController()
     manager.lockWaitMs = 1000
+    manager.metas = new Map()
     manager.ownerContext = {
       get: (key) => key === 'hmr' ? service : undefined,
       emit,

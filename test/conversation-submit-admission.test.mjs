@@ -11,9 +11,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 // Evaluate the installed factory, exposing its actual native controllers only to tests.
 const source = readFileSync(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-client-ui-conversation/package.json').replace(/package[.]json$/, 'lib/client.js'), 'utf8')
+const storage = new Map()
+const localStorage = {
+  getItem: key => storage.get(key) ?? null,
+  setItem: (key, value) => { storage.set(String(key), String(value)) },
+  removeItem: key => { storage.delete(key) },
+  clear() { storage.clear() }
+}
 let definition
 runInNewContext(source.replace(/exports\.apply\s*=\s*apply;/, 'exports.native = { InputHub, SessionInputShell }; exports.apply = apply;'), {
-  window: { addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window), localStorage: window.localStorage, __ModuleLoader__: { load: value => { definition = value } } }, document, localStorage: window.localStorage,
+  window: { addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window), localStorage, __ModuleLoader__: { load: value => { definition = value } } }, document, localStorage,
   AbortController, Promise, Error, TypeError, setTimeout, clearTimeout, console, navigator, Node, MutationObserver
 })
 // Observable storage is an external port; the native editor, machine, hub and submit controllers stay real.
@@ -34,7 +41,7 @@ const { InputHub } = definition.factory(name => {
   return externals[name]
 }).native
 const cleanups = []
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); window.localStorage.clear() })
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); localStorage.clear() })
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 
 function fixture(admit = async () => {}) {

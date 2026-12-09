@@ -1,0 +1,130 @@
+diff --git a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+index 8a3f3cf..bdb3920 100644
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -1554,8 +1554,9 @@ function transportCode(message) {
+ */
+ function classifyPiAiError(message, status, rawStopReason) {
+ 	const statusSource = status === void 0 ? LEADING_HTTP_STATUS.exec(message)?.[0] ?? message : String(status);
+-	if (/\b(?:401|403)\b/.test(statusSource)) return "AUTH";
+ 	if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE;
++	if (/\b401\b/.test(statusSource)) return "AUTH";
++	if (/\b403\b/.test(statusSource)) return "FORBIDDEN";
+ 	if (/\b429\b/.test(statusSource) || /rate.?limit/i.test(message)) return "RATE_LIMIT";
+ 	if (/\b413\b/.test(statusSource) || /failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return "INVALID_REQUEST";
+ 	if (/\b400\b/.test(statusSource) || /invalid.?request/i.test(message)) return "INVALID_REQUEST";
+@@ -1689,6 +1690,14 @@ function mapStopReason(message, contextWindow, response) {
+ 		}
+ 	}
+ }
++/** Restore the terminal content array from completed stream blocks when a provider omits it. */
++function completeTerminalMessage(message, completed) {
++	if (Array.isArray(message.content)) return message;
++	return {
++		...message,
++		content: [...completed.entries()].sort(([left], [right]) => left - right).map(([, block]) => block)
++	};
++}
+ /**
+ * Translate the pi-ai event stream into StreamChunks. pi-ai never throws
+ * mid-stream — failures arrive as `error` events, which become error/aborted
+@@ -1708,6 +1717,7 @@ function mapStopReason(message, contextWindow, response) {
+ */
+ async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, lastResponse) {
+ 	const toolIds = /* @__PURE__ */ new Map();
++	const completed = /* @__PURE__ */ new Map();
+ 	let argumentsError;
+ 	for await (const event of events) switch (event.type) {
+ 		case "start": break;
+@@ -1725,16 +1735,19 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+ 				text: event.delta
+ 			};
+ 			break;
+-		case "text_end":
++		case "text_end": {
++			const block = {
++				type: "text",
++				text: event.content
++			};
++			completed.set(event.contentIndex, event.partial?.content?.[event.contentIndex] ?? { type: "text", text: event.content });
+ 			yield {
+ 				type: "block-end",
+ 				index: event.contentIndex,
+-				block: {
+-					type: "text",
+-					text: event.content
+-				}
++				block
+ 			};
+ 			break;
++		}
+ 		case "thinking_start":
+ 			yield {
+ 				type: "block-start",
+@@ -1749,16 +1762,19 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+ 				text: event.delta
+ 			};
+ 			break;
+-		case "thinking_end":
++		case "thinking_end": {
++			const block = {
++				type: "reasoning",
++				text: event.content
++			};
++			completed.set(event.contentIndex, event.partial?.content?.[event.contentIndex] ?? { type: "thinking", thinking: event.content });
+ 			yield {
+ 				type: "block-end",
+ 				index: event.contentIndex,
+-				block: {
+-					type: "reasoning",
+-					text: event.content
+-				}
++				block
+ 			};
+ 			break;
++		}
+ 		case "toolcall_start": {
+ 			const partial = event.partial.content[event.contentIndex];
+ 			const id = partial?.type === "toolCall" ? partial.id : "";
+@@ -1786,6 +1802,7 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+ 			break;
+ 		}
+ 		case "toolcall_end":
++			completed.set(event.contentIndex, event.toolCall);
+ 			if (event.toolCall.argumentsError !== void 0) {
+ 				argumentsError ??= `Tool call "${event.toolCall.name}": ${event.toolCall.argumentsError}`;
+ 				break;
+@@ -1801,18 +1818,20 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+ 				}
+ 			};
+ 			break;
+-		case "done":
++		case "done": {
++			const message = completeTerminalMessage(event.message, completed);
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.message.usage)
++				usage: mapUsage(message.usage)
+ 			};
+-			if (argumentsError !== void 0 && event.message.stopReason !== "length") throw new LlmError(argumentsError, "INVALID_TOOL_ARGUMENTS");
++			if (argumentsError !== void 0 && message.stopReason !== "length") throw new LlmError(argumentsError, "INVALID_TOOL_ARGUMENTS");
+ 			yield {
+ 				type: "finish",
+-				reason: mapStopReason(event.message, contextWindow),
+-				replayState: toPiReplayState(event.message, requestedModel, prefixDigest)
++				reason: mapStopReason(message, contextWindow),
++				replayState: toPiReplayState(message, requestedModel, prefixDigest)
+ 			};
+ 			return;
++		}
+ 		case "error":
+ 			yield {
+ 				type: "usage",
+@@ -2118,6 +2137,7 @@ function requestHeaders(configured, options, baseURL, prepare) {
+ 		});
+ 		const headers = prepare === void 0 ? initial : prepare(request, initial);
+ 		for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value);
++		if (options.sessionId !== void 0) headers.set("x-deepseek-harness-session-id", String(options.sessionId));
+ 		return Object.fromEntries(headers);
+ 	} catch (error) {
+ 		throw new LlmError(`pi-ai request header preparation failed for provider "${options.provider}": ${requestHeaderDiagnostic(error)}`, "REQUEST_HEADERS", { cause: error });

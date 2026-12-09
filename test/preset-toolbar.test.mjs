@@ -5,8 +5,10 @@ import { expect, it, vi } from 'vitest'
 const source = readFileSync('node_modules/@deepseek-ai/dsh-client-ui-agent-preset/lib/client.js', 'utf8')
 const ast = ts.createSourceFile('client.js', source, ts.ScriptTarget.Latest, true)
 let section
+let helpButtons
 function visit(node) {
   if (ts.isFunctionDeclaration(node) && node.name?.text === 'AgentPresetSection') section = node.getText(ast)
+  if (ts.isFunctionDeclaration(node) && node.name?.text === 'PresetHelpButtons') helpButtons = node.getText(ast)
   ts.forEachChild(node, visit)
 }
 visit(ast)
@@ -17,13 +19,18 @@ function renderPresetSection({ lang, rows = [], fetch = vi.fn() }) {
   const setSearch = vi.fn()
   const styles = { helpButton: 'preset-help-button' }
   let stateIndex = 0
-  const jsx = (type, props) => ({ type, props })
+  const jsx = (type, props) => typeof type === 'function' && type.name === 'PresetHelpButtons'
+    ? type(props)
+    : { type, props }
   const scope = {
     react: {
       useState: initial => [initial, stateIndex++ === 0 ? setSearch : () => {}],
       useRef: current => ({ current }),
       useEffect() {},
-      useLayoutEffect() {}
+      useLayoutEffect() {},
+      useCallback: fn => fn,
+      useMemo: fn => fn(),
+      useId: () => 'preset-id'
     },
     react_jsx_runtime: { jsx, jsxs: jsx },
     _deepseek_ai_dsh_client_ui_primitives_client: { Button },
@@ -37,7 +44,7 @@ function renderPresetSection({ lang, rows = [], fetch = vi.fn() }) {
     presetGuide: id => id === 'standard' ? {} : undefined,
     CardDescription: () => {}
   }
-  const render = new Function(...Object.keys(scope), `${section}; return AgentPresetSection`)(...Object.values(scope))
+  const render = new Function(...Object.keys(scope), `${helpButtons}\n${section}; return AgentPresetSection`)(...Object.values(scope))
   const tree = render({
     useAgentPresetSection: fn => fn({ rows, view: null, error: null }),
     useDeveloperTools: fn => fn(false),

@@ -37,6 +37,7 @@ async function fixture({ selected = false, patch = '[]\n' } = {}) {
     ownerContext: { get: name => name === 'profileBundlePackageBackend' ? backend : undefined, emit: vi.fn(), parallel: vi.fn(async () => {}) },
     abort: new AbortController(),
     lockWaitMs: 1000,
+    metas: new Map(),
     managementBundles: new Set(),
     reload: vi.fn(async () => ({ warnings: [] })),
     publishAndReload: vi.fn(async () => ({ warnings: [] }))

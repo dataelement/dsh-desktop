@@ -409,7 +409,7 @@ it('loads the unified installed Office skill for each real Agent scope while kee
   try {
     const f = await policyRuntime(dispose)
     await f.root.plugin(OfficeSkills, {})
-    f.root.provide('workingDirectory', { ensure: async () => process.cwd() })
+    f.root.provide('workingDirectory', { ensure: async () => process.cwd(), environment: () => undefined })
     f.root.provide('fs', {})
     await f.root.plugin(await import('@deepseek-ai/dsh-tool-skill'), {})
     await f.root.plugin(await import('@deepseek-ai/dsh-tool-document'), {})

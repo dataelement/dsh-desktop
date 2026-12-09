@@ -8,7 +8,7 @@ function textField(map: YAMLMap, key: string): string | undefined {
 /** Update the last non-insert row with this id.
  * A published package name and a file:// dev install name are the same row.
  * The same rule is applied inside @deepseek-ai/dsh-config-editor by
- * patches/@deepseek-ai+dsh-config-editor+0.2.3-alpha.3.patch.
+ * patches/@deepseek-ai+dsh-config-editor+0.2.3-alpha.4.patch.
  */
 export function assignProfilePatchConfig(patchText: string, id: string, name: string, config: unknown): string {
   const document = parseDocument(patchText.trim() === '' ? '[]\n' : patchText)
