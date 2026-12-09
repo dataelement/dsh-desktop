@@ -1,3 +1,5 @@
+import childProcess from 'node:child_process'
+import { promisify } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import {
   applyWindowsHide,
@@ -118,6 +120,27 @@ describe('applyWindowsHide', () => {
 })
 
 describe('enforceWindowsChildProcessHide', () => {
+  it('preserves promisified execFile output, child handles and failure diagnostics', async () => {
+    const cp = { ...childProcess }
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      enforceWindowsChildProcessHide(cp, () => {})
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+
+    const run = promisify(cp.execFile)
+    const result = run(process.execPath, ['-e', 'console.log(JSON.stringify({ pages: 2 })); console.error("diagnostic")'])
+    const { stdout, stderr } = await result
+    expect(JSON.parse(stdout)).toEqual({ pages: 2 })
+    expect(stderr.trim()).toBe('diagnostic')
+    expect(result.child.pid).toBeGreaterThan(0)
+
+    await expect(run(process.execPath, ['-e', 'process.stdout.write("partial"); process.stderr.write("failed"); process.exitCode = 7']))
+      .rejects.toMatchObject({ code: 7, stdout: 'partial', stderr: 'failed' })
+  })
+
   it('patches childProcess methods to inject windowsHide on Windows', () => {
     let capturedOptions: unknown
     const fakeCp = {
