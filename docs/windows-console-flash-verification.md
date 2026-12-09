@@ -8,6 +8,8 @@
 - 用上述解包 Electron 44.7.0 的 Node 模式按当前 Host 的 `windowsHide` 默认值启动隔离探针。原 preload 副本仅对调用计时并在 Hide 后写出诊断。PID `13380` 的 `AllocConsole` 在时间 `1796820775250` 至 `1796820775333` ms 内成功，HWND `0x16066a`，`SHOW` 时间估计 `1796820775332` ms 且回调检查时可见，`HIDE` 时间估计 `1796820775335` ms，退出时同 HWND 有 `DESTROY`。WinEvent 使用 `SetWinEventHook` 和前后各一次 `SHOW/HIDE/DESTROY` 正控，并以 Toolhelp 取 PID/PPID。事件时间和事件数不代表用户看到的时长或次数。
 - Win32 独立探针使用 `AllocConsoleWithOptions(NO_WINDOW)`，三轮均成功创建无 HWND 的控制台，CONIN$/CONOUT$ 可用，未采集到 `ConsoleWindowClass` 的 `SHOW`。同轮显式可见对照均采集到 `SHOW`。新 preload 用原解包 Electron 的独立 Node 探针运行一次，marker 为 `1`，stdout/stderr 正常，正控通过且无归属探针树的 `SHOW`。探针未启动实际 Host 或使用用户 Profile。
 
+- 合并 `execFile` 输出修复后再次运行隔离 Electron 探针。marker 为 `1`，两路输出正常，正控均通过，未记录归属探针树的可见控制台事件。使用同一个 Electron 模拟 `AllocConsoleWithOptions` 导出缺失时，进程退出 0，继承的标记被清除，`spawn` 仍为默认注入 `windowsHide` 的包装函数，stderr 输出缺失导出诊断且正控通过。这个模拟使用 Windows 11 25H2。
+
 ## 实现与剩余检查
 
 - 预加载只在新建无窗口控制台且标准句柄恢复后设置标记。旧 Windows 缺失新导出或初始化失败时保留子进程默认 `windowsHide`，诊断后继续启动。`@deepseek-ai/dsh-subprocess-local` 锁定版补丁仍为 Electron 的两跳转发可信 preload，把派生选项与控制台创建结果解耦。上游实现等效转发后可移除该补丁。
