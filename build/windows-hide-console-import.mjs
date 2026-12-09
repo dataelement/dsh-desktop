@@ -3,11 +3,10 @@ import { existsSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 /**
- * Set on the Host after a hidden console is attached. Job runner spawns read
- * it in-process. Subprocess env scrubbing strips `DSH_*`, so targets such as
- * Codex do not inherit the marker.
+ * Set only after this preload creates a windowless console and restores stdio.
  */
 export const HIDDEN_CONSOLE_ENV = 'DSH_DESKTOP_HIDDEN_CONSOLE'
 
@@ -25,6 +24,20 @@ export function applyWindowsHide(options) {
     return { ...options, windowsHide: true }
   }
   return /** @type {T} */ ({ windowsHide: true })
+}
+
+// Insert a default only in a valid options slot. Leave malformed arguments
+// intact so Node can reject them before starting the executable.
+function execFileArgsWithHide(callArgs) {
+  const [file, args, options, ...tail] = callArgs
+  if (typeof args === 'function') return [file, [], applyWindowsHide(), args]
+  if (args != null && !Array.isArray(args)) {
+    if (typeof args !== 'object') return callArgs
+    return [file, applyWindowsHide(args), ...callArgs.slice(2)]
+  }
+  if (typeof options === 'function') return [file, args, applyWindowsHide(), options]
+  if (options != null && (typeof options !== 'object' || Array.isArray(options))) return callArgs
+  return [file, args ?? [], applyWindowsHide(options), ...tail]
 }
 
 /**
@@ -71,14 +84,19 @@ export function enforceWindowsChildProcessHide(cp = childProcess, sync = syncBui
     return originalExecSync.call(this, command, applyWindowsHide(options))
   }
 
-  cp.execFile = function patchedExecFile(file, args, options, callback) {
-    if (typeof args === 'function') {
-      return originalExecFile.call(this, file, applyWindowsHide(undefined), undefined, args)
-    }
-    if (typeof options === 'function') {
-      return originalExecFile.call(this, file, args, applyWindowsHide(undefined), options)
-    }
-    return originalExecFile.call(this, file, args, applyWindowsHide(options), callback)
+  cp.execFile = function patchedExecFile(...callArgs) {
+    return originalExecFile.apply(this, execFileArgsWithHide(callArgs))
+  }
+
+  // Node's custom adapter preserves both output streams and the Promise's child handle.
+  const promiseExecFile = originalExecFile[promisify.custom]
+  if (promiseExecFile) {
+    Object.defineProperty(cp.execFile, promisify.custom, {
+      value(...callArgs) {
+        return promiseExecFile(...execFileArgsWithHide(callArgs))
+      },
+      configurable: true
+    })
   }
 
   cp.execFileSync = function patchedExecFileSync(file, args, options) {
@@ -100,93 +118,79 @@ export function enforceWindowsChildProcessHide(cp = childProcess, sync = syncBui
   }
 }
 
-/** SW_HIDE: hide the window and activate another one. */
-const SW_HIDE = 0
+// ALLOC_CONSOLE_OPTIONS contains a 32-bit mode, a Win32 BOOL and a WORD.
+// NO_WINDOW creates a console session without creating a window to hide.
+const ALLOC_CONSOLE_MODE_NO_WINDOW = 2
+const ALLOC_CONSOLE_RESULT_NEW_CONSOLE = 1
+const ALLOC_CONSOLE_RESULT_EXISTING_CONSOLE = 2
 
-/** Win32 standard-handle ids. AllocConsole replaces these with console handles. */
-const STD_INPUT_HANDLE = 0xFFFFFFF6
-const STD_OUTPUT_HANDLE = 0xFFFFFFF5
-const STD_ERROR_HANDLE = 0xFFFFFFF4
-const STD_HANDLES = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+const STD_HANDLES = [0xFFFFFFF6, 0xFFFFFFF5, 0xFFFFFFF4]
 
 /**
- * Attach a hidden console to this console-less process and enforce CREATE_NO_WINDOW
- * on child process spawns.
- *
  * @param {{
  *   load?: (library: string) => { func: Function },
  *   env?: NodeJS.ProcessEnv,
  *   platform?: NodeJS.Platform,
  *   resourcesPath?: string
  * }} [options]
- * @returns {boolean} true when a console is attached.
+ * @returns {boolean} true when this preload created a windowless console.
  */
 export function attachHiddenConsole(options = {}) {
   const platform = options.platform ?? process.platform
   if (platform !== 'win32') return false
   const env = options.env ?? process.env
-
-  enforceWindowsChildProcessHide()
+  delete env[HIDDEN_CONSOLE_ENV]
 
   try {
     const loadLibrary = options.load ?? resolveKoffiLoad(options.resourcesPath ?? process.resourcesPath)
-    const kernel32 = loadLibrary('kernel32.dll')
-    const user32 = loadLibrary('user32.dll')
-    return allocateHiddenConsole(kernel32, user32, env)
+    if (!allocateWindowlessConsole(loadLibrary('kernel32.dll'))) return false
+    env[HIDDEN_CONSOLE_ENV] = '1'
+    return true
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    process.stderr.write(
-      `[windows-hide-console] hidden console was not created (${detail}); child consoles may remain visible\n`
-    )
+    process.stderr.write(`[windows-hide-console] windowless console initialization failed (${detail})\n`)
     return false
   }
 }
 
-/**
- * @param {{ func: Function }} kernel32
- * @returns {unknown[]}
- */
-function captureStdHandles(kernel32) {
+/** @param {{ func: Function }} kernel32 */
+function allocateWindowlessConsole(kernel32) {
+  // Resolve every function before changing process state. Older Windows has no
+  // AllocConsoleWithOptions export. Leave it console-less and keep windowsHide.
+  const allocate = kernel32.func('AllocConsoleWithOptions', 'int32', ['const void *', 'void *'])
   const getStdHandle = kernel32.func('GetStdHandle', 'void *', ['uint32'])
-  return STD_HANDLES.map(handle => getStdHandle(handle))
-}
-
-/**
- * @param {{ func: Function }} kernel32
- * @param {unknown[]} handles
- */
-function restoreStdHandles(kernel32, handles) {
-  const setStdHandle = kernel32.func('SetStdHandle', 'bool', ['uint32', 'void *'])
-  for (let index = 0; index < STD_HANDLES.length; index += 1) {
-    setStdHandle(STD_HANDLES[index], handles[index])
-  }
-}
-
-/**
- * @param {{ func: Function }} kernel32
- * @param {{ func: Function }} user32
- * @param {NodeJS.ProcessEnv} env
- * @returns {boolean}
- */
-function allocateHiddenConsole(kernel32, user32, env) {
-  const previousHandles = captureStdHandles(kernel32)
+  const setStdHandle = kernel32.func('SetStdHandle', 'int32', ['uint32', 'void *'])
+  const freeConsole = kernel32.func('FreeConsole', 'int32', [])
+  const previous = STD_HANDLES.map(id => getStdHandle(id))
+  const options = Buffer.alloc(12)
+  options.writeInt32LE(ALLOC_CONSOLE_MODE_NO_WINDOW, 0)
+  const result = Buffer.alloc(4)
+  let created = false
   try {
-    const allocConsole = kernel32.func('AllocConsole', 'bool', [])
-    const getConsoleWindow = kernel32.func('GetConsoleWindow', 'void *', [])
-    const showWindow = user32.func('ShowWindow', 'bool', ['void *', 'int'])
-    if (!allocConsole()) {
-      process.stderr.write(
-        '[windows-hide-console] hidden console was not created (AllocConsole returned false); child consoles may remain visible\n'
-      )
-      return false
-    }
-    const window = getConsoleWindow()
-    if (window) showWindow(window, SW_HIDE)
-    env[HIDDEN_CONSOLE_ENV] = '1'
+    const hr = allocate(options, result)
+    if (hr !== 0) throw new Error(`AllocConsoleWithOptions HRESULT 0x${(hr >>> 0).toString(16)}`)
+    const kind = result.readInt32LE(0)
+    if (kind === ALLOC_CONSOLE_RESULT_EXISTING_CONSOLE) return false
+    if (kind !== ALLOC_CONSOLE_RESULT_NEW_CONSOLE) throw new Error(`Unexpected allocation result ${kind}`)
+    created = true
     return true
   } finally {
-    restoreStdHandles(kernel32, previousHandles)
+    const failed = restoreStdHandles(setStdHandle, previous)
+    if (failed.length > 0) {
+      const detachFailed = created && !freeConsole()
+      // Detaching can affect the process handles. Reapply all originals.
+      const retry = created ? restoreStdHandles(setStdHandle, previous) : failed
+      throw new Error(`SetStdHandle failed for ${failed.join(', ')} (remaining: ${retry.length}; detach failed: ${detachFailed})`)
+    }
   }
+}
+
+/**
+ * @param {Function} setStdHandle
+ * @param {unknown[]} handles
+ */
+function restoreStdHandles(setStdHandle, handles) {
+  return STD_HANDLES.filter((id, index) => !setStdHandle(id, handles[index]))
 }
 
 /**
