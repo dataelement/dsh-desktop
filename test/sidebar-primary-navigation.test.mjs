@@ -18,7 +18,7 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
   }
   const primitives = { Tooltip: 'Tooltip', Menu: 'Menu', useModalLayer() {}, isDarwinDesktop: () => false }
   const dependencies = {
-    react: { useState: value => [value, () => {}], useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {}, useMemo: value => value(), useId: () => 'sidebar-test' },
+    react: { useState: value => [value, () => {}], useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {}, useMemo: value => value(), useCallback: fn => fn, useId: () => 'sidebar-test' },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@deepseek-ai/dsh-client-store': { createSnapshotStore: store },
     '@deepseek-ai/dsh-client-ui-slots/client': { resolveSlotLabel: label => label },

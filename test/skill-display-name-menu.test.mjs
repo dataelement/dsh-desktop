@@ -17,7 +17,8 @@ const createSkillSource = (catalog) => {
   let registered
   const plugin = definition.factory((id) => {
     if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return {}
-    if (id === 'react' || id === 'react/jsx-runtime') return {}
+    if (id === 'react') return { useState: value => [value, () => {}], useRef: current => ({ current }), useEffect() {}, useMemo: fn => fn() }
+    if (id === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }
     throw new Error(`Unexpected dependency: ${id}`)
   })
   plugin.apply({
