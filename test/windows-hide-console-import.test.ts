@@ -120,6 +120,31 @@ describe('applyWindowsHide', () => {
 })
 
 describe('enforceWindowsChildProcessHide', () => {
+  it('defaults execFile callback overloads without dropping callbacks or explicit options', () => {
+    const execFile = vi.fn()
+    const cp = { ...childProcess, execFile }
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+    if (!platform) throw new Error('process.platform is missing')
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+    try {
+      enforceWindowsChildProcessHide(cp, () => {})
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    const callback = vi.fn()
+    const options = { windowsHide: false, cwd: 'dir' }
+    cp.execFile('tool.exe', callback)
+    cp.execFile('tool.exe', options, callback)
+    cp.execFile('tool.exe', ['arg'], callback)
+    cp.execFile('tool.exe', ['arg'], options, callback)
+    expect(execFile.mock.calls).toEqual([
+      ['tool.exe', [], { windowsHide: true }, callback],
+      ['tool.exe', [], options, callback],
+      ['tool.exe', ['arg'], { windowsHide: true }, callback],
+      ['tool.exe', ['arg'], options, callback]
+    ])
+  })
+
   it('preserves promisified execFile output, child handles and failure diagnostics', async () => {
     const cp = { ...childProcess }
     const originalPlatform = process.platform

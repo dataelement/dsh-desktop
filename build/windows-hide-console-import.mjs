@@ -72,12 +72,18 @@ export function enforceWindowsChildProcessHide(cp = childProcess, sync = syncBui
 
   cp.execFile = function patchedExecFile(file, args, options, callback) {
     if (typeof args === 'function') {
-      return originalExecFile.call(this, file, applyWindowsHide(undefined), undefined, args)
+      return originalExecFile.call(this, file, [], applyWindowsHide(undefined), args)
+    }
+    if (Array.isArray(args)) {
+      if (typeof options === 'function') {
+        return originalExecFile.call(this, file, args, applyWindowsHide(undefined), options)
+      }
+      return originalExecFile.call(this, file, args, applyWindowsHide(options), callback)
     }
     if (typeof options === 'function') {
-      return originalExecFile.call(this, file, args, applyWindowsHide(undefined), options)
+      return originalExecFile.call(this, file, [], applyWindowsHide(args), options)
     }
-    return originalExecFile.call(this, file, args, applyWindowsHide(options), callback)
+    return originalExecFile.call(this, file, [], applyWindowsHide(args ?? options), callback)
   }
 
   // Node's custom adapter preserves both output streams and the Promise's child handle.
