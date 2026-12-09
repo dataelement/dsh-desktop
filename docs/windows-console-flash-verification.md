@@ -12,6 +12,9 @@
 
 ## 实现与剩余检查
 
+- 在 Electron 44.7.0 的隔离 Node 进程中，用 `GetStdHandle` 比较预加载前后的三个原始标准句柄。NUL 输入、显式 NULL 输入和缺导出模拟三组的句柄逐一相等，Win32 和 Node 的两路文件输出均正常，退出码均为 0。正常组还通过 `GetConsoleProcessList` 确认已接入控制台，`GetConsoleWindow` 返回 NULL。
+- 使用按锁文件 SHA-512 校验的 `@deepseek-ai/dsh-subprocess-local` 发行包重放补丁。运行 bundle 和 TS 源码分别以实际函数验证 3 种 argv 情况，6 个用例通过。验证到注入的 spawn 边界，真实 Job 运行仍待验收。
+
 - 预加载只在新建无窗口控制台且标准句柄恢复后设置标记。旧 Windows 缺失新导出或初始化失败时保留子进程默认 `windowsHide`，诊断后继续启动。`@deepseek-ai/dsh-subprocess-local` 锁定版补丁仍为 Electron 的两跳转发可信 preload，把派生选项与控制台创建结果解耦。上游实现等效转发后可移除该补丁。
 - 官方解包基线 GUI 在隔离入口启动时重复以 `0x80000003` 退出，未到 inspector 或 Host ready。尚无整应用归因或修复包的冷启动记录。
 - Windows `npm ci --foreground-scripts` 失败。锁定的 Koffi 预编译件可直接加载，但其安装脚本用命名管道运行加载探针时返回 `EPERM`。尚未跑通仓库 postinstall、相关 Vitest、类型检查、完整回归、桌面构建或安装打包。
