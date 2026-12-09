@@ -37,6 +37,71 @@ async function capture(contents: Electron.WebContents, path: string): Promise<vo
   }
 }
 
+async function verifyProfilePicker(contents: Electron.WebContents): Promise<void> {
+  const model = buildSafeModeViewModel({ locale: 'zh', plugins: [], profileMaintenance: {
+    reports: [
+      { name: 'desktop', status: '就绪' },
+      { name: 'enterprise', status: '使用中', detail: 'active-in-this-application', repairable: false },
+      { name: 'web', status: '需要维修' }
+    ],
+    canInspect: true, canRepair: true
+  } })
+  for (const theme of ['light', 'dark']) {
+    await contents.loadFile(join(process.cwd(), 'build', 'safe-mode.html'), { query: { state: JSON.stringify(model), theme } })
+    contents.focus()
+    await contents.executeJavaScript(`(() => {
+      const select = document.getElementById('profile-selector');
+      select.focus();
+      select.showPicker();
+    })()`, true)
+    await delay(60)
+    const picker = await contents.executeJavaScript(`(() => {
+      const select = document.getElementById('profile-selector');
+      const rows = Array.from(select.options, option => option.getBoundingClientRect());
+      return {
+        open: select.matches(':open'),
+        renderedInPage: rows.every(row => row.height >= 33.5 && row.width > 0 && row.bottom <= visualViewport.height + 0.5),
+        profiles: Array.from(select.options, option => [option.value, option.querySelector('.profile-option-status').textContent, option.disabled]),
+        detail: select.options[1].querySelector('.profile-option-detail').textContent,
+        triggerStatusHidden: getComputedStyle(select.querySelector('selectedcontent .profile-option-status')).display === 'none',
+        outsideReports: document.getElementById('profile-reports') !== null,
+        value: select.value,
+      };
+    })()`)
+    assert.deepEqual(picker, {
+      open: true, renderedInPage: true,
+      profiles: [['desktop', '就绪', false], ['enterprise', '使用中', true], ['web', '需要维修', false]],
+      detail: 'active-in-this-application', triggerStatusHidden: true, outsideReports: false, value: 'desktop'
+    }, `Profile picker in ${theme} theme`)
+    await capture(contents, join(output, `safe-mode-profile-picker-zh-${theme}.png`))
+    assert.equal(await contents.executeJavaScript("document.getElementById('profile-selector').matches(':open')"), true)
+    for (const keyCode of ['Down', 'Return']) {
+      contents.sendInputEvent({ type: 'keyDown', keyCode })
+      contents.sendInputEvent({ type: 'keyUp', keyCode })
+    }
+    await delay(60)
+    const selection = await contents.executeJavaScript(`(() => {
+      const select = document.getElementById('profile-selector');
+      return { open: select.matches(':open'), value: select.value };
+    })()`)
+    assert.deepEqual(selection, { open: false, value: 'web' }, `Keyboard selection in ${theme} theme`)
+  }
+  const readOnly = { ...model, profileMaintenance: {
+    reports: [{ name: 'enterprise', status: '使用中', repairable: false }], canInspect: true, canRepair: true
+  } }
+  await contents.loadFile(join(process.cwd(), 'build', 'safe-mode.html'), { query: { state: JSON.stringify(readOnly) } })
+  const readOnlyPicker = await contents.executeJavaScript(`(() => {
+    const select = document.getElementById('profile-selector');
+    select.showPicker();
+    return {
+      open: select.matches(':open'),
+      visibleReport: select.options[1].getBoundingClientRect().height > 0,
+      repairDisabled: document.getElementById('profiles-repair').disabled
+    };
+  })()`, true)
+  assert.deepEqual(readOnlyPicker, { open: true, visibleReport: true, repairDisabled: true })
+}
+
 async function main(): Promise<void> {
   await app.whenReady()
   const parent = new BrowserWindow({
@@ -176,6 +241,7 @@ async function main(): Promise<void> {
     }
     assert.deepEqual(rendererErrors, [])
   }
+  await verifyProfilePicker(parent.webContents)
   await parent.loadFile(join(process.cwd(), 'build', 'application-rollback.html'), { query: { state: '{}' } })
   await delay(100)
   const rollbackCaption = await parent.webContents.executeJavaScript(`(() => ({
