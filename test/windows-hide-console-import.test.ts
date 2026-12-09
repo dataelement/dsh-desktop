@@ -42,14 +42,14 @@ function nativeConsole({ hr = 0, result = 1, restoreFails = false, missing = fal
         }
       }
       return {
-        func(name: keyof typeof methods) {
+        func(name: string) {
           if (missing && name === 'AllocConsoleWithOptions') throw new Error('missing AllocConsoleWithOptions')
-          const method = methods[name]
+          const method = Object.entries(methods).find(([key]) => key === name)?.[1]
           if (!method) throw new Error(`unexpected native operation ${name}`)
-          return new Proxy(method, { apply(target, receiver, args) {
+          return (...args: unknown[]) => {
             calls.push(name)
-            return Reflect.apply(target, receiver, args)
-          } })
+            return Reflect.apply(method, undefined, args)
+          }
         }
       }
     }
@@ -121,8 +121,8 @@ describe('applyWindowsHide', () => {
 
 describe('enforceWindowsChildProcessHide', () => {
   it('defaults execFile callback overloads without dropping callbacks or explicit options', () => {
-    const execFile = vi.fn()
-    const cp = { ...childProcess, execFile }
+    const record = vi.fn()
+    const cp = { ...childProcess, execFile: new Proxy(childProcess.execFile, { apply: record }) }
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')
     if (!platform) throw new Error('process.platform is missing')
     Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
@@ -137,9 +137,9 @@ describe('enforceWindowsChildProcessHide', () => {
     cp.execFile('tool.exe', options, callback)
     cp.execFile('tool.exe', ['arg'], callback)
     cp.execFile('tool.exe', ['arg'], options, callback)
-    expect(execFile.mock.calls).toEqual([
+    expect(record.mock.calls.map(call => call[2])).toEqual([
       ['tool.exe', [], { windowsHide: true }, callback],
-      ['tool.exe', [], options, callback],
+      ['tool.exe', options, callback],
       ['tool.exe', ['arg'], { windowsHide: true }, callback],
       ['tool.exe', ['arg'], options, callback]
     ])
@@ -156,6 +156,16 @@ describe('enforceWindowsChildProcessHide', () => {
     }
 
     const run = promisify(cp.execFile)
+    // Both overload families must reject malformed inputs before attempting a spawn.
+    const invalidCalls = [['bad-argv'], [[], 'bad-options'], [[], []]]
+    for (const args of invalidCalls) {
+      const executable = 'dsh-invalid-arguments-must-not-spawn'
+      expect(() => Reflect.apply(cp.execFile, cp, [executable, ...args, () => {}]))
+        .toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+      await expect(async () => Reflect.apply(run, cp, [executable, ...args]))
+        .rejects.toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' })
+    }
+
     const result = run(process.execPath, ['-e', 'console.log(JSON.stringify({ pages: 2 })); console.error("diagnostic")'])
     const { stdout, stderr } = await result
     expect(JSON.parse(stdout)).toEqual({ pages: 2 })

@@ -26,6 +26,20 @@ export function applyWindowsHide(options) {
   return /** @type {T} */ ({ windowsHide: true })
 }
 
+// Insert a default only in a valid options slot. Leave malformed arguments
+// intact so Node can reject them before starting the executable.
+function execFileArgsWithHide(callArgs) {
+  const [file, args, options, ...tail] = callArgs
+  if (typeof args === 'function') return [file, [], applyWindowsHide(), args]
+  if (args != null && !Array.isArray(args)) {
+    if (typeof args !== 'object') return callArgs
+    return [file, applyWindowsHide(args), ...callArgs.slice(2)]
+  }
+  if (typeof options === 'function') return [file, args, applyWindowsHide(), options]
+  if (options != null && (typeof options !== 'object' || Array.isArray(options))) return callArgs
+  return [file, args ?? [], applyWindowsHide(options), ...tail]
+}
+
 /**
  * Intercept child_process methods so that console-subsystem binaries
  * (such as Codex's codex.exe, powershell.exe, or cmd.exe) spawned without explicit
@@ -70,29 +84,16 @@ export function enforceWindowsChildProcessHide(cp = childProcess, sync = syncBui
     return originalExecSync.call(this, command, applyWindowsHide(options))
   }
 
-  cp.execFile = function patchedExecFile(file, args, options, callback) {
-    if (typeof args === 'function') {
-      return originalExecFile.call(this, file, [], applyWindowsHide(undefined), args)
-    }
-    if (Array.isArray(args)) {
-      if (typeof options === 'function') {
-        return originalExecFile.call(this, file, args, applyWindowsHide(undefined), options)
-      }
-      return originalExecFile.call(this, file, args, applyWindowsHide(options), callback)
-    }
-    if (typeof options === 'function') {
-      return originalExecFile.call(this, file, [], applyWindowsHide(args), options)
-    }
-    return originalExecFile.call(this, file, [], applyWindowsHide(args ?? options), callback)
+  cp.execFile = function patchedExecFile(...callArgs) {
+    return originalExecFile.apply(this, execFileArgsWithHide(callArgs))
   }
 
   // Node's custom adapter preserves both output streams and the Promise's child handle.
   const promiseExecFile = originalExecFile[promisify.custom]
   if (promiseExecFile) {
     Object.defineProperty(cp.execFile, promisify.custom, {
-      value(file, args, options) {
-        if (Array.isArray(args)) return promiseExecFile(file, args, applyWindowsHide(options))
-        return promiseExecFile(file, [], applyWindowsHide(args ?? options))
+      value(...callArgs) {
+        return promiseExecFile(...execFileArgsWithHide(callArgs))
       },
       configurable: true
     })
