@@ -21,6 +21,7 @@ async function load(bridge: unknown) {
     useState: (initial: unknown) => [initial, vi.fn()], useRef: (current: unknown) => ({ current })
   } : { Tooltip: 'Tooltip' })
   plugin.apply({
+    theme: { overrideTokens: () => () => undefined },
     slots: {
       inject: (_name: string, callback: () => unknown) => {
         const result = callback()
