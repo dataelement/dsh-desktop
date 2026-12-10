@@ -413,8 +413,15 @@ window.__ModuleLoader__.load({
       })
     }
 
-    const inject = ['locale', 'slots', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs']
+    const inject = ['locale', 'slots', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs', 'theme']
     function apply(ctx) {
+      // Shared page surfaces: keep the built-in light palette and lift dark greys together.
+      ctx.effect(() => ctx.theme.overrideTokens('dsh-desktop-client-ui', {
+        '--dsw-alias-bg-base': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'var(--dsw-static-neutral-bluish-900)' },
+        '--dsw-alias-bg-document-preview': { light: 'var(--dsw-static-neutral-bluish-100)', dark: 'var(--dsw-static-neutral-bluish-900)' },
+        '--dsw-alias-bg-layer-1': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'color-mix(in srgb, var(--dsw-static-neutral-bluish-875), white 2%)' },
+        '--dsw-alias-bg-layer-2': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'color-mix(in srgb, var(--dsw-static-neutral-bluish-850), white 2%)' }
+      }))
       installConfiguredLinkClicks(ctx)
       applyRepair(ctx)
       ctx.effect(() => ctx.locale.register(ACTIONS_NS, actionMessages))
@@ -437,6 +444,14 @@ window.__ModuleLoader__.load({
         const style = document.createElement('style')
         style.id = id
         style.textContent = `${templateControlsCss}
+          /* A 20% coat of the current tint leaves 80% of the original backdrop visible. */
+          @media not (prefers-reduced-transparency: reduce) {
+            html[data-platform="darwin"]:not([data-fullscreen]) div:not([data-shortcut-modal]):has(> [data-window-drag] [data-sidebar-toggle]) {
+              /* Neutralize the background only; preserve the colors of icons and badges. */
+              backdrop-filter: grayscale(100%) brightness(1.08);
+              background-color: oklch(from var(--dsw-specific-sidebar-tint) calc(l + (1 - l) * 0.2) 0 0 / 0.2);
+            }
+          }
           [data-dsh-sidebar-brand-identity] { display:none !important; }
           /* Match the menu tint over an opaque base so scrolling rows cannot show through. */
           [data-menu-material="translucent"] > [id$="-models"] > [data-menu-group] > [data-menu-group-heading][data-stuck] {
