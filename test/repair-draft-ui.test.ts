@@ -36,6 +36,7 @@ async function load(bridge: unknown) {
     }
   } : { Tooltip: 'Tooltip' })
   plugin.apply({
+    theme: { overrideTokens: () => () => undefined },
     slots: {
       inject: (_name: string, callback: () => unknown) => {
         const result = callback()
