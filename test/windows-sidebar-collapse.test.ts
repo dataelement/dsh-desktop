@@ -42,6 +42,7 @@ it.each(['win32', 'linux'])('uses the caption layout without changing the %s pla
     ${functionSource('computeColumns')}
     const viewport = 1200
     const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
+    const sidebarOccupied = true
     const drawer = viewport < 768 && !windowsTitlebar
     const darwin = document.documentElement.dataset.platform === 'darwin'
     ${collapsedWidthSource}

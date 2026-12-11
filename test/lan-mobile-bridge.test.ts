@@ -83,6 +83,50 @@ describe('LAN mobile bridge address policy', () => {
     expect(bridge.createDesktopUrl()).toBeDefined()
   })
 
+  it('shares one in-flight start when the preferred port stays busy', async () => {
+    const occupied = createServer()
+    servers.push(occupied)
+    await new Promise<void>(resolve => occupied.listen(0, '0.0.0.0', resolve))
+    const port = (occupied.address() as AddressInfo).port
+    const bridge = new LanMobileBridge({ harnessUrl: () => undefined, port })
+    bridges.push(bridge)
+
+    const results = await Promise.allSettled([bridge.start(), bridge.start()])
+    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
+    for (const result of results) {
+      expect(result.status === 'rejected' ? result.reason : undefined).toMatchObject({ code: 'EADDRINUSE' })
+    }
+    expect(bridge.createDesktopUrl()).toBeUndefined()
+    await expect(bridge.start()).rejects.toMatchObject({ code: 'EADDRINUSE' })
+  })
+
+  it('listens on an ephemeral port when fallback is enabled and the preferred port is busy', async () => {
+    const occupied = createServer()
+    servers.push(occupied)
+    await new Promise<void>(resolve => occupied.listen(0, '0.0.0.0', resolve))
+    const preferred = (occupied.address() as AddressInfo).port
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const bridge = new LanMobileBridge({
+      harnessUrl: () => undefined,
+      port: preferred,
+      fallbackOnAddressInUse: true
+    })
+    bridges.push(bridge)
+    try {
+      const [started, again] = await Promise.all([bridge.start(), bridge.start()])
+      expect(started.port).toBeTypeOf('number')
+      expect(started.port).not.toBe(preferred)
+      expect(again.port).toBe(started.port)
+      expect(started.desktopUrl).toBe(`http://127.0.0.1:${started.port}/desktop`)
+      expect(bridge.createDesktopUrl()).toContain(`127.0.0.1:${started.port}/desktop?k=`)
+      expect((await bridge.start()).port).toBe(started.port)
+      expect(warn).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledWith(`Phone bridge port ${preferred} is in use; listening on ${started.port}.`)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('allows loopback and RFC1918 addresses', () => {
     expect(isPrivateAddress('127.0.0.1')).toBe(true)
     expect(isPrivateAddress('10.1.2.3')).toBe(true)

@@ -581,7 +581,8 @@ describe('agent preset package transfer', () => {
     expect(patch).toContain('copy.restart')
     expect(patch).toContain('https://www.dshdesktop.com/preset/')
     expect(patch).toContain('"_blank", "noopener,noreferrer"')
-    expect(patch).toContain('"aria-label": `${copy.export}: ${display.name}`')
+    // 0.2.3-alpha.4 ships minified client.js, so object colons have no space.
+    expect(patch).toContain('"aria-label":`${copy.export}: ${display.name}`')
   })
 
   it('leaves upstream preset stylesheet and class map intact', async () => {

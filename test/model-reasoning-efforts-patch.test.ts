@@ -46,7 +46,7 @@ describe('native settings model reasoning efforts', () => {
     expect(legacyOnly.find('modelReasoning 1').props.checked).toBe(false)
     legacyOnly.change('modelReasoning 1', true)
     expect(legacyOnly.model().reasoning).toBe(legacy)
-    expect(legacyOnly.model().reasoningEfforts).toEqual({ off: null, low: 'low', medium: 'medium', high: 'high' })
+    expect(legacyOnly.model().reasoningEfforts).toEqual({ low: 'low', medium: 'medium', high: 'high' })
   })
 
   it('preserves aliases and row order when changing a level or adding another', async () => {

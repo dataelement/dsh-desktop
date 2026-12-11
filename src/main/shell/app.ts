@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { DesktopStorageManager } from '../profile/desktop-storage'
 import { prepareDesktopProfileForHost } from './profile-startup'
+import { ShellProfileMaintenance } from './profile-maintenance'
 import { FATAL_REPORT_NAME, recordFatalFailure, redactFatalText } from '../recovery/fatal-entry'
 import { restoreLegacyModelLists } from '../profile/legacy-model-list'
 import { migrateWebProfile } from '../profile/profile-rename'
@@ -71,6 +72,7 @@ import {
   desktopMobilePort,
   hostSessionCookie,
   loopbackHarnessOrigin,
+  mobileOpenFailure,
   SAFE_MODE_RENDERER_FLAG
 } from './mobile-pairing'
 import { presentMobilePairing } from './mobile-window'
@@ -1063,7 +1065,7 @@ async function main(): Promise<void> {
     const result = await loginShell
     hostEnvironment = result.environment
     await prepareDesktopProfileForHost({
-      dshHome, safeMode,
+      dshHome, runtimeDir, safeMode,
       note: line => { console.error(line); harnessLog.note(line) }
     })
     if (!safeMode) {
@@ -1190,6 +1192,8 @@ async function main(): Promise<void> {
     forceCloudflareFailure: process.env.DSH_TUNNEL_FORCE_PINGGY === '1',
     tunnelLog: message => { console.warn(message) },
     port: desktopMobilePort(app.isPackaged && !desktopDevelopmentBuild()),
+    // Two desktop apps can pair at once. The bridge still tries this port first.
+    fallbackOnAddressInUse: true,
     onReconnectRequested: () => {
       void openMobilePairing('reconnect').catch((error: unknown) => { console.error(error) })
     },
@@ -1231,9 +1235,14 @@ async function main(): Promise<void> {
     mobileWindow = opened
   }
   if (mobileBridge !== undefined) {
-    ipcMain.handle(DESKTOP_IPC.mobileOpen, event => {
+    ipcMain.handle(DESKTOP_IPC.mobileOpen, async event => {
       assertMain(event)
-      return openMobilePairing()
+      try {
+        await openMobilePairing()
+      } catch (error: unknown) {
+        console.error(error)
+        return mobileOpenFailure(error, menuLocale)
+      }
     })
     ipcMain.handle(DESKTOP_IPC.mobileStatus, event => {
       assertMain(event)
@@ -1331,7 +1340,7 @@ async function main(): Promise<void> {
       blocked: () => stability.blocksNavigation(),
       showWaiting: showHarnessRestartWaiting,
       stop: () => backend.stop(),
-      // Cold start and restart share the backend start preparation.
+      // Core repair and projection share the backend start preparation.
       // Repair failures must reject startup instead of continuing through this hook.
       prepareStart: () => Promise.resolve(),
       reportPrepareStartFailure: error => {
@@ -1749,6 +1758,21 @@ async function main(): Promise<void> {
     }
   }
   if (safeMode) {
+    const profileMaintenance = new ShellProfileMaintenance({
+      dshHome, runtimeDir,
+      activeProfiles: () => [SAFE_MODE_PROFILE],
+      note: line => { console.info(line); harnessLog.note(line) },
+      packageRuntime: () => {
+        const pnpm = pnpmEntryPath(runtimeDir, existsSync)
+        if (pnpm === undefined) throw new Error('Bundled pnpm is unavailable for Profile maintenance')
+        return {
+          dshHome, nodeExecutablePath: electronNodeExecutable(process.execPath),
+          pnpmEntryPath: pnpm, pnpmRunnerPath: pluginPnpmRunnerPath(runtimeDir),
+          hideConsoleBootstrapPath: packagedPagePath('windows-hide-console-import.mjs'),
+          environment: hostEnvironment
+        }
+      }
+    })
     void runSafeModeManager({
       dshHome,
       profile: DESKTOP_PROFILE,
@@ -1764,6 +1788,37 @@ async function main(): Promise<void> {
       exitSafeMode,
       loadBackups: async () => (await snapshotPluginRemovalLedger(dshHome)).backups,
       loadHealthReports: () => loadDesktopHealthReports(),
+      loadProfiles: async () => {
+        const zh = legacyLocale(menuLocale) === 'zh'
+        const labels = {
+          ready: zh ? '就绪' : 'Ready', 'needs-repair': zh ? '需要维修' : 'Needs repair',
+          busy: zh ? '使用中' : 'In use', skipped: zh ? '已跳过' : 'Skipped',
+          invalid: zh ? '配置无效' : 'Invalid', error: zh ? '检查失败' : 'Inspection failed'
+        }
+        return (await profileMaintenance.inspect()).map(report => ({
+          name: report.name, status: labels[report.status],
+          repairable: report.kind === 'normal' && report.status !== 'busy' && report.status !== 'error',
+          detail: [report.detail,
+            ...report.conflicts.map(issue => issue.packageName + ': ' + issue.installedVersion + ' → ' + issue.bundledVersion + ' (' + issue.reason + ')'),
+            ...(report.missingDependencies.length ? [(zh ? '缺少依赖：' : 'Missing dependencies: ') + report.missingDependencies.join(', ')] : [])
+          ].filter(Boolean).join('\n')
+        }))
+      },
+      repairProfiles: async selection => {
+        const zh = legacyLocale(menuLocale) === 'zh'
+        const names = selection === 'all' ? (zh ? '全部普通 Profile' : 'all normal Profiles') : selection.join(', ')
+        if (!await confirmMaintenance(
+          zh ? '对 ' + names + ' 执行增量依赖修复？现有依赖树和锁文件将保留供 pnpm 更新，可能下载缺失依赖并运行安装脚本。使用中的 Profile 会跳过。'
+            : 'Incrementally repair ' + names + '? The existing tree and lockfile are retained for pnpm updates. Missing dependencies may download and installation scripts may run. Profiles in use are skipped.',
+          zh ? '修复依赖' : 'Repair dependencies'
+        )) return { ok: true, notice: zh ? '已取消，依赖未修改。' : 'Cancelled; dependencies were not changed.' }
+        const results = await profileMaintenance.repair(selection)
+        return {
+          ok: results.every(result => result.status === 'repaired'),
+          notice: results.length ? results.map(result => result.name + ': ' + (result.status === 'repaired' ? (zh ? '依赖复检完成；运行时需退出安全模式后验证' : 'Dependencies checked; runtime validation requires leaving Safe Mode') : (result.detail ?? result.status))).join('\n')
+            : (zh ? '没有可维修的普通 Profile。' : 'No normal Profiles are available for repair.')
+        }
+      },
       upgradePlugins: plugins => upgradeDesktopPlugins(plugins),
       openRecoveryDirectory: () => revealPath(dshHome, app.getLocale().toLowerCase().startsWith('zh')
         ? '已打开 Profile 恢复材料目录。'

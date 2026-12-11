@@ -10,7 +10,6 @@ import { ensureHostBundle, hostBundle } from './host-bundle-helper'
 
 // Enabled Loader ids from a real Host. Anonymous ids change every boot, so those rows use their module name.
 const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
-  '@deepseek-ai/dsh-client-ui-directory-picker-native',
   '@deepseek-ai/dsh-host-directory-picker-native',
   'include',
   'include:action-cards',
@@ -95,6 +94,7 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:session',
   'include:session-checkpoint-policy',
   'include:session-controller',
+  'include:session-data-persisted',
   'include:session-log-deepseek',
   'include:session-log-download',
   'include:session-persistence-jsonl',
@@ -146,6 +146,8 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:ui-conversation',
   'include:ui-cordis',
   'include:ui-deliverables',
+  'include:ui-directory-picker-browse',
+  'include:ui-directory-picker-native',
   'include:ui-dockkit',
   'include:ui-file-actions',
   'include:ui-file-drag',
@@ -160,6 +162,7 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:ui-plan',
   'include:ui-plugin-manager',
   'include:ui-primitives',
+  'include:ui-react',
   'include:ui-reference',
   'include:ui-renderer',
   'include:ui-responsive',
@@ -210,7 +213,6 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
 ]
 
 const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
-  '@deepseek-ai/dsh-client-ui-directory-picker-native',
   '@deepseek-ai/dsh-host-directory-picker-native',
   'include',
   'include:action-cards',
@@ -291,6 +293,7 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:session',
   'include:session-checkpoint-policy',
   'include:session-controller',
+  'include:session-data-persisted',
   'include:session-log-deepseek',
   'include:session-log-download',
   'include:session-persistence-jsonl',
@@ -342,6 +345,8 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:ui-conversation',
   'include:ui-cordis',
   'include:ui-deliverables',
+  'include:ui-directory-picker-browse',
+  'include:ui-directory-picker-native',
   'include:ui-dockkit',
   'include:ui-file-actions',
   'include:ui-file-drag',
@@ -356,6 +361,7 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:ui-plan',
   'include:ui-plugin-manager',
   'include:ui-primitives',
+  'include:ui-react',
   'include:ui-reference',
   'include:ui-renderer',
   'include:ui-responsive',

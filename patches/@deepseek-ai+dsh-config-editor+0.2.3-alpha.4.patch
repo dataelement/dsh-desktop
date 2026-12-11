@@ -1,0 +1,78 @@
+diff --git a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+index e08e9ce..af0d11e 100644
+--- a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+@@ -3,7 +3,7 @@ import { join } from "node:path";
+ import { isDeepStrictEqual } from "node:util";
+ import { Context, Service } from "@deepseek-ai/cordis";
+ import { parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
+-import { composeEntries, loadProfileDirectory, readProfilePatches, reconcileProfilePatches } from "@deepseek-ai/dsh-app-boot";
++import { composeEntries, loadProfileDirectory, profilePluginName, readProfilePatches, reconcileProfilePatches } from "@deepseek-ai/dsh-app-boot";
+ import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+ import { Scalar, isMap, isNode, isSeq, parseDocument, visit } from "yaml";
+ //#region lib/types/index.js
+@@ -163,7 +163,8 @@ var ConfigEditor = class extends Service {
+ 			if (fiber?.state === 2) fiber.resolveConfig(next);
+ 			else if (requireActive) throw new Error("Configuration plugin is no longer active");
+ 			await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
+-				const index = items.items.findLastIndex((item, index) => isMap(item) && document.getIn([index, "id"]) === id && !item.has("insert") && (!item.has("name") || document.getIn([index, "name"]) === entry.options.name));
++				const name = profilePluginName(entry.options);
++				const index = items.items.findLastIndex((item, index) => isMap(item) && document.getIn([index, "id"]) === id && !item.has("insert"));
+ 				if (isDeepStrictEqual(next, inherited)) for (let index = items.items.length - 1; index >= 0; index--) {
+ 					const row = items.items[index];
+ 					if (!isMap(row) || document.getIn([index, "id"]) !== id || row.has("insert")) continue;
+@@ -172,10 +173,13 @@ var ConfigEditor = class extends Service {
+ 				}
+ 				else if (index < 0) document.add(document.createNode({
+ 					id,
+-					name: entry.options.name,
++					name,
+ 					config: next
+ 				}));
+-				else document.setIn([index, "config"], document.createNode(next));
++				else {
++					document.setIn([index, "config"], document.createNode(next));
++					if (document.getIn([index, "name"]) !== name) document.setIn([index, "name"], name);
++				}
+ 			});
+ 		});
+ 	}
+diff --git a/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts b/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
+index 9faaba4..3070baf 100644
+--- a/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
+@@ -6,7 +6,7 @@ import { Context, FiberState, Service } from '@deepseek-ai/cordis'
+ import { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+ import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
+ import type {} from '@deepseek-ai/dsh-hmr'
+-import { composeEntries, loadProfileDirectory, readProfilePatches, reconcileProfilePatches } from '@deepseek-ai/dsh-app-boot'
++import { composeEntries, loadProfileDirectory, profilePluginName, readProfilePatches, reconcileProfilePatches } from '@deepseek-ai/dsh-app-boot'
+ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+ import { isMap, isNode, isSeq, parseDocument, Scalar, visit, type Document, type YAMLSeq } from 'yaml'
+ 
+@@ -190,9 +190,9 @@ export class ConfigEditor extends Service {
+       if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)
+       else if (requireActive) throw new Error('Configuration plugin is no longer active')
+       await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
++        const name = profilePluginName(entry.options)
+         const index = items.items.findLastIndex((item, index) => isMap(item)
+-          && document.getIn([index, 'id']) === id && !item.has('insert')
+-          && (!item.has('name') || document.getIn([index, 'name']) === entry.options.name))
++          && document.getIn([index, 'id']) === id && !item.has('insert'))
+         if (isDeepStrictEqual(next, inherited)) {
+           for (let index = items.items.length - 1; index >= 0; index--) {
+             const row = items.items[index]
+@@ -200,8 +200,11 @@ export class ConfigEditor extends Service {
+             row.delete('config')
+             if (row.items.length === Number(row.has('id')) + Number(row.has('name'))) deleteItem(document, items, index)
+           }
+-        } else if (index < 0) document.add(document.createNode({ id, name: entry.options.name, config: next }))
+-        else document.setIn([index, 'config'], document.createNode(next))
++        } else if (index < 0) document.add(document.createNode({ id, name, config: next }))
++        else {
++          document.setIn([index, 'config'], document.createNode(next))
++          if (document.getIn([index, 'name']) !== name) document.setIn([index, 'name'], name)
++        }
+       })
+     })
+   }

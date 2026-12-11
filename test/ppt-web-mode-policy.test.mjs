@@ -76,7 +76,7 @@ it('rejects mismatched assembly identities and ignores agentless assemblies', as
 it('routes the real alpha Office skill without disabling Word/Excel or its scoped document tools', async () => {
   const runtime = await policyRuntime(cleanups), { root } = runtime
   await root.plugin(await import('@deepseek-ai/dsh-skill-office'), {})
-  root.provide('workingDirectory', { ensure: async () => process.cwd() })
+  root.provide('workingDirectory', { ensure: async () => process.cwd(), environment: () => undefined })
   root.provide('fs', {})
   await root.plugin(await import('@deepseek-ai/dsh-tool-skill'), {})
   await root.plugin(await import('@deepseek-ai/dsh-tool-document'), {})

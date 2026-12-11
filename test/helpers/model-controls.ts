@@ -32,9 +32,11 @@ export async function modelControls(initial: Model, options: { levels?: string[]
   const source = (await readFile(settingsModelsClient, 'utf8')).replace(/exports\.apply\s*=\s*apply;/, 'exports.controls = { ModelReasoningEfforts, ModelInputTypes, validateReasoningEfforts, en, zh }; exports.apply = apply;')
   let controls: NativeControls | undefined
   let typing: unknown
-  const jsx = (type: unknown, props: Node['props']) => ({ type, props })
+  const jsx = (type: unknown, props: Node['props']) => typeof type === 'function'
+    ? (type as (props: Node['props']) => unknown)(props)
+    : { type, props }
   const modules = {
-    react: { useState: () => [typing, (value: unknown) => { typing = value }] },
+    react: { useState: () => [typing, (value: unknown) => { typing = value }], useCallback: (fn: unknown) => fn },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     '@deepseek-ai/dsh-client-ui-primitives/client': { Switch: 'switch', Checkbox: 'checkbox', Tooltip: 'tooltip', IconTrashOutlineRegular: 'svg', IconPlusOutlineRegular: 'svg' },
     '@deepseek-ai/dsh-client-store': {}

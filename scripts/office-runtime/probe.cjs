@@ -19,7 +19,7 @@ async function probe(appRoot, resources, fixtures) {
   const ctx = new Context()
   const fibers = []
   try {
-    for (const name of ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-projection', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-skill']) {
+    for (const name of ['@deepseek-ai/dsh-session-store', '@deepseek-ai/dsh-session-projection', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-skill']) {
       const plugin = await load(name)
       fibers.push(await ctx.plugin(plugin.default ?? plugin))
     }

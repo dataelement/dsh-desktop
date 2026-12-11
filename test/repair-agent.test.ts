@@ -7,9 +7,9 @@ import {
 } from '../src/main/repair-agent'
 
 describe('RepairAgentService', () => {
-  it.each(['en', 'zh'] as const)('targets the desktop Profile (%s)', locale => {
+  it.each(['en', 'zh'] as const)('briefs repair across all Profiles instead of assuming web (%s)', locale => {
     const prompt = buildSystemRepairPrompt({ locale, platform: 'test', arch: 'test', nodeVersion: 'test', desktopVersion: 'test', workspaceDirectory: '/fixture/home', logsSample: [] })
-    expect(prompt).not.toContain('Enterprise')
+    expect(prompt).toContain('Enterprise')
     expect(prompt).toContain('profiles')
     expect(prompt).toContain('desktop')
   })

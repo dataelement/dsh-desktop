@@ -10,6 +10,7 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import { SAFE_MODE_PROFILE } from '../shared/safe-mode-profile'
 import { readInstallationPlugins } from './installation-plugins'
 import { readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
+import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { SessionId, type SessionId as SessionIdentity } from '@deepseek-ai/dsh-session/types'
 
@@ -73,9 +74,17 @@ export function sessionDragAddress(address: string): { readonly sessionId: Sessi
 
 const UNSTABLE_ENTRY_ID = /^[0-9a-f]{8}$/u
 
+/** Display metadata for one Loader entry. Absent when the profile has no package lookup. */
+function pluginDisplayMeta(ctx: Context, specifier: string, parentURL: string): PluginLocalizedMeta | undefined {
+  const packages = ctx.get('pluginPackages')
+  if (packages == null || typeof packages.metaOf !== 'function') return undefined
+  return packages.metaOf(specifier, parentURL)
+}
+
 /** Enabled plugin ids after disabled expressions run. Anonymous Loader ids are replaced by their module name. */
 export async function enabledPluginIds(ctx: Context): Promise<string[]> {
-  const snapshot = await readPluginInventory(ctx)
+  // 0.2.3-alpha.4 invokes this callback for every entry that has a resolution base.
+  const snapshot = await readPluginInventory(ctx, (specifier, parentURL) => pluginDisplayMeta(ctx, specifier, parentURL))
   return snapshot.entries.flatMap(entry => {
     if (!entry.enabled) return []
     return [UNSTABLE_ENTRY_ID.test(entry.entryId) ? entry.moduleName : entry.entryId]

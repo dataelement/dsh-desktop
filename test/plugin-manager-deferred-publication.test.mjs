@@ -65,7 +65,7 @@ async function fixture({ installed = true, restartRequired = installed, replaced
     profile: { dir, name: 'web', startedBundles: [], installAnchor: resolve('node_modules/@deepseek-ai/dsh/package.json') },
     ownerContext: { get: name => name === 'profileBundlePackageBackend' ? backend : name === 'hmr' ? hmr : undefined, emit: vi.fn(), parallel: vi.fn(async () => {}) },
     abort: new AbortController(), installs: new Map(), installedFrom: new Map(), packageOperations: new Set(),
-    managementBundles: new Set(), ownerEntryId: 'include:manager', lockWaitMs: 1000
+    managementBundles: new Set(), ownerEntryId: 'include:manager', lockWaitMs: 1000, metas: new Map()
   })
   return { home, dir, legacy, generation, manager, backend, rollback, hmr, initial }
 }

@@ -36,6 +36,85 @@
       .column { display: flex; flex: 1 1 auto; flex-direction: column; width: min(100%, var(--page-max)); min-height: 0; margin-inline: auto; }
       .summary, .notice, .safety, .actions, .list-heading, .empty { flex-shrink: 0; }
       h1:empty { display:none; }
+      .content.with-profiles { overflow: auto; }
+      .with-profiles .column { flex: 0 0 auto; }
+      .with-profiles .list-card { flex-shrink: 0; max-height: 240px; }
+      .profile-maintenance { margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+      .profile-maintenance h2 { margin: 0 0 10px; font-size: 14px; }
+      .profile-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+      .profile-field label { font-size: 13px; font-weight: 500; }
+      .profile-select { position: relative; display: inline-flex; min-width: min(128px, 100%); max-width: min(240px, 100%); }
+      /* Keep native selection semantics with an in-page picker styled like DSH Menu. */
+      .profile-select select {
+        appearance: none;
+        appearance: base-select;
+        flex: 1;
+        align-items: center;
+        min-width: 0;
+        max-width: 100%;
+        height: 32px;
+        padding: 0 32px 0 10px;
+        border: 0.5px solid var(--strong);
+        border-radius: 12px;
+        color: var(--ink);
+        background: color-mix(in srgb, var(--surface) 70%, var(--soft));
+        font: inherit;
+        font-size: 14px;
+        line-height: 22px;
+        text-overflow: ellipsis;
+        cursor: pointer;
+      }
+      :root[data-theme="light"] .profile-select select { color-scheme: light; }
+      :root[data-theme="dark"] .profile-select select { color-scheme: dark; }
+      .profile-select select:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); }
+      .profile-select select:disabled { cursor: default; }
+      .profile-select:has(select:disabled) { opacity: .6; }
+      @media (hover: hover) { .profile-select select:hover:not(:disabled) { background: var(--soft); } }
+      .profile-select svg { position: absolute; right: 12px; top: 10px; color: var(--muted); pointer-events: none; }
+      .profile-select select::picker-icon { display: none; }
+      .profile-select select::picker(select) {
+        --profile-menu-fill: light-dark(#fcfdfe, #2b2c30);
+        appearance: base-select;
+        min-width: max(184px, anchor-size(width, 0px));
+        max-width: min(360px, calc(100vw - 24px));
+        max-height: min(272px, 45dvh);
+        margin-block: 4px;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        color: var(--ink);
+        background: var(--profile-menu-fill);
+        box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+      }
+      .profile-select option {
+        --profile-menu-hover: light-dark(rgb(38 49 72 / .06), rgb(255 255 255 / .08));
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 34px;
+        padding: 6px 30px 6px 8px;
+        border-radius: 12px;
+        background: transparent;
+        font-size: 13px;
+        line-height: 20px;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+      .profile-select option:not(:disabled):is(:hover, :focus-visible) { background: var(--profile-menu-hover); }
+      .profile-select option:focus-visible { outline: none; }
+      .profile-select option:disabled { color: var(--muted); cursor: default; }
+      .profile-select option::checkmark { position: absolute; inset-inline-end: 8px; top: 7px; width: 14px; }
+      @media (forced-colors: active) { .profile-select option:focus-visible { outline: 1px solid Highlight; outline-offset: -1px; } }
+      .profile-option-copy { flex: 1; min-width: 0; }
+      .profile-option-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+      .profile-option-name { min-width: 0; }
+      .profile-option-status { flex: 0 0 auto; max-width: 50%; color: var(--muted); font-size: 12px; text-align: end; }
+      .profile-option-detail { display: block; color: var(--muted); font-size: 12px; line-height: 18px; white-space: pre-wrap; }
+      .profile-select selectedcontent { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .profile-select selectedcontent .profile-option-summary { display: block; overflow: hidden; text-overflow: ellipsis; }
+      .profile-select selectedcontent :is(.profile-option-status, .profile-option-detail) { display: none; }
+      .profile-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .profile-feedback { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
       .summary { margin: 0 0 10px; color: var(--muted); font-size: 14px; line-height: 1.55; }
       .notice { display: none; flex-shrink: 0; max-height: min(28vh, 220px); overflow: auto; margin: 0 0 14px; padding: 11px 13px; border-radius: 10px; font-size: 12px; line-height: 1.5; }
       .notice.error { color: var(--danger); background: rgba(195,59,56,.08); }
@@ -148,6 +227,26 @@
         <h1 id="heading"></h1>
         <p class="summary" id="summary"></p>
         <button class="agent-link" id="repair-agent" type="button"></button>
+        <section class="profile-maintenance" id="profile-maintenance" aria-labelledby="profile-heading" hidden>
+          <h2 id="profile-heading"></h2>
+          <div class="profile-field">
+            <label for="profile-selector" id="profile-selector-label"></label>
+            <span class="profile-select">
+              <select id="profile-selector">
+                <button type="button"><selectedcontent></selectedcontent></button>
+              </select>
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </div>
+          <div class="profile-actions">
+            <button class="button" id="profiles-inspect" type="button"></button>
+            <button class="button" id="profiles-repair" type="button"></button>
+            <button class="button" id="profiles-repair-all" type="button"></button>
+          </div>
+          <p class="profile-feedback" id="profile-feedback" role="status" aria-live="polite"></p>
+        </section>
         <section class="list-card" aria-labelledby="selection-hint">
           <label class="list-heading"><input type="checkbox" id="select-all" /><span id="selection-hint"></span></label>
           <ul class="plugins" id="items"></ul>
@@ -288,6 +387,88 @@
           setText('notice-full', model.notice)
         }
         notice.classList.add('visible', model.noticeTone === 'success' ? 'success' : 'error')
+      }
+      const maintenance = model.profileMaintenance
+      if (maintenance) {
+        const zh = model.locale === 'zh'
+        const section = document.getElementById('profile-maintenance')
+        section.hidden = false
+        document.querySelector('.content').classList.add('with-profiles')
+        setText('profile-heading', zh ? '普通 Profile 维护' : 'Normal Profile maintenance')
+        setText('profile-selector-label', zh ? '选择 Profile' : 'Select Profile')
+        setText('profiles-inspect', zh ? '检查 / 刷新' : 'Inspect / refresh')
+        setText('profiles-repair', zh ? '修复所选 Profile…' : 'Repair selected Profile…')
+        setText('profiles-repair-all', zh ? '修复所有普通 Profile…' : 'Repair all normal Profiles…')
+        const selector = document.getElementById('profile-selector')
+        const reports = Array.isArray(maintenance.reports) ? maintenance.reports : []
+        const hasRepairableProfile = reports.some(report => report.repairable !== false)
+        if (reports.length > 0 && !hasRepairableProfile) {
+          const placeholder = document.createElement('option')
+          placeholder.value = ''
+          placeholder.textContent = zh ? '查看状态' : 'View statuses'
+          placeholder.hidden = placeholder.disabled = placeholder.selected = true
+          selector.appendChild(placeholder)
+        }
+        for (const report of reports) {
+          const option = document.createElement('option')
+          option.value = String(report.name)
+          option.disabled = report.repairable === false
+          const copy = document.createElement('span')
+          copy.className = 'profile-option-copy'
+          const summary = document.createElement('span')
+          summary.className = 'profile-option-summary'
+          const name = document.createElement('span')
+          name.className = 'profile-option-name'
+          name.textContent = option.value
+          const status = document.createElement('span')
+          status.className = 'profile-option-status'
+          status.textContent = String(report.status)
+          summary.append(name, ' ', status)
+          copy.appendChild(summary)
+          if (report.detail) {
+            const detail = document.createElement('span')
+            detail.className = 'profile-option-detail'
+            detail.textContent = String(report.detail)
+            copy.append(' ', detail)
+          }
+          option.appendChild(copy)
+          selector.appendChild(option)
+        }
+        const inspect = document.getElementById('profiles-inspect')
+        const repair = document.getElementById('profiles-repair')
+        const repairAll = document.getElementById('profiles-repair-all')
+        inspect.hidden = !maintenance.canInspect
+        repair.hidden = repairAll.hidden = !maintenance.canRepair
+        selector.disabled = reports.length === 0
+        repair.disabled = !hasRepairableProfile
+        if (reports.length === 0) setText('profile-feedback', zh ? '没有可维护的普通 Profile。' : 'No normal Profiles available for maintenance.')
+        let profileBusy = false
+        const runProfileAction = async (action, selection) => {
+          if (profileBusy) return
+          profileBusy = true
+          const controls = Array.from(document.querySelectorAll('button, input, select'))
+          const disabled = controls.map(control => control.disabled)
+          controls.forEach(control => { control.disabled = true })
+          section.setAttribute('aria-busy', 'true')
+          setText('profile-feedback', action === 'profiles-inspect'
+            ? (zh ? '正在检查 Profile…' : 'Inspecting Profiles…')
+            : (zh ? '正在修复 Profile…' : 'Repairing Profiles…'))
+          try {
+            const result = await window.dshSafeMode.action(action, selection)
+            if (!result || result.ok === false) throw new Error(result && (result.error || result.notice) || (zh ? '操作未完成，请重试。' : 'The operation did not complete. Try again.'))
+          } catch (error) {
+            section.setAttribute('aria-busy', 'false')
+            setText('profile-feedback', (zh ? '操作失败：' : 'Operation failed: ') + (error instanceof Error ? error.message : String(error)))
+            controls.forEach((control, index) => { control.disabled = disabled[index] })
+            profileBusy = false
+          }
+        }
+        inspect.addEventListener('click', () => void runProfileAction('profiles-inspect', {}))
+        repair.addEventListener('click', () => {
+          const selected = selector.selectedOptions[0]
+          if (selected?.value && !selected.disabled) void runProfileAction('profiles-repair', { profiles: [selected.value] })
+        })
+        repairAll.addEventListener('click', () => void runProfileAction('profiles-repair', { all: true }))
       }
       const list = document.getElementById('items')
       const empty = document.getElementById('empty')

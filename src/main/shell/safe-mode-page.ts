@@ -1,5 +1,6 @@
 import { desktopResourceUrl, SAFE_MODE_PAGE } from '../desktop-protocol'
 import type { SafeModeViewModel } from '../safe-mode'
+import { SAFE_MODE_PROFILE } from '../../shared/safe-mode-profile'
 
 /** Normal profile the Safe Mode page edits. The safe profile itself stays untouched. */
 export const DESKTOP_PROFILE = 'desktop'
@@ -7,7 +8,15 @@ export const DESKTOP_PROFILE = 'desktop'
 const PLUGIN_NAME = /^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/
 const REMOVAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
+/** Profile directory names only; recovery and dependency directories are never maintenance targets. */
+export function isSafeModeMaintenanceProfileName(name: string): boolean {
+  return name.length > 0 && name.length <= 255 && !name.startsWith('.') &&
+    !/[\/\\\0]/.test(name) && name !== SAFE_MODE_PROFILE && name !== 'node_modules'
+}
+
 export type SafeModeManagerAction =
+  | { type: 'profiles-inspect' }
+  | { type: 'profiles-repair'; profiles: string[] | 'all' }
   | { type: 'apply'; plugins: string[] }
   | { type: 'enable'; plugins: string[] }
   | { type: 'restart' }
@@ -32,6 +41,23 @@ export function safeModePageUrl(model: SafeModeViewModel, seq: string, theme: st
  * Page actions the manager accepts. An unknown action is ignored by the caller.
  */
 export function readSafeModeManagerAction(action: unknown, selection: unknown): SafeModeManagerAction | undefined {
+  if (action === 'profiles-inspect') return { type: 'profiles-inspect' }
+  if (action === 'profiles-repair') {
+    if (typeof selection !== 'object' || selection === null) return undefined
+    if ('all' in selection) {
+      return selection.all === true && !('profiles' in selection)
+        ? { type: 'profiles-repair', profiles: 'all' }
+        : undefined
+    }
+    if (!('profiles' in selection) || !Array.isArray(selection.profiles)) return undefined
+    const profiles: string[] = []
+    if (selection.profiles.length === 0 || selection.profiles.length > 200) return undefined
+    for (const name of selection.profiles) {
+      if (typeof name !== 'string' || !isSafeModeMaintenanceProfileName(name) || profiles.includes(name)) return undefined
+      profiles.push(name)
+    }
+    return { type: 'profiles-repair', profiles }
+  }
   if (action === 'restart') return { type: 'restart' }
   if (action === 'quit') return { type: 'quit' }
   if (action === 'recovery-open') return { type: 'recovery-open' }

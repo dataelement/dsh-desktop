@@ -1,7 +1,7 @@
 {
   "repository": "deepseek-ai/deepseek-harness",
   "commit": "9c2670d3bce5275e0d1610272958121af87787bb",
-  "dshVersion": "0.2.3-alpha.3",
+  "dshVersion": "0.2.3-alpha.4",
   "portedDshVersion": "0.2.2-rc.5",
   "modules": [
     {
@@ -11,6 +11,7 @@
         "数据目录是 userData/harness，不用 ~/.dsh",
         "不接入官方强制更新、欢迎窗、托盘和官方更新；启动页用现有鲸鱼页 splash.html",
         "最小壳只接启动、协议、窗口安全和后端生命周期",
+        "启动前发现并逐个检查所有普通 Profile（含 Enterprise 和自定义名称），只在闲置时定点清理冲突官方入口；不自动安装或整树备份，Safe Mode 提供单个/批量增量维修；这是官方 applyRelease 之外的产品差异",
         "普通启动在 registry 锁下移除目标目录已消失的 generation 指针并投影 desktop；安全模式跳过普通投影",
         "启动前复制 profiles/web，关闭产品分析、官方账号界面和官方品牌，侧边栏品牌改挂 dsh-desktop-client-ui，普通 profile 再挂 dsh-desktop-workbenches、dsh-desktop-market-installer、dsh-desktop-office 和 dsh-ppt-composer；Safe Mode 不挂工作台、市场、Office 和 PPT，且不把账号会话接到用量页或充值页",
         "页面脚本之前把当前 profile 的 desktop-storage.json 交给 localStorage，官方界面打开已记住的会话，不在已有工作区新建空会话",
@@ -113,7 +114,7 @@
       "upstream": ["apps/desktop-host/src/index.ts"],
       "divergences": [
         "profile 名读取 DSH_DESKTOP_PROFILE，缺省 desktop",
-        "Host 在首次读取 Profile 前持有进程生命周期 lease，与 desktop 启动投影互斥；发现未完成安装标记时拒绝启动",
+        "Host 在首次读取 Profile 前持有进程生命周期 lease，与多 Profile 清理、增量维修及 desktop 启动投影互斥；发现未完成安装标记时拒绝启动",
         "不安装官方更新任务、文件拖放和 Platform 会话发布。Office 引擎解析仍在进入 profile 之前注册；DSH_PRIMARY_RUNTIME 在 profile 求值前写入",
         "启动后订阅插件操作事件，经 IPC 交给壳",
         "响应壳的 file-drag-resource，用会话文件系统授权本地文件",

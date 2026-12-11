@@ -25,7 +25,7 @@ async function mountComponent(editorName) {
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value }]
     },
-    useId: () => 'model-row', useMemo: fn => fn(), useEffect() {}, useRef(value) {
+    useId: () => 'model-row', useMemo: fn => fn(), useCallback: fn => fn, useEffect() {}, useRef(value) {
       const index = cursor++
       if (!(index in states)) states[index] = { current: value }
       return states[index]
@@ -120,7 +120,7 @@ it.each(['loading', 'missing-key', 'ready', 'error'])('onboarding handles %s wit
   const source = (await readFile(path, 'utf8')).replace(/exports\.apply\s*=\s*apply;/, 'exports.dialog = DeepSeekOnboardingDialog; exports.apply = apply;')
   let dialog
   const effects = []
-  const react = { useState: initial => [initial, () => {}], useEffect: fn => effects.push(fn) }
+  const react = { useState: initial => [initial, () => {}], useEffect: fn => effects.push(fn), useCallback: fn => fn }
   const jsx = (type, props) => ({ type, props })
   vm.runInNewContext(source, { window: { __ModuleLoader__: { load({ factory }) {
     dialog = factory(id => ({ react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '@deepseek-ai/dsh-client-ui-primitives/client': {}, '@deepseek-ai/dsh-client-store': {} })[id]).dialog

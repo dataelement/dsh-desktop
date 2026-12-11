@@ -116,6 +116,14 @@ describe('DSH Desktop client slot occupants', () => {
     expect(appended[0]?.textContent).toContain("[data-dsh-preset-search]")
     expect(appended[0]?.textContent).toContain("[data-dsh-market-nav-icon] span[class*=\"navIcon\"]")
     expect(appended[0]?.textContent).toContain("[data-dsh-better-sidebar-settings-nav] span[class*=\"navIcon\"]")
+    const tooltipCss = appended[0]?.textContent ?? ''
+    expect(tooltipCss).toContain('body:not([data-ds-dark-theme])')
+    expect(tooltipCss).toContain('--dsw-alias-tooltip-bg: var(--dsw-static-neutral-bluish-00)')
+    expect(tooltipCss).toContain('--dsw-alias-tooltip-label: var(--dsw-alias-label-primary)')
+    expect(tooltipCss).toContain('--dsw-alias-tooltip-key-bg: color-mix(in srgb, var(--dsw-alias-tooltip-bg), black 8%)')
+    expect(tooltipCss).toContain('[role="tooltip"][data-side]')
+    expect(tooltipCss).toContain('border: 1px solid var(--dsw-alias-border-l2)')
+    expect(tooltipCss).not.toContain('body[data-ds-dark-theme]')
     disposeStyle?.()
     expect(removeStyle).toHaveBeenCalledOnce()
 

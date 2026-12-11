@@ -38,15 +38,11 @@ describe('release CI scheduling', () => {
     expect(enabled(jobs['windows-x64'].if, { event: 'pull_request' })).toBe(true)
   })
 
-  it('builds the exact-version Windows CUA payload after npm installation and before build or tests', () => {
+  it('installs the published Windows CUA payload instead of rebuilding it', () => {
     const steps = jobs['windows-x64'].steps
-    const prepare = steps.findIndex(item => item.name === 'Prepare same-version Windows CUA native payload')
-    expect(prepare).toBeGreaterThan(steps.findIndex(item => item.run?.startsWith('npm ci')))
-    expect(prepare).toBeLessThan(steps.findIndex(item => item.run === 'npm run build'))
-    expect(prepare).toBeLessThan(steps.findIndex(item => item.name === 'Run complete Windows test suite'))
-    expect(steps[prepare].run).toContain('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }')
-    const source = JSON.parse(readFileSync('scripts/cua-windows/source.json', 'utf8'))
-    expect(steps.find(item => item.uses === 'actions/setup-dotnet@v4').with['dotnet-version']).toBe(source.sdkVersion)
+    expect(steps.some(item => item.name === 'Prepare same-version Windows CUA native payload')).toBe(false)
+    expect(steps.some(item => item.uses === 'actions/setup-dotnet@v4')).toBe(false)
+    expect(steps.findIndex(item => item.run === 'npm run build')).toBeGreaterThan(steps.findIndex(item => item.run?.startsWith('npm ci')))
   })
 
   it('records final signed runtime sidecars after signing and before uploading', () => {

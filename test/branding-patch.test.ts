@@ -15,7 +15,7 @@ describe('DSH Desktop sidebar branding', () => {
     // rc.4 ships this layout client minified; the platform checks are unchanged.
     expect(client).toContain('document.documentElement.dataset.platform===`darwin`')
     expect(client).toContain('document.documentElement.hasAttribute(`data-windows-titlebar`)')
-    expect(client).toContain('const collapsedWidth=drawer||darwin||windowsTitlebar?0:56')
+    expect(client).toContain('const collapsedWidth=!sidebarOccupied||drawer||darwin||windowsTitlebar?0:56')
     expect(client).toContain('sidebar===0?collapsedWidth')
   })
 
