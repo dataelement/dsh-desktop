@@ -27,8 +27,9 @@
 import { spawn } from 'node:child_process'
 import { existsSync, realpathSync, watch } from 'node:fs'
 import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { disableGeneration, withRegistryLock } from './generations/registry.mjs'
 import { hideConsoleImportArguments } from './windows-hide-console.mjs'
 
 export const SIDELINE_MARKER = '.dsh-old-'
@@ -95,6 +96,7 @@ function delay(milliseconds) {
 
 const PROJECTION_VERSION = 1
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu
+const GENERATION_RETIRE_COMMANDS = new Set(['add', 'update', 'up'])
 const GIT_PREPARE_KEY_PATTERN = /^(?<name>(?:@[A-Za-z0-9-~][A-Za-z0-9._~-]*\/)?[A-Za-z0-9-~][A-Za-z0-9._~-]*)@git\+ssh:\/\/git@github\.com\/(?<owner>[A-Za-z0-9_.-]+)\/(?<repo>[A-Za-z0-9_.-]+)\.git#(?<sha>[0-9a-f]{40})(?<subpath>&path:\/(?:(?!\.\.?\/)[A-Za-z0-9_.-]+\/)*(?!\.\.?$)[A-Za-z0-9_.-]+)?$/u
 const ALLOW_BUILDS_BLOCK_PATTERN = /allowBuilds:[ \t]*\r?\n((?:[ \t]+[^\r\n]*\r?\n?)*)/gu
 
@@ -211,13 +213,44 @@ async function approveGitPrepareRetry(profileDirectory, output) {
  * The ownership marker survives the temporary manifest so a crash is safe:
  * cold start can always derive the visible fields again from desired.json.
  */
-export async function suspendGenerationProjectionForPnpm(profileDirectory) {
+function pnpmSubcommand(args) {
+  for (const arg of args.slice(1)) {
+    if (typeof arg !== 'string' || arg.startsWith('-')) continue
+    return arg
+  }
+  return undefined
+}
+
+function removeProjectedPluginMarker(manifest, pluginName) {
+  const plugins = manifest.dsh?.desktop?.generationProjection?.plugins
+  if (!isRecord(plugins) || !Object.hasOwn(plugins, pluginName)) return
+  delete plugins[pluginName]
+  if (Object.keys(plugins).length > 0) return
+  delete manifest.dsh.desktop.generationProjection
+  if (Object.keys(manifest.dsh.desktop).length === 0) delete manifest.dsh.desktop
+  if (Object.keys(manifest.dsh).length === 0) delete manifest.dsh
+}
+
+async function retireGenerationsFromRegistry(profileDirectory, pluginNames) {
+  if (pluginNames.length === 0) return
+  const profilesDir = dirname(profileDirectory)
+  if (basename(profilesDir) !== 'profiles') return
+  if (!existsSync(join(profilesDir, '.generations', 'desired.json'))) return
+  const dshHome = dirname(profilesDir)
+  await withRegistryLock(dshHome, async () => {
+    for (const name of pluginNames) {
+      await disableGeneration(dshHome, name)
+    }
+  })
+}
+
+export async function suspendGenerationProjectionForPnpm(profileDirectory, options = {}) {
   const manifestPath = join(profileDirectory, 'package.json')
   let text
   try {
     text = await readFile(manifestPath, 'utf8')
   } catch (error) {
-    if (error?.code === 'ENOENT') return { plugins: [], restore: async () => undefined }
+    if (error?.code === 'ENOENT') return { plugins: [], restore: async () => [] }
     throw error
   }
 
@@ -236,7 +269,7 @@ export async function suspendGenerationProjectionForPnpm(profileDirectory) {
     ? Object.keys(projection.plugins).filter((name) => PACKAGE_NAME_PATTERN.test(name))
     : []
   if (projectedPlugins.length === 0) {
-    return { plugins: [], restore: async () => undefined }
+    return { plugins: [], restore: async () => [] }
   }
 
   const dependencies = manifest.dependencies === undefined ? {} : manifest.dependencies
@@ -265,7 +298,7 @@ export async function suspendGenerationProjectionForPnpm(profileDirectory) {
       changed = true
     }
   }
-  if (!changed) return { plugins: [], restore: async () => undefined }
+  if (!changed) return { plugins: [], restore: async () => [] }
 
   manifest.dependencies = dependencies
   if (Object.keys(overrides).length > 0) pnpm.overrides = overrides
@@ -277,8 +310,8 @@ export async function suspendGenerationProjectionForPnpm(profileDirectory) {
   let restored = false
   return {
     plugins: projectedPlugins,
-    restore: async () => {
-      if (restored) return
+    restore: async ({ retireInstalled = false } = {}) => {
+      if (restored) return []
       const currentText = await readFile(manifestPath, 'utf8')
       let current
       try {
@@ -292,7 +325,17 @@ export async function suspendGenerationProjectionForPnpm(profileDirectory) {
       const currentDependencies = isRecord(current.dependencies) ? current.dependencies : {}
       const currentPnpm = isRecord(current.pnpm) ? current.pnpm : {}
       const currentOverrides = isRecord(currentPnpm.overrides) ? currentPnpm.overrides : {}
+      const retired = []
       for (const [name, state] of owned) {
+        // When `pnpm add`/`update` replaces a projected plugin directly (such as
+        // dshmarket updating itself in place), keep pnpm's new spec and retire
+        // the old generation pointer so launch does not revert it or report drift.
+        if (retireInstalled && Object.hasOwn(currentDependencies, name)) {
+          delete currentOverrides[name]
+          removeProjectedPluginMarker(current, name)
+          retired.push(name)
+          continue
+        }
         if (state.dependency.present) currentDependencies[name] = state.dependency.value
         else delete currentDependencies[name]
         if (state.override.present) currentOverrides[name] = state.override.value
@@ -305,6 +348,11 @@ export async function suspendGenerationProjectionForPnpm(profileDirectory) {
       else delete current.pnpm
       await writeJsonAtomically(manifestPath, current)
       restored = true
+      if (retired.length > 0) {
+        const retireDesired = options.retireDesired ?? retireGenerationsFromRegistry
+        await retireDesired(profileDirectory, retired)
+      }
+      return retired
     }
   }
 }
@@ -611,12 +659,23 @@ export async function runWithLockRecovery(executable, args, options = {}) {
   if (isolation.plugins.length > 0) {
     report(`excluded ${isolation.plugins.length} generation projection(s) from pnpm`)
   }
+  const command = pnpmSubcommand(args)
+  const canRetireInstalled = command !== undefined && GENERATION_RETIRE_COMMANDS.has(command)
+  let result
   try {
-    return await runWithLockRecoveryUnisolated(executable, args, options)
+    result = await runWithLockRecoveryUnisolated(executable, args, options)
+    return result
   } finally {
-    await isolation.restore()
-    if (isolation.plugins.length > 0) {
-      report(`restored ${isolation.plugins.length} generation projection(s) after pnpm`)
+    const restoredResult = await isolation.restore({
+      retireInstalled: canRetireInstalled && result?.code === 0
+    })
+    const retired = Array.isArray(restoredResult) ? restoredResult : []
+    const restoredCount = isolation.plugins.length - retired.length
+    if (retired.length > 0) {
+      report(`retired ${retired.length} generation projection(s) after pnpm ${command}`)
+    }
+    if (restoredCount > 0) {
+      report(`restored ${restoredCount} generation projection(s) after pnpm`)
     }
   }
 }

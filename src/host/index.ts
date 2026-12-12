@@ -33,6 +33,22 @@ export function packageManagerEnvironment(
   }
 }
 
+export function hostPackageManager(
+  argv: readonly string[],
+  environment: NodeJS.ProcessEnv,
+  executable: string
+): { readonly command: string, readonly args: string[], readonly env: Readonly<Record<string, string>> } | undefined {
+  const pnpmEntry = argv[5]
+  if (pnpmEntry === undefined) return undefined
+  const nodeBin = argv[6] ?? ''
+  const runner = argv[7]
+  return {
+    command: executable,
+    args: runner === undefined ? ['--expose-internals', pnpmEntry] : ['--expose-internals', runner, pnpmEntry],
+    env: packageManagerEnvironment(environment, executable, nodeBin)
+  }
+}
+
 async function main(): Promise<void> {
   // The diagnostic contract brands this startup UUID; randomUUID already returns that shape.
   const runId = randomUUID() as PluginOperationRunId
@@ -64,11 +80,7 @@ async function main(): Promise<void> {
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
-  const packageManager = process.argv[5] === undefined ? undefined : {
-    command: process.execPath,
-    args: ['--expose-internals', process.argv[5]],
-    env: packageManagerEnvironment(process.env, process.execPath, process.argv[6] ?? '')
-  }
+  const packageManager = hostPackageManager(process.argv, process.env, process.execPath)
   const application = runHostProfile(runtimeDir, {
     environment: loadLayeredEnv('dsh'),
     profile: profileName(),

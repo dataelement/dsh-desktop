@@ -1,8 +1,8 @@
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { installedPluginVersion, pluginPnpmRunnerPath, pnpmEntryPath, upgradeTargets } from '../../src/main/shell/plugin-maintenance'
+import { desktopHostPackageManager, installedPluginVersion, pluginPnpmRunnerPath, pnpmEntryPath, upgradeTargets } from '../../src/main/shell/plugin-maintenance'
 import type { PluginHealthReport } from '../../src/main/recovery/plugin-market-check'
 
 const ready: PluginHealthReport = {
@@ -52,5 +52,33 @@ describe('plugin maintenance', () => {
     expect(await installedPluginVersion(home, 'web', 'example-plugin')).toBeUndefined()
     expect(pnpmEntryPath('/app', path => path.endsWith('pnpm.cjs'))).toBe(join('/app', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'))
     expect(pnpmEntryPath('/app', () => false)).toBeUndefined()
+  })
+
+  it('builds host packageManager wiring outside safe mode and omits it in safe mode', async () => {
+    const app = join(tmpdir(), `dsh-host-pm-${Date.now()}`)
+    const home = join(app, 'home')
+    const installer = join(app, 'node_modules', 'dsh-desktop-market-installer')
+    const pnpm = join(app, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
+    const runner = join(installer, 'pnpm-runner.mjs')
+    const electronExe = join(app, 'bin', 'electron.exe')
+    await mkdir(dirname(pnpm), { recursive: true })
+    await mkdir(installer, { recursive: true })
+    await writeFile(join(app, 'package.json'), '{}')
+    await writeFile(pnpm, '')
+    await writeFile(join(installer, 'package.json'), JSON.stringify({
+      name: 'dsh-desktop-market-installer', exports: { './package.json': './package.json' }
+    }))
+    await writeFile(runner, '')
+    try {
+      expect(desktopHostPackageManager(app, home, electronExe, true)).toBeUndefined()
+      const resolved = desktopHostPackageManager(app, home, electronExe, false)
+      expect(resolved).toBeDefined()
+      expect(resolved?.pnpm).toBe(pnpm)
+      expect(resolved?.nodeBin).toBe(`${join(home, '.desktop-bin')}${delimiter}${dirname(electronExe)}`)
+      expect(await realpath(resolved?.runner ?? '')).toBe(await realpath(runner))
+      expect(desktopHostPackageManager(join(app, 'missing'), home, electronExe, false)).toBeUndefined()
+    } finally {
+      await rm(app, { recursive: true, force: true })
+    }
   })
 })

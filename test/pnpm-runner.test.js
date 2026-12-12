@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -246,6 +246,147 @@ describe('packaged pnpm runner', () => {
       expect(restored.pnpm.overrides['generation-plugin']).toMatch(/^link:/u)
     } finally {
       await rm(profile, { recursive: true, force: true })
+    }
+  })
+
+  it('retires a generation-projected plugin when pnpm add installs it in place and keeps sibling projections', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-pnpm-projection-retire-'))
+    const profile = join(home, 'profiles', 'desktop')
+    const manifestPath = join(profile, 'package.json')
+    const generationsRoot = join(home, 'profiles', '.generations')
+    const marketGenId = 'dshmarket+1.85.1+aaaaaaaaaaaa'
+    const siblingGenId = 'other-gen+2.0.0+bbbbbbbbbbbb'
+    try {
+      await mkdir(profile, { recursive: true })
+      await mkdir(join(generationsRoot, 'live', marketGenId, 'node_modules', 'dshmarket'), { recursive: true })
+      await mkdir(join(generationsRoot, 'live', siblingGenId, 'node_modules', 'other-gen'), { recursive: true })
+      await writeFile(join(generationsRoot, 'live', marketGenId, 'generation.json'), JSON.stringify({
+        id: marketGenId,
+        pluginName: 'dshmarket',
+        version: '1.85.1'
+      }))
+      await writeFile(join(generationsRoot, 'live', siblingGenId, 'generation.json'), JSON.stringify({
+        id: siblingGenId,
+        pluginName: 'other-gen',
+        version: '2.0.0'
+      }))
+      await writeFile(join(generationsRoot, 'desired.json'), JSON.stringify([marketGenId, siblingGenId]))
+      await writeFile(manifestPath, JSON.stringify({
+        dependencies: {
+          dshmarket: '1.85.1',
+          'other-gen': '2.0.0'
+        },
+        pnpm: {
+          overrides: {
+            dshmarket: `link:../.generations/live/${marketGenId}/node_modules/dshmarket`,
+            'other-gen': `link:../.generations/live/${siblingGenId}/node_modules/other-gen`
+          }
+        },
+        dsh: {
+          profile: { bundles: ['@deepseek-ai/dsh-base', 'dshmarket', 'other-gen'] },
+          desktop: {
+            generationProjection: {
+              version: 1,
+              plugins: {
+                dshmarket: { generationId: marketGenId, visibleVersion: '1.85.1' },
+                'other-gen': { generationId: siblingGenId, visibleVersion: '2.0.0' }
+              }
+            }
+          }
+        }
+      }))
+
+      const spawnProcess = vi.fn((executable, args) => {
+        const child = new EventEmitter()
+        child.stdout = new EventEmitter()
+        child.stderr = new EventEmitter()
+        queueMicrotask(async () => {
+          const current = JSON.parse(await readFile(manifestPath, 'utf8'))
+          expect(current.dependencies.dshmarket).toBeUndefined()
+          expect(current.dependencies['other-gen']).toBeUndefined()
+          current.dependencies.dshmarket = '1.86.1'
+          await writeFile(manifestPath, JSON.stringify(current, null, 2))
+          child.emit('exit', 0, null)
+        })
+        return child
+      })
+
+      const lines = []
+      const result = await runWithLockRecovery('/node', ['/pnpm.cjs', 'add', 'dshmarket@1.86.1', '--save-exact'], {
+        profileDirectory: profile,
+        spawnProcess,
+        wait: async () => undefined,
+        report: (message) => lines.push(message)
+      })
+
+      expect(result.code).toBe(0)
+      const after = JSON.parse(await readFile(manifestPath, 'utf8'))
+      expect(after.dependencies).toEqual({
+        dshmarket: '1.86.1',
+        'other-gen': '2.0.0'
+      })
+      expect(after.pnpm.overrides).toEqual({
+        'other-gen': `link:../.generations/live/${siblingGenId}/node_modules/other-gen`
+      })
+      expect(after.dsh.desktop.generationProjection.plugins).toEqual({
+        'other-gen': { generationId: siblingGenId, visibleVersion: '2.0.0' }
+      })
+      expect(JSON.parse(await readFile(join(generationsRoot, 'desired.json'), 'utf8'))).toEqual([siblingGenId])
+      expect(lines).toContain('retired 1 generation projection(s) after pnpm add')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('restores a generation-projected plugin and desired.json when pnpm add fails', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-pnpm-projection-add-fail-'))
+    const profile = join(home, 'profiles', 'desktop')
+    const manifestPath = join(profile, 'package.json')
+    const generationsRoot = join(home, 'profiles', '.generations')
+    const marketGenId = 'dshmarket+1.85.1+aaaaaaaaaaaa'
+    try {
+      await mkdir(profile, { recursive: true })
+      await mkdir(join(generationsRoot, 'live', marketGenId, 'node_modules', 'dshmarket'), { recursive: true })
+      await writeFile(join(generationsRoot, 'live', marketGenId, 'generation.json'), JSON.stringify({
+        id: marketGenId,
+        pluginName: 'dshmarket',
+        version: '1.85.1'
+      }))
+      await writeFile(join(generationsRoot, 'desired.json'), JSON.stringify([marketGenId]))
+      await writeFile(manifestPath, JSON.stringify({
+        dependencies: { dshmarket: '1.85.1' },
+        pnpm: {
+          overrides: {
+            dshmarket: `link:../.generations/live/${marketGenId}/node_modules/dshmarket`
+          }
+        },
+        dsh: {
+          desktop: {
+            generationProjection: {
+              version: 1,
+              plugins: {
+                dshmarket: { generationId: marketGenId, visibleVersion: '1.85.1' }
+              }
+            }
+          }
+        }
+      }))
+
+      const { spawnProcess } = fakePnpm([{ code: 1, output: 'ERR_PNPM_NO_MATCHING_VERSION' }])
+      const result = await runWithLockRecovery('/node', ['/pnpm.cjs', 'add', 'dshmarket@99.0.0', '--save-exact'], {
+        profileDirectory: profile,
+        spawnProcess,
+        wait: async () => undefined,
+        report: () => undefined
+      })
+
+      expect(result.code).toBe(1)
+      const after = JSON.parse(await readFile(manifestPath, 'utf8'))
+      expect(after.dependencies.dshmarket).toBe('1.85.1')
+      expect(after.pnpm.overrides.dshmarket).toBe(`link:../.generations/live/${marketGenId}/node_modules/dshmarket`)
+      expect(JSON.parse(await readFile(join(generationsRoot, 'desired.json'), 'utf8'))).toEqual([marketGenId])
+    } finally {
+      await rm(home, { recursive: true, force: true })
     }
   })
 
