@@ -30,6 +30,10 @@ module.exports = async function afterPack(context) {
     ? path.join(context.appOutDir, `${product}.app`, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources')
   const target = { platform: context.electronPlatformName, arch: Arch[context.arch], stage: 'assembled' }
+  if (target.platform === 'win32') {
+    const { packOfficeWasm } = require('./pack-office-wasm.cjs')
+    await packOfficeWasm(context.packager.projectDir, resourcesDir)
+  }
   // Signed native files may change later. This embedded descriptor records assembly only.
   writeRuntimeManifest(resourcesDir, runtimeRequirements(context.packager.projectDir, target.platform, target.arch), target)
   verifyAsarUnpack(resourcesDir)
