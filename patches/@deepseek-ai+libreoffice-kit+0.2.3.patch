@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js b/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js
-index ccf128b..d28fb33 100755
+index ccf128b..de09824 100755
 --- a/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js
 +++ b/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js
 @@ -6,7 +6,7 @@ import { closeSync, constants, createWriteStream, lstatSync, readSync, readdirSy
@@ -86,7 +86,7 @@ index ccf128b..d28fb33 100755
  /**
  * Prefer the installed compatible native engine; hosts without one use the shared WASM package.
  * @param resolvePackage - Engine package manifest resolver; defaults to Node resolution from this module.
-@@ -1652,7 +1693,9 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
+@@ -1652,11 +1693,13 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
  			const engine = await readEngine(packageFile, "native", target);
  			const minimum = glibcVersion(engine.glibcMinimum);
  			const host = glibcVersion(details.header?.glibcVersionRuntime);
@@ -97,7 +97,35 @@ index ccf128b..d28fb33 100755
  		}
  	}
  	const wasm = `${ENGINE_PREFIX}-wasm`;
-@@ -2220,7 +2263,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+-	return readEngine(resolvedManifest(resolvePackage(wasm), wasm), "wasm", "wasm");
++	return readEngine(resolvedManifest(resolvePackage(wasm), wasm), "wasm", "wasm", platform);
+ }
+ async function engineAsset(root, value, name, kind) {
+ 	const path = asset(root, value);
+@@ -1665,8 +1708,8 @@ async function engineAsset(root, value, name, kind) {
+ 	if (name === "executable" && process.platform !== "win32" && !(status.mode & 73)) throw new Error("Installed LibreOfficeKit executable is not executable.");
+ 	return path;
+ }
+-async function readEngine(packageFile, backend, target) {
+-	const root = dirname(packageFile);
++async function readEngine(packageFile, backend, target, platform) {
++	let root = dirname(packageFile);
+ 	const [pkg, manifest] = await Promise.all([readFile(packageFile, "utf8").then((text) => JSON.parse(text)), readFile(resolve(root, "prebuilds.json"), "utf8").then((text) => JSON.parse(text))]);
+ 	const engine = manifest.engine;
+ 	if (pkg.name !== `${ENGINE_PREFIX}-${target}` || pkg.version !== ENGINE_VERSIONS[target] || manifest.version !== pkg.version || manifest.schemaVersion !== 1 || manifest.status !== "built" || engine === void 0 || engine.kind !== backend || manifest.platform !== target) throw new Error(`Installed LibreOfficeKit ${backend} package has an incompatible or incomplete manifest.`);
+@@ -1684,6 +1727,11 @@ async function readEngine(packageFile, backend, target) {
+ 			...glibcFloor
+ 		};
+ 	}
++	const archive = resolve(import.meta.dirname, "../../../..");
++	if (platform === "win32" && archive.endsWith(sep + "app.asar")) {
++		const { ensureOfficeWasm } = require(join(archive, "build/office-wasm-cache.cjs"));
++		root = await ensureOfficeWasm(dirname(archive), manifest);
++	}
+ 	return {
+ 		backend,
+ 		root,
+@@ -2220,7 +2268,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  			}
  		}
  	}
@@ -106,7 +134,7 @@ index ccf128b..d28fb33 100755
  		await acquire(signal);
  		const deadline = new AbortController();
  		const stopped = AbortSignal.any([signal, deadline.signal]);
-@@ -2246,7 +2289,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2246,7 +2294,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  				fontCache: [...shared.fontCache.values()]
  			}, stopped, (entries) => mergeCache(fonts.generation, entries));
  			let images;
@@ -121,7 +149,7 @@ index ccf128b..d28fb33 100755
  			else if ("fonts" in result) {
  				const profile = join(scratch, "profile");
  				images = await renderImagesWithNative({
-@@ -2259,6 +2308,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2259,6 +2313,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  					substitutions: result.substitutions,
  					missingFonts: result.missingFonts,
  					operation: request,
@@ -129,7 +157,7 @@ index ccf128b..d28fb33 100755
  					signal: stopped
  				});
  			} else throw new ConversionError("failed", "Image worker did not return its manifest.");
-@@ -2299,8 +2349,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2299,8 +2354,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  	const converter = {
  		backend: engine.backend,
  		render: (request, signal) => submit(request, "render", signal),
@@ -156,7 +184,7 @@ index 923a306..2076275 100644
  /**
  * Return the optional package target for the current process ABI.
 diff --git a/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js b/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
-index 35d1be4..b9fc686 100644
+index 35d1be4..cbb86e8 100644
 --- a/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
 +++ b/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
 @@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, mkdtemp, open, readFile, rm, stat, symlink, unl
@@ -243,7 +271,7 @@ index 35d1be4..b9fc686 100644
  /**
  * Prefer the installed compatible native engine; hosts without one use the shared WASM package.
  * @param resolvePackage - Engine package manifest resolver; defaults to Node resolution from this module.
-@@ -1650,7 +1691,9 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
+@@ -1650,11 +1691,13 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
  			const engine = await readEngine(packageFile, "native", target);
  			const minimum = glibcVersion(engine.glibcMinimum);
  			const host = glibcVersion(details.header?.glibcVersionRuntime);
@@ -254,7 +282,35 @@ index 35d1be4..b9fc686 100644
  		}
  	}
  	const wasm = `${ENGINE_PREFIX}-wasm`;
-@@ -2218,7 +2261,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+-	return readEngine(resolvedManifest(resolvePackage(wasm), wasm), "wasm", "wasm");
++	return readEngine(resolvedManifest(resolvePackage(wasm), wasm), "wasm", "wasm", platform);
+ }
+ async function engineAsset(root, value, name, kind) {
+ 	const path = asset(root, value);
+@@ -1663,8 +1706,8 @@ async function engineAsset(root, value, name, kind) {
+ 	if (name === "executable" && process.platform !== "win32" && !(status.mode & 73)) throw new Error("Installed LibreOfficeKit executable is not executable.");
+ 	return path;
+ }
+-async function readEngine(packageFile, backend, target) {
+-	const root = dirname(packageFile);
++async function readEngine(packageFile, backend, target, platform) {
++	let root = dirname(packageFile);
+ 	const [pkg, manifest] = await Promise.all([readFile(packageFile, "utf8").then((text) => JSON.parse(text)), readFile(resolve(root, "prebuilds.json"), "utf8").then((text) => JSON.parse(text))]);
+ 	const engine = manifest.engine;
+ 	if (pkg.name !== `${ENGINE_PREFIX}-${target}` || pkg.version !== ENGINE_VERSIONS[target] || manifest.version !== pkg.version || manifest.schemaVersion !== 1 || manifest.status !== "built" || engine === void 0 || engine.kind !== backend || manifest.platform !== target) throw new Error(`Installed LibreOfficeKit ${backend} package has an incompatible or incomplete manifest.`);
+@@ -1682,6 +1725,11 @@ async function readEngine(packageFile, backend, target) {
+ 			...glibcFloor
+ 		};
+ 	}
++	const archive = resolve(import.meta.dirname, "../../../..");
++	if (platform === "win32" && archive.endsWith(sep + "app.asar")) {
++		const { ensureOfficeWasm } = require(join(archive, "build/office-wasm-cache.cjs"));
++		root = await ensureOfficeWasm(dirname(archive), manifest);
++	}
+ 	return {
+ 		backend,
+ 		root,
+@@ -2218,7 +2266,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  			}
  		}
  	}
@@ -263,7 +319,7 @@ index 35d1be4..b9fc686 100644
  		await acquire(signal);
  		const deadline = new AbortController();
  		const stopped = AbortSignal.any([signal, deadline.signal]);
-@@ -2244,7 +2287,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2244,7 +2292,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  				fontCache: [...shared.fontCache.values()]
  			}, stopped, (entries) => mergeCache(fonts.generation, entries));
  			let images;
@@ -278,7 +334,7 @@ index 35d1be4..b9fc686 100644
  			else if ("fonts" in result) {
  				const profile = join(scratch, "profile");
  				images = await renderImagesWithNative({
-@@ -2257,6 +2306,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2257,6 +2311,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  					substitutions: result.substitutions,
  					missingFonts: result.missingFonts,
  					operation: request,
@@ -286,7 +342,7 @@ index 35d1be4..b9fc686 100644
  					signal: stopped
  				});
  			} else throw new ConversionError("failed", "Image worker did not return its manifest.");
-@@ -2297,8 +2347,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2297,8 +2352,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  	const converter = {
  		backend: engine.backend,
  		render: (request, signal) => submit(request, "render", signal),

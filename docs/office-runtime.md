@@ -14,7 +14,11 @@ Python 和 wheel 的固定 URL/SHA-256 来源：[上游固定提交的 primary-r
 
 ## Windows Office 转换引擎
 
-LibreOffice Kit 0.2.3 的 API 和 CLI 在选择 Windows 原生转换引擎时，先隐藏窗口、无文档启动一次 `dsoffice.exe`，等待它返回该版本的参数校验响应。如果 Windows 加载器因缺少 VC++ DLL 而提前退出，或 5 秒内没有收到预期响应，当前转换器使用随包的 WASM。发布检查要求 Windows 同时携带原生程序和 WASM 资源。上游支持运行时启动探测后可移除此段补丁。
+LibreOffice Kit 0.2.3 的 API 和 CLI 在选择 Windows 原生转换引擎时，先隐藏窗口、无文档启动一次 `dsoffice.exe`，等待它返回该版本的参数校验响应。如果 Windows 加载器因缺少 VC++ DLL 而提前退出，或 5 秒内没有收到预期响应，当前转换器使用随包的 WASM。发布检查要求 Windows 同时携带原生程序、WASM 清单、缓存模块和四份 Zstd 压缩资源。上游支持运行时启动探测后可移除此段补丁。
+
+Windows 构建排除 WASM 包里的四个原始 `assets/dsoffice.*` 文件。`afterPack` 使用安装包内 `prebuilds.json` 的 SHA-256 验证构建输入，再逐个压缩到 `resources/office-wasm/*.zst`，随后生成运行时清单。0.2.3 四个文件的安装占用从 144.75 MiB 降至约 38 MiB。NSIS 会再压缩安装内容，下载体积须单独比较。
+
+仅打包的 Windows 转换器选中 WASM 后，才会在 `%LOCALAPPDATA%/dsh-desktop/office-wasm/<版本>-<内容摘要>/assets` 生成约 145 MiB 的用户缓存。API 与 CLI 共用该缓存。每次选择 WASM 都校验原始 SHA-256，缺失或损坏的文件从安装目录离线恢复，写入独立临时文件并校验通过后原子替换。恢复失败时保留原始错误。不同版本或内容使用独立目录，旧缓存不会自动删除。开发环境及 Linux 继续从原包读取。
 
 ## Linux x64 Office 引擎与验收
 

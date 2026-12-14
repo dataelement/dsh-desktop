@@ -363,6 +363,7 @@
     },
     "files": [
       "out/**/*",
+      "build/office-wasm-cache.cjs",
       "node_modules/**/*",
       "!node_modules/dsh-ppt-composer{,/**}",
       "!node_modules/dsh-ppt{,/**}",
@@ -561,6 +562,9 @@
       "artifactName": "dsh-desktop-linux-${arch}-${version}.${ext}"
     },
     "win": {
+      "files": [
+        "!node_modules/@deepseek-ai/libreoffice-kit-wasm/assets/dsoffice.*"
+      ],
       "icon": "build/icon.ico",
       "verifyUpdateCodeSignature": true,
       "signtoolOptions": {
