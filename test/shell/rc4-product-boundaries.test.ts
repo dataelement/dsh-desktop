@@ -11,22 +11,32 @@ const root = join(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 
 describe('optional-capability product boundaries', () => {
-  it('offers Computer Use and chat import switched off, and keeps them out of shipped profiles and Safe Mode', () => {
+  it('keeps Computer Use optional and out of shipped profiles, and no longer treats chat import as an optional bundle', () => {
     const official = require('@deepseek-ai/dsh-official-bundles') as {
       OPTIONAL_BUNDLES: readonly string[]
       MORE_BUNDLES: readonly string[]
+      EXTENSION_BUNDLES: readonly string[]
+      EXPERIMENTAL_BUNDLES: readonly string[]
       PROFILE_TEMPLATES: Record<string, { bundles: readonly string[] }>
     }
     const cua = require('@deepseek-ai/dsh-cua-bundle/package.json') as {
       dsh?: { bundle?: { platforms?: string[] } }
     }
-    for (const name of ['@deepseek-ai/dsh-cua-bundle', '@deepseek-ai/dsh-deepseek-chat-import']) {
-      expect(official.OPTIONAL_BUNDLES).toContain(name)
-      expect(official.MORE_BUNDLES).toContain(name)
-      expect(SAFE_MODE_BUNDLES).not.toContain(name)
-      for (const template of Object.values(official.PROFILE_TEMPLATES)) {
-        expect(template.bundles).not.toContain(name)
-      }
+    const cuaName = '@deepseek-ai/dsh-cua-bundle'
+    expect(official.OPTIONAL_BUNDLES).toContain(cuaName)
+    expect(official.EXPERIMENTAL_BUNDLES).toContain(cuaName)
+    expect(official.EXTENSION_BUNDLES).toContain(cuaName)
+    expect(official.MORE_BUNDLES).not.toContain(cuaName)
+    expect(SAFE_MODE_BUNDLES).not.toContain(cuaName)
+    for (const template of Object.values(official.PROFILE_TEMPLATES)) {
+      expect(template.bundles).not.toContain(cuaName)
+    }
+    const chatImport = '@deepseek-ai/dsh-deepseek-chat-import'
+    expect(official.OPTIONAL_BUNDLES).not.toContain(chatImport)
+    expect(official.MORE_BUNDLES).not.toContain(chatImport)
+    expect(SAFE_MODE_BUNDLES).not.toContain(chatImport)
+    for (const template of Object.values(official.PROFILE_TEMPLATES)) {
+      expect(template.bundles).not.toContain(chatImport)
     }
     expect(cua.dsh?.bundle?.platforms).toEqual(['darwin', 'win32'])
   })

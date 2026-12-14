@@ -1,0 +1,78 @@
+diff --git a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+index 739c341..e868ba0 100644
+--- a/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-config-editor/lib/index.js
+@@ -4,7 +4,7 @@ import { join } from "node:path";
+ import { isDeepStrictEqual } from "node:util";
+ import { Context, Service } from "@deepseek-ai/cordis";
+ import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
+-import { PROFILE_PATCH_FILENAME, composeEntries, loadOptionalPatches, loadProfileDirectory, readProfilePatches, reconcileProfilePatches } from "@deepseek-ai/dsh-app-boot";
++import { PROFILE_PATCH_FILENAME, composeEntries, loadOptionalPatches, loadProfileDirectory, profilePluginName, readProfilePatches, reconcileProfilePatches } from "@deepseek-ai/dsh-app-boot";
+ import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+ import { Scalar, isMap, isNode, isSeq, parseDocument, visit } from "yaml";
+ //#region lib/types/index.js
+@@ -220,10 +220,14 @@ var ConfigEditor = class extends Service {
+ 				}
+ 				else if (index < 0) document.add(document.createNode({
+ 					id,
+-					name: entry.options.name,
++					name: profilePluginName(entry.options),
+ 					config: next
+ 				}));
+-				else document.setIn([index, "config"], document.createNode(next));
++				else {
++					document.setIn([index, "config"], document.createNode(next));
++					const name = profilePluginName(entry.options);
++					if (document.getIn([index, "name"]) !== name) document.setIn([index, "name"], name);
++				}
+ 			}, home);
+ 		});
+ 	}
+@@ -330,7 +334,8 @@ var ConfigEditor = class extends Service {
+ };
+ /** Match overrides the Loader applies to this entry, excluding rows for another plugin. */
+ function matchesOverride(patch, entry) {
+-	return patch?.id === entry.options.id && patch.insert === void 0 && (!patch.name || patch.name === entry.options.name);
++	const name = profilePluginName(entry.options);
++	return patch?.id === entry.options.id && patch.insert === void 0 && (!patch.name || patch.name === entry.options.name || patch.name === name);
+ }
+ /** An own config key replaces inherited config even when its value is undefined. */
+ function overridesConfig(patch, entry) {
+diff --git a/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts b/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
+index 2d0ed6b..3afa938 100644
+--- a/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-config-editor/src/index.ts
+@@ -8,7 +8,7 @@ import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-
+ import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
+ import type {} from '@deepseek-ai/dsh-hmr'
+ import {
+-  composeEntries, loadOptionalPatches, loadProfileDirectory, PROFILE_PATCH_FILENAME, readProfilePatches, reconcileProfilePatches,
++  composeEntries, loadOptionalPatches, loadProfileDirectory, PROFILE_PATCH_FILENAME, profilePluginName, readProfilePatches, reconcileProfilePatches,
+ } from '@deepseek-ai/dsh-app-boot'
+ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+ import { isMap, isNode, isSeq, parseDocument, Scalar, visit, type Document, type YAMLSeq } from 'yaml'
+@@ -247,8 +247,12 @@ export class ConfigEditor extends Service {
+             row.delete('config')
+             if (row.items.length === Number(row.has('id')) + Number(row.has('name'))) deleteItem(document, items, index)
+           }
+-        } else if (index < 0) document.add(document.createNode({ id, name: entry.options.name, config: next }))
+-        else document.setIn([index, 'config'], document.createNode(next))
++        } else if (index < 0) document.add(document.createNode({ id, name: profilePluginName(entry.options), config: next }))
++        else {
++          document.setIn([index, 'config'], document.createNode(next))
++          const name = profilePluginName(entry.options)
++          if (document.getIn([index, 'name']) !== name) document.setIn([index, 'name'], name)
++        }
+       }, home)
+     })
+   }
+@@ -362,7 +366,8 @@ export class ConfigEditor extends Service {
+ 
+ /** Match overrides the Loader applies to this entry, excluding rows for another plugin. */
+ function matchesOverride(patch: PatchOptions | undefined, entry: Entry): patch is PatchOptions {
+-  return patch?.id === entry.options.id && patch.insert === undefined && (!patch.name || patch.name === entry.options.name)
++  const name = profilePluginName(entry.options)
++  return patch?.id === entry.options.id && patch.insert === undefined && (!patch.name || patch.name === entry.options.name || patch.name === name)
+ }
+ 
+ /** An own config key replaces inherited config even when its value is undefined. */

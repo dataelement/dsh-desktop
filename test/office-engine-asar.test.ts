@@ -54,7 +54,7 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
   ].join('\n'))
   const wasm = join(app, 'node_modules', '@deepseek-ai', 'libreoffice-kit-wasm')
   await mkdir(wasm, { recursive: true })
-  await writeFile(join(wasm, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-wasm', version: '0.2.3' }))
+  await writeFile(join(wasm, 'package.json'), JSON.stringify({ name: '@deepseek-ai/libreoffice-kit-wasm', version: '0.2.4' }))
   const windows = native === 'broken-executable' || native === 'responding-executable'
   const files: Record<string, string> = {}
   const source = windows ? join(root, 'source') : app
@@ -65,7 +65,7 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
     await writeFile(join(assets, name), name)
   }
   await writeFile(join(wasm, 'prebuilds.json'), JSON.stringify({
-    schemaVersion: 1, version: '0.2.3', status: 'built', platform: 'wasm', files,
+    schemaVersion: 1, version: '0.2.4', status: 'built', platform: 'wasm', files,
     engine: {
       kind: 'wasm', loader: 'assets/dsoffice.cjs', wasm: 'assets/dsoffice.wasm', data: 'assets/dsoffice.data',
       metadata: 'assets/dsoffice.data.js.metadata', programDirectory: 'program'
@@ -77,9 +77,9 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
     const name = '@deepseek-ai/libreoffice-kit-win32-x64'
     const directory = join(app, 'node_modules', name)
     await mkdir(join(directory, 'program'), { recursive: true })
-    await writeFile(join(directory, 'package.json'), JSON.stringify({ name, version: '0.2.3' }))
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ name, version: '0.2.4' }))
     await writeFile(join(directory, 'prebuilds.json'), JSON.stringify({
-      schemaVersion: 1, version: '0.2.3', status: 'built', platform: 'win32-x64',
+      schemaVersion: 1, version: '0.2.4', status: 'built', platform: 'win32-x64',
       engine: { kind: 'native', executable: 'dsoffice.exe', programDirectory: 'program' },
     }))
     await writeFile(join(directory, 'program', 'fixture'), '')
@@ -147,7 +147,7 @@ describe.each(['index.js', 'cli.js'] as const)('LibreOfficeKit %s selection thro
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('wasm ')
     const cache = result.stdout.trim().split('wasm ').at(-1) ?? ''
-    expect(cache.startsWith(join(dirname(archive), 'local', 'dsh-desktop', 'office-wasm', '0.2.3-'))).toBe(true)
+    expect(cache.startsWith(join(dirname(archive), 'local', 'dsh-desktop', 'office-wasm', '0.2.4-'))).toBe(true)
     const loader = join(cache, 'assets', 'dsoffice.cjs')
     expect(await readFile(loader, 'utf8')).toBe('dsoffice.cjs')
     await unlink(join(dirname(archive), 'office-wasm', 'dsoffice.wasm.zst'))

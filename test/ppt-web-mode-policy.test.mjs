@@ -15,7 +15,7 @@ async function fixture({ office = true } = {}) {
   }))
   const active = new Set()
   const ensure = vi.fn(async () => cwd)
-  const stop = installWebModePolicy({ effect: root.effect.bind(root), on: root.on.bind(root), workingDirectory: { ensure } }, { state: async id => ({ presentationMode: active.has(id) ? 'ppt' : undefined }) })
+  const stop = installWebModePolicy({ effect: root.effect.bind(root), on: root.on.bind(root), workingDirectory: { ensure, host: () => undefined } }, { state: async id => ({ presentationMode: active.has(id) ? 'ppt' : undefined }) })
   cleanups.push(stop)
   return { ...runtime, active, stop, ensure,
     body: value => { body = value }, cwd: value => { cwd = value },
@@ -76,7 +76,7 @@ it('rejects mismatched assembly identities and ignores agentless assemblies', as
 it('routes the real alpha Office skill without disabling Word/Excel or its scoped document tools', async () => {
   const runtime = await policyRuntime(cleanups), { root } = runtime
   await root.plugin(await import('@deepseek-ai/dsh-skill-office'), {})
-  root.provide('workingDirectory', { ensure: async () => process.cwd(), environment: () => undefined })
+  root.provide('workingDirectory', { ensure: async () => process.cwd(), host: () => undefined, environment: () => undefined })
   root.provide('fs', {})
   await root.plugin(await import('@deepseek-ai/dsh-tool-skill'), {})
   await root.plugin(await import('@deepseek-ai/dsh-tool-document'), {})

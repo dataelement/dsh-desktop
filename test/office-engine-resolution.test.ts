@@ -28,7 +28,7 @@ async function packagedLayout(engine = ENGINE): Promise<{ archive: string, entry
 }
 
 describe('Office engine resolution', () => {
-  it('shares one 0.2.3 kit across PPT and office-kit', async () => {
+  it('shares one 0.2.5 kit across PPT and office-kit', async () => {
     const host = createRequire(import.meta.url)
     const manifest = host.resolve('@deepseek-ai/libreoffice-kit/package.json')
     for (const consumer of ['dsh-ppt', '@deepseek-ai/dsh-office-kit']) {
@@ -36,16 +36,16 @@ describe('Office engine resolution', () => {
       expect(require.resolve('@deepseek-ai/libreoffice-kit/package.json')).toBe(manifest)
     }
     const kit = JSON.parse(await readFile(manifest, 'utf8'))
-    expect(kit.version).toBe('0.2.3')
+    expect(kit.version).toBe('0.2.5')
     const optional = kit.optionalDependencies as Record<string, string>
     expect(optional.koffi).toBe('3.1.1')
     const engines = Object.entries(optional).filter(([name]) => name.startsWith('@deepseek-ai/libreoffice-kit-'))
     expect(engines.length).toBeGreaterThan(0)
-    expect(new Set(engines.map(([, version]) => version))).toEqual(new Set(['0.2.3']))
+    expect(new Set(engines.map(([, version]) => version))).toEqual(new Set(['0.2.4']))
     const lock = JSON.parse(await readFile(join(process.cwd(), 'package-lock.json'), 'utf8'))
     const kits = Object.keys(lock.packages).filter(path => path.endsWith('node_modules/@deepseek-ai/libreoffice-kit'))
     expect(kits).toEqual(['node_modules/@deepseek-ai/libreoffice-kit'])
-    expect(lock.packages['node_modules/@deepseek-ai/libreoffice-kit'].version).toBe('0.2.3')
+    expect(lock.packages['node_modules/@deepseek-ai/libreoffice-kit'].version).toBe('0.2.5')
   })
 
   it('finds the archive root only for an app.asar installation', () => {

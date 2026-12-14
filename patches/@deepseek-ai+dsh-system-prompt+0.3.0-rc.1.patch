@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js b/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
-index ba19bab..54b2b82 100644
+index f1428ce..e692307 100644
 --- a/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
 @@ -442,6 +442,7 @@ var SystemPrompt = class extends Service {
@@ -44,10 +44,10 @@ index ba19bab..54b2b82 100644
  		const session = context.session;
  		const committed = session === void 0 ? void 0 : this.admission.stateOf(session);
 diff --git a/node_modules/@deepseek-ai/dsh-system-prompt/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-system-prompt/lib/types/index.d.ts
-index 2685db1..1af88ba 100644
+index 1f29366..16cdc42 100644
 --- a/node_modules/@deepseek-ai/dsh-system-prompt/lib/types/index.d.ts
 +++ b/node_modules/@deepseek-ai/dsh-system-prompt/lib/types/index.d.ts
-@@ -13,6 +13,8 @@ declare module '@deepseek-ai/cordis' {
+@@ -14,6 +14,8 @@ declare module '@deepseek-ai/cordis' {
          systemPrompt: SystemPrompt;
      }
      interface Events {
@@ -56,7 +56,7 @@ index 2685db1..1af88ba 100644
          /**
           * Presentation waterfall over assembled sections, contexts, and variables.
           * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): scoped listeners
-@@ -275,12 +277,16 @@ export declare function joinContextSections(sections: readonly ContextSnapshotSe
+@@ -279,6 +281,9 @@ export declare function joinContextSections(sections: readonly ContextSnapshotSe
   * @returns one entry per contributing context that rendered to non-empty text.
   */
  export declare function renderContextSections(assembly: PromptAssembly): ContextSnapshotSection[];
@@ -66,14 +66,7 @@ index 2685db1..1af88ba 100644
  /** Registry service for the prompt inputs assembled before each model step. */
  export declare class SystemPrompt extends Service {
      static inject: string[];
-     static Config: z<Config>;
-     private readonly layers;
-     private readonly toolOrder;
-+    private readonly preparations;
-     /** Orders disposals without retaining dead registrations in the shared registry. */
-     private readonly retirementOrder;
-     /** Visible owners captured per Session, including disposed definitions awaiting admission. */
-@@ -351,6 +357,8 @@ export declare class SystemPrompt extends Service {
+@@ -367,6 +372,8 @@ export declare class SystemPrompt extends Service {
       * @returns the accepted assembly with current runtime-context provider text.
       */
      refreshContext(assembly: PromptAssembly, context?: AssembleContext): PromptAssembly;
@@ -82,7 +75,7 @@ index 2685db1..1af88ba 100644
      /**
       * Assemble global and scoped providers, detach tool parameters, apply
       * canonical ordering, then run the presentation waterfall. Scoped variables
-@@ -359,9 +367,10 @@ export declare class SystemPrompt extends Service {
+@@ -375,9 +382,10 @@ export declare class SystemPrompt extends Service {
       * prompt section; tool declarations stay provider-owned. Section text and
       * lifecycle are fixed here; `systemUpdates()` compares them with committed state later.
       * @param context - the optional scope, model step, and plugin-defined assembly fields.

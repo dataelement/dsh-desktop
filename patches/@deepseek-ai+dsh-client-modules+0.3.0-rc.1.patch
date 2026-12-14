@@ -9,7 +9,7 @@ index f13f305..cad2254 100644
  //# sourceMappingURL=client.js.map
 \ No newline at end of file
 diff --git a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-index 924c93b..4f0d9ec 100644
+index 86c6549..c3afd00 100644
 --- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
 @@ -650,7 +650,7 @@ function readSourceMap(clientPath) {

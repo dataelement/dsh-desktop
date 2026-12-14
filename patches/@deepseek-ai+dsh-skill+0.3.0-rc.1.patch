@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-skill/lib/index.js b/node_modules/@deepseek-ai/dsh-skill/lib/index.js
-index 15a9acb..606680f 100644
+index b9bf80f..da50a3d 100644
 --- a/node_modules/@deepseek-ai/dsh-skill/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-skill/lib/index.js
 @@ -1,7 +1,7 @@
@@ -11,7 +11,7 @@ index 15a9acb..606680f 100644
  import z from "@deepseek-ai/schemastery";
  //#region lib/types/error.js
  /** Typed skill failures shared by the registry, providers, and the `skill` tool. */
-@@ -249,7 +249,7 @@ var SkillRegistry = class extends Service {
+@@ -255,7 +255,7 @@ var SkillRegistry = class extends Service {
  	async snapshot(options = {}) {
  		const collected = await this.collect(options);
  		return {
@@ -20,7 +20,7 @@ index 15a9acb..606680f 100644
  			complete: collected.cacheable
  		};
  	}
-@@ -275,7 +275,14 @@ var SkillRegistry = class extends Service {
+@@ -281,7 +281,14 @@ var SkillRegistry = class extends Service {
  			this.invalidateEntry(match);
  			return;
  		}
@@ -36,7 +36,7 @@ index 15a9acb..606680f 100644
  	}
  	async collect(options) {
  		throwIfAborted(options.signal);
-@@ -453,6 +460,7 @@ const RUNTIME_SKILL_PROVIDER = {
+@@ -459,6 +466,7 @@ const RUNTIME_SKILL_PROVIDER = {
  function runtimeCandidate(skill) {
  	return {
  		name: skill.name,
@@ -44,7 +44,7 @@ index 15a9acb..606680f 100644
  		description: skill.description,
  		...skill.whenToUse !== void 0 ? { whenToUse: skill.whenToUse } : {},
  		invocation: skill.invocation,
-@@ -466,6 +474,7 @@ function runtimeCandidate(skill) {
+@@ -472,6 +480,7 @@ function runtimeCandidate(skill) {
  	};
  }
  function validateCandidate(candidate, providerName) {
@@ -52,7 +52,7 @@ index 15a9acb..606680f 100644
  	if (typeof candidate.name !== "string") throw new SkillError(`skill provider "${providerName}" returned a non-string skill name`, "SKILL_INVALID_DEFINITION");
  	if (!SKILL_NAME.test(candidate.name)) throw new SkillError(`skill provider "${providerName}" returned invalid skill name "${candidate.name}"`, "SKILL_INVALID_DEFINITION");
  	if (typeof candidate.description !== "string") throw new SkillError(`skill provider "${providerName}" returned skill "${candidate.name}" with a non-string description`, "SKILL_INVALID_DEFINITION");
-@@ -479,12 +488,14 @@ function validateCandidate(candidate, providerName) {
+@@ -485,12 +494,14 @@ function validateCandidate(candidate, providerName) {
  	if (candidate.path !== void 0 && typeof candidate.path !== "string") throw new SkillError(`skill provider "${providerName}" returned skill "${candidate.name}" with a non-string path`, "SKILL_INVALID_DEFINITION");
  }
  function validateRuntimeSkill(skill) {
@@ -67,7 +67,7 @@ index 15a9acb..606680f 100644
  	const name = skill.name;
  	const description = skill.description;
  	const whenToUse = skill.whenToUse;
-@@ -508,6 +519,7 @@ function toSummary(skill) {
+@@ -514,6 +525,7 @@ function toSummary(skill) {
  	const { name, description, whenToUse, invocation, source, provider, resourceBase } = skill;
  	return {
  		name,
@@ -75,7 +75,7 @@ index 15a9acb..606680f 100644
  		...skill.path === void 0 ? {} : { path: skill.path },
  		description,
  		...whenToUse !== void 0 ? { whenToUse } : {},
-@@ -517,6 +529,9 @@ function toSummary(skill) {
+@@ -523,6 +535,9 @@ function toSummary(skill) {
  		...resourceBase !== void 0 ? { resourceBase } : {}
  	};
  }
@@ -86,10 +86,10 @@ index 15a9acb..606680f 100644
  	if (invocation === void 0) return;
  	if (typeof invocation !== "object" || invocation === null || Array.isArray(invocation)) throw new SkillError(`${subject} with a non-object invocation policy`, "SKILL_INVALID_DEFINITION");
 diff --git a/node_modules/@deepseek-ai/dsh-skill/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-skill/lib/types/index.d.ts
-index 21c96be..c8ca729 100644
+index cee4f2e..c7090a0 100644
 --- a/node_modules/@deepseek-ai/dsh-skill/lib/types/index.d.ts
 +++ b/node_modules/@deepseek-ai/dsh-skill/lib/types/index.d.ts
-@@ -47,6 +47,8 @@ export interface SkillSummary {
+@@ -52,6 +52,8 @@ export interface SkillSummary {
      readonly path?: string;
      /** Kebab-case identifier used to address the skill. */
      readonly name: string;
@@ -98,7 +98,7 @@ index 21c96be..c8ca729 100644
      /** Short routing description shown by discovery consumers. */
      readonly description: string;
      /** Optional extra routing guidance. */
-@@ -102,6 +104,8 @@ export interface SkillLookupOptions {
+@@ -108,6 +110,8 @@ export interface SkillLookupOptions {
   * contract from it.
   */
  export interface SkillViewOptions extends SkillLookupOptions {
@@ -107,7 +107,7 @@ index 21c96be..c8ca729 100644
      /** Viewing scope (the calling agent); omitted reads the global layer alone. */
      readonly scope?: ScopeKey | undefined;
  }
-@@ -215,6 +219,10 @@ declare module '@deepseek-ai/cordis' {
+@@ -222,6 +226,10 @@ declare module '@deepseek-ai/cordis' {
           * @mode emit
           */
          'skills/change'(): void;
@@ -118,7 +118,7 @@ index 21c96be..c8ca729 100644
      }
  }
  /**
-@@ -290,6 +298,7 @@ export declare class SkillRegistry extends Service {
+@@ -297,6 +305,7 @@ export declare class SkillRegistry extends Service {
       * @returns the full skill, including body content, or `undefined`.
       */
      get(name: string, options?: SkillViewOptions): Promise<SkillDefinition | undefined>;
