@@ -363,7 +363,6 @@
     },
     "files": [
       "out/**/*",
-      "build/office-wasm-cache.cjs",
       "node_modules/**/*",
       "!node_modules/dsh-ppt-composer{,/**}",
       "!node_modules/dsh-ppt{,/**}",
@@ -563,7 +562,12 @@
     },
     "win": {
       "files": [
-        "!node_modules/@deepseek-ai/libreoffice-kit-wasm/assets/dsoffice.*"
+        {
+          "filter": [
+            "build/office-wasm-cache.cjs",
+            "!node_modules/@deepseek-ai/libreoffice-kit-wasm/assets/dsoffice.*"
+          ]
+        }
       ],
       "icon": "build/icon.ico",
       "verifyUpdateCodeSignature": true,
