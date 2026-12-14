@@ -23,7 +23,7 @@ afterEach(async () => {
 // Exercise the installed kit's unchanged selection functions, not a duplicate
 // resolver or mocked fs. Extract this self-contained bundled region to avoid
 // packing unrelated converter dependencies and multi-hundred-MB WASM payloads.
-async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' | 'incomplete' | 'invalid-manifest') {
+async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' | 'incomplete' | 'invalid-manifest' | 'broken-executable' | 'responding-executable') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-office-asar-')))
   roots.push(root)
   const app = join(root, 'app')
@@ -37,6 +37,9 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
   await mkdir(join(kit, 'lib'), { recursive: true })
   await writeFile(join(kit, 'package.json'), JSON.stringify({ type: 'module' }))
   await writeFile(join(kit, 'lib', 'selection.mjs'), [
+    "import { execFile } from 'node:child_process'",
+    "import { tmpdir } from 'node:os'",
+    "const nativeEnvironment = () => process.env",
     "import { createRequire } from 'node:module'",
     "import { lstatSync, statSync } from 'node:fs'",
     "import { readFile, stat } from 'node:fs/promises'",
@@ -52,7 +55,20 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
     engine: { kind: 'wasm', loader: 'loader.js', wasm: 'engine.wasm', data: 'engine.data', metadata: 'metadata.json', programDirectory: 'program' },
   }))
   for (const asset of ['loader.js', 'engine.wasm', 'engine.data', 'metadata.json']) await writeFile(join(wasm, asset), '')
-  if (native !== 'absent') {
+  if (native === 'broken-executable' || native === 'responding-executable') {
+    const name = '@deepseek-ai/libreoffice-kit-win32-x64'
+    const directory = join(app, 'node_modules', name)
+    await mkdir(join(directory, 'program'), { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ name, version: '0.2.3' }))
+    await writeFile(join(directory, 'prebuilds.json'), JSON.stringify({
+      schemaVersion: 1, version: '0.2.3', status: 'built', platform: 'win32-x64',
+      engine: { kind: 'native', executable: 'dsoffice.exe', programDirectory: 'program' },
+    }))
+    await writeFile(join(directory, 'program', 'fixture'), '')
+    const executable = native === 'broken-executable' ? 'invalid executable'
+      : `#!/bin/sh\necho '{"ok":false,"code":"failed","error":"Exactly one document input is required"}'\nexit 1\n`
+    await writeFile(join(directory, 'dsoffice.exe'), executable, { mode: 0o755 })
+  } else if (native !== 'absent') {
     const directory = join(app, 'node_modules', '@deepseek-ai', 'libreoffice-kit-linux-x64-glibc')
     await mkdir(directory, { recursive: true })
     // ASAR preserves the damaged package even when its manifest was lost.
@@ -66,14 +82,14 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
   return archive
 }
 
-function select(archive: string) {
+function select(archive: string, platform = 'linux') {
   const script = [
     "import { lstatSync } from 'node:fs'",
     'import { registerOfficeEngineResolution } from ' + JSON.stringify(pathToFileURL(join(process.cwd(), 'build/office-engine-resolution.mjs')).href),
     'import { resolveEngine } from ' + JSON.stringify(pathToFileURL(join(archive, 'node_modules/@deepseek-ai/libreoffice-kit/lib/selection.mjs')).href),
     'registerOfficeEngineResolution(' + JSON.stringify(join(archive, 'node_modules/@deepseek-ai/dsh/lib/bin.js')) + ')',
     'console.log("missing-stat", lstatSync(' + JSON.stringify(join(archive, 'missing')) + ', { throwIfNoEntry: false }) === null ? "null" : "other")',
-    'try { const engine = await resolveEngine(undefined, undefined, { platform: "linux", arch: "x64", report: () => ({header: {glibcVersionRuntime: "2.31"}}) }); console.log(engine.backend, engine.root) } catch (error) { console.error(error); process.exitCode = 1 }',
+    'try { const engine = await resolveEngine(undefined, undefined, { platform: ' + JSON.stringify(platform) + ', arch: "x64", report: () => ({header: {glibcVersionRuntime: "2.31"}}) }); console.log(engine.backend, engine.root) } catch (error) { console.error(error); process.exitCode = 1 }',
   ].join('\n')
   return spawnSync(electron, ['--input-type=module', '-e', script], {
     encoding: 'utf8', timeout: 30_000,
@@ -89,6 +105,21 @@ describe.each(['index.js', 'cli.js'] as const)('LibreOfficeKit %s selection thro
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('missing-stat null')
     expect(result.stdout).toContain('wasm ' + join(archive + '.unpacked', 'node_modules/@deepseek-ai/libreoffice-kit-wasm'))
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps native when the helper answers the empty request', async () => {
+    const result = select(await selectionFixture(bundle, 'responding-executable'), 'win32')
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('native ')
+  })
+
+  it('selects unpacked WASM when the Windows helper exists but cannot start', async () => {
+    const result = select(await selectionFixture(bundle, 'broken-executable'), 'win32')
+    expect(result.stderr).toContain('Windows helper startup probe failed')
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('wasm ')
+    expect(result.stdout).toContain('.asar.unpacked')
   })
 
   it('fails closed for an installed native directory missing its manifest', async () => {
