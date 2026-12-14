@@ -1,5 +1,5 @@
 diff --git a/node_modules/pnpm/dist/pnpm.cjs b/node_modules/pnpm/dist/pnpm.cjs
-index 0ace97c..89c59b8 100644
+index 0ace97c..0671277 100644
 --- a/node_modules/pnpm/dist/pnpm.cjs
 +++ b/node_modules/pnpm/dist/pnpm.cjs
 @@ -98153,6 +98153,7 @@ var require_npm_lifecycle = __commonJS({
@@ -29,7 +29,18 @@ index 0ace97c..89c59b8 100644
        proc.on("error", procError);
        proc.on("close", (code, signal) => {
          opts.log.silly("lifecycle", logid(pkg, stage), "Returned: code:", code, " signal:", signal);
-@@ -213588,6 +213592,24 @@ async function runPnpm() {
+@@ -141124,7 +141128,9 @@ var require_lib130 = __commonJS({
+           const { name, version: version2, nonSemverVersion } = dp.parse(depPath);
+           if (name == null || version2 == null || nonSemverVersion != null)
+             return false;
+-          return onlyBuiltDependencies.has(name) || onlyBuiltDependencies.has(`${name}@${version2}`);
++          const versionKey = `${name}@${version2}`;
++          // Keep an explicit version refusal effective under a Desktop package approval.
++          return onlyBuiltDependencies.has(versionKey) || onlyBuiltDependencies.has(name) && !opts.ignoredBuiltDependencies?.includes(versionKey);
+         };
+       }
+       if (opts.neverBuiltDependencies != null && opts.neverBuiltDependencies.length > 0) {
+@@ -213588,6 +213594,24 @@ async function runPnpm() {
    }
  }
  async function passThruToNpm() {

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
-index c69c869..d8ea7aa 100644
+index c69c869..ae40f5e 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 @@ -9,7 +9,7 @@ import semver from "semver";
@@ -60,7 +60,84 @@ index c69c869..d8ea7aa 100644
  	], {
  		cwd: dir,
  		env: {
-@@ -2281,6 +2288,40 @@ let PluginManager = (() => {
+@@ -1499,7 +1506,7 @@ function carriesCredential(key) {
+ 	const url = URL.parse(key.slice(at + 5).replace(/#.*$/s, ""));
+ 	return url !== null && (url.password !== "" || url.username !== "" && /^https?:$/.test(url.protocol));
+ }
+-async function readPolicy(dir) {
++async function readPolicy(dir, approvalKey) {
+ 	let text;
+ 	try {
+ 		text = await readFile(join(dir, "pnpm-workspace.yaml"), "utf8");
+@@ -1515,12 +1522,17 @@ async function readPolicy(dir) {
+ 	visit(builds ?? null, (_key, node) => {
+ 		if (isAlias(node) || isNode(node) && "anchor" in node && node.anchor) throw new Error("allowBuilds must not contain YAML anchors or aliases");
+ 	});
+-	const keys = isMap(builds) ? builds.items.flatMap(({ key }) => isScalar(key) && typeof key.value === "string" ? [key.value] : []) : [];
+-	return {
+-		document,
+-		pending: isMap(builds) ? builds.items.flatMap(({ key, value }) => isScalar(key) && typeof key.value === "string" && !/[*?]/.test(key.value) && isScalar(value) && value.value === UNDECIDED_BUILD ? [key.value] : []) : [],
+-		keys
+-	};
++	const known = new Set(isMap(builds) ? builds.items.flatMap(({ key }) => isScalar(key) && typeof key.value === "string" ? [key.value] : []) : []);
++	const pending = new Map();
++	for (const { key, value } of builds?.items ?? []) {
++		if (!isScalar(key) || typeof key.value !== "string" || /[*?]/.test(key.value) || !isScalar(value) || value.value !== UNDECIDED_BUILD) continue;
++		const name = approvalKey(key.value);
++		// A saved package-level decision wins over old undecided version entries.
++		if (known.has(name) && document.getIn(["allowBuilds", name]) !== UNDECIDED_BUILD) continue;
++		if (!pending.has(name)) pending.set(name, []);
++		pending.get(name).push(key.value);
++	}
++	return { document, pending, known };
+ }
+ /**
+ * Record the build scripts a failed run reported as blocked, then list every `allowBuilds` key awaiting a decision.
+@@ -1530,16 +1542,15 @@ async function readPolicy(dir) {
+ * record that survives.
+ * @param dir Current profile directory.
+ * @param output Captured output of the failed run.
+-* @returns Exact `allowBuilds` keys awaiting a build decision; wildcard rules are excluded.
++* @returns Approval keys awaiting a build decision; wildcard rules are excluded.
+ */
+-async function recordPendingBuilds(dir, output) {
+-	const { document, pending, keys } = await readPolicy(dir);
+-	const known = new Set(keys);
+-	const added = blockedBuildNames(output).filter((name) => !known.has(name));
+-	if (added.length === 0) return pending;
++async function recordPendingBuilds(dir, output, approvalKey = (key) => key) {
++	const { document, pending, known } = await readPolicy(dir, approvalKey);
++	const added = new Set(blockedBuildNames(output).filter((key) => !known.has(key)).map(approvalKey).filter((name) => !known.has(name) && !pending.has(name)));
++	if (added.size === 0) return [...pending.keys()];
+ 	for (const name of added) document.setIn(["allowBuilds", name], UNDECIDED_BUILD);
+ 	await writeFileAtomic(join(dir, "pnpm-workspace.yaml"), String(document), { mode: 384 });
+-	return [...pending, ...added];
++	return [...pending.keys(), ...added];
+ }
+ /**
+ * Read the `allowBuilds` keys a pnpm run reported as ignored build scripts or as a git-hosted package it refused to prepare.
+@@ -1556,11 +1567,16 @@ function blockedBuildNames(output) {
+ * @param names Explicit package names from the pending build list.
+ * @throws If a name is no longer pending or allowBuilds contains YAML anchors or aliases; no approvals are written.
+ */
+-async function approveBuilds(dir, names) {
+-	const { document, pending } = await readPolicy(dir);
+-	if (names.some((name) => !pending.includes(name))) throw new ManagementFailure("stale-approval");
++async function approveBuilds(dir, names, approvalKey = (key) => key) {
++	const { document, pending } = await readPolicy(dir, approvalKey);
++	if (names.some((name) => !pending.has(name))) throw new ManagementFailure("stale-approval");
+ 	if (names.length === 0) return;
+-	for (const name of names) document.setIn(["allowBuilds", name], true);
++	for (const name of new Set(names)) {
++		document.setIn(["allowBuilds", name], true);
++		for (const key of pending.get(name)) {
++			if (key !== name) document.deleteIn(["allowBuilds", key]);
++		}
++	}
+ 	await writeFileAtomic(join(dir, "pnpm-workspace.yaml"), String(document), { mode: 384 });
+ }
+ //#endregion
+@@ -2281,6 +2297,40 @@ let PluginManager = (() => {
  		* URLs against its default registry unless they belong to a named registry, so a later removal names it again.
  		*/
  		installedFrom = /* @__PURE__ */ new Map();
@@ -101,7 +178,7 @@ index c69c869..d8ea7aa 100644
  		ownerEntryId;
  		packageOperations = /* @__PURE__ */ new Set();
  		profile;
-@@ -2338,8 +2379,14 @@ let PluginManager = (() => {
+@@ -2338,8 +2388,14 @@ let PluginManager = (() => {
  				this.abort.abort();
  				await Promise.allSettled([...this.packageOperations]);
  			}, "plugin-manager: package cancellation");
@@ -117,7 +194,7 @@ index c69c869..d8ea7aa 100644
  				readInventory: () => readPluginInventory(ctx, (specifier, parentURL) => this.metaOf(specifier, parentURL)),
  				bundleDir: (name) => resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir),
  				profile: this.profile
-@@ -2455,8 +2502,18 @@ let PluginManager = (() => {
+@@ -2455,8 +2511,18 @@ let PluginManager = (() => {
  		* @throws {PluginManagerError} `PLUGIN_MANAGER_PROFILE_READ_FAILED` to in-process callers when a profile or
  		*   installation manifest cannot be read; Remote callers receive `gateway/internal`.
  		*/
@@ -138,7 +215,7 @@ index c69c869..d8ea7aa 100644
  		}
  		/** The `listBundles()` records, limited to `only` when given; each named record equals its full-listing record. */
  		listing(only) {
-@@ -2498,6 +2555,7 @@ let PluginManager = (() => {
+@@ -2498,6 +2564,7 @@ let PluginManager = (() => {
  			const selected = bundleSelection(manifest);
  			const recorded = manifest.dependencies ?? {};
  			const dependencies = Object.keys(recorded);
@@ -146,7 +223,7 @@ index c69c869..d8ea7aa 100644
  			const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map((entry) => [entry.packageName, entry]));
  			const names = [...new Set([
  				...selected,
-@@ -2510,7 +2568,7 @@ let PluginManager = (() => {
+@@ -2510,7 +2577,7 @@ let PluginManager = (() => {
  			for (const name of names) {
  				const installed = dependencies.includes(name);
  				const optional = OPTIONAL_BUNDLES.includes(name);
@@ -155,7 +232,16 @@ index c69c869..d8ea7aa 100644
  				const shipped = Object.hasOwn(installation.dependencies ?? {}, name);
  				const offered = catalog.get(name);
  				const official = optional || offered !== void 0;
-@@ -3182,8 +3240,11 @@ let PluginManager = (() => {
+@@ -2885,7 +2952,7 @@ let PluginManager = (() => {
+ 				try {
+ 					await withFileLock(join(this.profile.dir, "package.json"), async () => {
+ 						this.abort.signal.throwIfAborted();
+-						await approveBuilds(this.profile.dir, approved);
++					await approveBuilds(this.profile.dir, approved, this.ownerContext.get("profileBundlePackageBackend")?.buildApprovalKey);
+ 					}, { waitMs: this.lockWaitMs });
+ 				} catch (error) {
+ 					return managementError(error);
+@@ -3182,8 +3249,11 @@ let PluginManager = (() => {
  		* @returns Persisted and runtime outcomes.
  		*/
  		setBundleEnabled(name, enabled) {
@@ -168,7 +254,7 @@ index c69c869..d8ea7aa 100644
  				Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map((row) => row.id)) : await this.reload());
  			}), {
  				stage: "enable",
-@@ -3206,7 +3267,14 @@ let PluginManager = (() => {
+@@ -3206,7 +3276,14 @@ let PluginManager = (() => {
  		* @returns Package-manager diagnostics, the registries asked, and the observed activation outcome.
  		*/
  		installBundle(spec, options) {
@@ -183,7 +269,7 @@ index c69c869..d8ea7aa 100644
  			const control = {
  				abort: new AbortController(),
  				phase: "installing",
-@@ -3222,24 +3290,66 @@ let PluginManager = (() => {
+@@ -3222,24 +3299,66 @@ let PluginManager = (() => {
  				});
  			};
  			const result = this.change(async (result) => {
@@ -214,7 +300,8 @@ index c69c869..d8ea7aa 100644
 +				const backend = this.ownerContext.get("profileBundlePackageBackend");
 +				if (verified && backend?.supportsVerifiedInstall !== true) throw new Error("Package backend does not support verified installs");
  				if (options?.approvedBuilds !== void 0) {
- 					await approveBuilds(this.profile.dir, options.approvedBuilds);
+-					await approveBuilds(this.profile.dir, options.approvedBuilds);
++					await approveBuilds(this.profile.dir, options.approvedBuilds, backend?.buildApprovalKey);
  					result.approvedBuilds = options.approvedBuilds;
  				}
  				const files = await this.readRestoredFiles();
@@ -255,7 +342,7 @@ index c69c869..d8ea7aa 100644
  						timeoutMs: this.githubConnectionTimeoutMs,
  						outputBytes: this.outputBytes,
  						signal,
-@@ -3268,7 +3378,7 @@ let PluginManager = (() => {
+@@ -3268,7 +3387,7 @@ let PluginManager = (() => {
  						});
  						throw new Error(connectionFailure.output);
  					}
@@ -264,7 +351,7 @@ index c69c869..d8ea7aa 100644
  						timeoutMs: this.gitTransportTimeoutMs,
  						signal,
  						...env
-@@ -3282,8 +3392,6 @@ let PluginManager = (() => {
+@@ -3282,8 +3401,6 @@ let PluginManager = (() => {
  					}
  					if (stopped()) throw new InstallCancelledError();
  					const plan = registryPlan(options?.registry, await this.registries());
@@ -273,7 +360,7 @@ index c69c869..d8ea7aa 100644
  					for (const [index, registry] of plan.entries()) {
  						if (index > 0) await this.restoreFiles(files);
  						if (stopped()) throw new InstallCancelledError();
-@@ -3315,10 +3423,17 @@ let PluginManager = (() => {
+@@ -3315,66 +3432,120 @@ let PluginManager = (() => {
  					}
  					/* v8 ignore next -- the plan is never empty, so a run always settled */
  					if (run === void 0) throw new Error("no registry was asked");
@@ -287,12 +374,13 @@ index c69c869..d8ea7aa 100644
  					if (succeeded) delete result.failedAt;
  					if (!succeeded) {
 -						try {
+-							result.pendingBuilds = await recordPendingBuilds(this.profile.dir, run.output);
 +						if (mutation?.pendingBuilds !== void 0) result.pendingBuilds = mutation.pendingBuilds;
 +						else try {
- 							result.pendingBuilds = await recordPendingBuilds(this.profile.dir, run.output);
++							result.pendingBuilds = await recordPendingBuilds(this.profile.dir, run.output, backend?.buildApprovalKey);
  						} catch (error) {
  							this.ownerContext.logger.warn("Could not read pending build approvals after pnpm failed", error);
-@@ -3326,55 +3441,102 @@ let PluginManager = (() => {
+ 						}
  						throw new Error(run.output);
  					}
  					const after = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
@@ -417,7 +505,7 @@ index c69c869..d8ea7aa 100644
  		}
  		/** Stop an installation this manager owns and wait until its files are back.
  		* @param requestId The id the installation was started with.
-@@ -3400,26 +3562,30 @@ let PluginManager = (() => {
+@@ -3400,26 +3571,30 @@ let PluginManager = (() => {
  		* @returns Removal diagnostics and the remaining profile state.
  		*/
  		removeBundle(name) {
@@ -454,7 +542,7 @@ index c69c869..d8ea7aa 100644
  				this.installedFrom.delete(name);
  				Object.assign(result, await this.configure(() => this.publishAndReload()));
  			}, {
-@@ -3464,6 +3630,46 @@ let PluginManager = (() => {
+@@ -3464,6 +3639,46 @@ let PluginManager = (() => {
  				overrides: [...new Set(patches.flatMap((item) => item.insert === void 0 && typeof item.id === "string" && !declared.has(item.id) ? [item.id] : []))]
  			};
  		}
@@ -501,7 +589,7 @@ index c69c869..d8ea7aa 100644
  		/** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
  		async runPnpm(args, signal, requestId, expected) {
  			const jobId = randomUUID();
-@@ -3542,22 +3748,23 @@ let PluginManager = (() => {
+@@ -3542,22 +3757,23 @@ let PluginManager = (() => {
  			for (const [path, content] of files) if (content === void 0) await rm(path, { force: true });
  			else await writeFileAtomic(path, content, { mode: 384 });
  		}
@@ -529,7 +617,7 @@ index c69c869..d8ea7aa 100644
  			const bundles = enabled ? [...previous, ...previous.includes(name) ? [] : [name]] : previous.filter((item) => item !== name);
  			if (JSON.stringify(previous) === JSON.stringify(bundles)) return;
  			manifest.dsh = {
-@@ -3570,10 +3777,10 @@ let PluginManager = (() => {
+@@ -3570,10 +3786,10 @@ let PluginManager = (() => {
  			await saveManifest(this.profile.dir, manifest);
  			if (enabled) this.protectsManager(name);
  		}
@@ -543,7 +631,7 @@ index c69c869..d8ea7aa 100644
  		}
  		protectsManager(name) {
  			if (this.managementBundles.has(name)) return true;
-@@ -3636,6 +3843,7 @@ let PluginManager = (() => {
+@@ -3636,6 +3852,7 @@ let PluginManager = (() => {
  				restartReason: restart
  			};
  		}
@@ -551,7 +639,7 @@ index c69c869..d8ea7aa 100644
  		async change(operation, request, reason, identity) {
  			const id = randomUUID();
  			const target = identity === void 0 ? this.operationTarget(reason, request.target) : identity.target;
-@@ -3678,7 +3886,12 @@ let PluginManager = (() => {
+@@ -3678,7 +3895,12 @@ let PluginManager = (() => {
  						}
  					}
  					if (result.application !== "restart-required") delete result.restartReason;
