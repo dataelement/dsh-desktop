@@ -3,7 +3,7 @@ import { mkdir, open, readFile, readlink, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { forgetPlugin, recordPluginSwitch, validatePluginSwitch } from '../plugin-state.mjs'
 import { DEFAULT_NPM_REGISTRY } from '../market-registry.mjs'
-import { installGeneration, verifyGenerationPeers } from './installer.mjs'
+import { desktopBuildApprovalKey, installGeneration, verifyGenerationPeers } from './installer.mjs'
 import {
   listGenerations,
   readDesired,
@@ -172,6 +172,7 @@ export function createGenerationPackageBackend(options) {
 
   return Object.freeze({
     supportsVerifiedInstall: true,
+    buildApprovalKey: desktopBuildApprovalKey,
     async readRestartStatus() {
       return withRegistryLock(dshHome, async () => {
         const pending = await pendingGenerationUpdates(dshHome, profile)

@@ -110,12 +110,17 @@ function installationClosureDir(dshHome) {
   return join(dshHome, 'profiles', 'node_modules')
 }
 
-function safeBuildApprovalKey(key) {
+/** Registry versions share a Desktop approval. Source-specific identities keep their full key. */
+export function desktopBuildApprovalKey(key) {
   const separator = key.lastIndexOf('@')
   const registryIdentity = separator > 0 && PACKAGE_NAME_PATTERN.test(key.slice(0, separator)) &&
     /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(key.slice(separator + 1)) &&
     semver.valid(key.slice(separator + 1)) !== null
-  return registryIdentity || FILE_ALLOW_BUILD_PATTERN.test(key) || PACKAGE_NAME_PATTERN.test(key) ||
+  return registryIdentity ? key.slice(0, separator) : key
+}
+
+function safeBuildApprovalKey(key) {
+  return desktopBuildApprovalKey(key) !== key || FILE_ALLOW_BUILD_PATTERN.test(key) || PACKAGE_NAME_PATTERN.test(key) ||
     GIT_ALLOW_BUILD_PATTERN.test(key) ||
     CODELOAD_ALLOW_BUILD_PATTERN.test(key)
 }
@@ -144,7 +149,7 @@ function generationBuildPolicy(workspaceYaml) {
   for (const { key, value } of builds?.items ?? []) {
     if (isScalar(key) && !key.tag && typeof key.value === 'string' && safeBuildApprovalKey(key.value) &&
         isScalar(value) && !value.tag && typeof value.value === 'boolean') {
-      // Keep version-bound consent exact; never widen package@version to package.
+      // Forward the saved decision as written, including any legacy version-bound consent.
       decisions.set(key.value, value.value)
     }
   }

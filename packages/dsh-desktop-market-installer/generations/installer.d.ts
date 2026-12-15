@@ -61,6 +61,8 @@ export function installPnpmArguments(
   platform?: NodeJS.Platform
 ): string[]
 
+export function desktopBuildApprovalKey(key: string): string
+
 export function generationBuildApprovals(workspaceYaml: string): string[]
 
 export function pinnedGitBuildApproval(

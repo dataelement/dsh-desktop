@@ -15,3 +15,9 @@
 `test/plugin-manager-verified-install.test.mjs` 覆盖只读能力、拒绝不支持 backend、identity/version 校验、替换保护、请求取消、生命周期取消、任务清理和失败封闭。generation/switch 测试继续验证现有底座。
 
 上游提供等价版本化能力与 backend 生命周期保证后，删除对应补丁并将行为测试切换到上游实现。真实 Desktop/Web 激活、Windows 文件占用、整个应用升级仍需产品端验收，不能由此契约测试替代。
+
+## 桌面依赖构建脚本批准
+
+`@deepseek-ai/dsh-plugin-manager@0.2.3-alpha.4` 的补丁通过 generation backend 将 npm 待批准项和用户批准记录统一为包名。用户确认后，旧的同名未决版本条目会从 Profile 的 `allowBuilds` 移除。Git 和文件来源继续使用完整的来源标识。已有的明确版本拒绝仍由 `pnpm@10.34.5` 补丁执行。
+
+`test/script-approval-manager-integration.test.mjs` 使用真实 pnpm 验证普通和 scoped npm 包、旧待批准记录、跨版本复用和版本拒绝。Plugin Manager 与 pnpm 各自支持等价行为后，移除相应的兼容修改。

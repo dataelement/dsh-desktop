@@ -1,16 +1,34 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { parse } from 'yaml'
 import { createGenerationPackageBackend } from '../packages/dsh-desktop-market-installer/generations/package-backend.mjs'
 import { generationBuildApprovals } from '../packages/dsh-desktop-market-installer/generations/installer.mjs'
 import { registryLayout } from '../packages/dsh-desktop-market-installer/generations/registry.mjs'
 
 const roots = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
+
+function createManager(dir, profile, backend) {
+  return Object.assign(Object.create(PluginManager.prototype), {
+    profile: { dir, name: profile, installAnchor: resolve('node_modules/@deepseek-ai/dsh/package.json') },
+    ownerContext: {
+      get: service => service === 'profileBundlePackageBackend' ? backend : service === 'hmr' ? {} : undefined,
+      emit: vi.fn(), parallel: vi.fn(async () => {}), logger: { warn: vi.fn() }
+    },
+    abort: new AbortController(), installs: new Map(), installedFrom: new Map(), packageOperations: new Set(), metas: new Map(),
+    managementBundles: new Set(), ownerEntryId: 'include:manager',
+    configure: async operation => operation(),
+    publishAndReload: vi.fn(async () => ({ warnings: [] })),
+    runPnpm: () => { throw new Error('Unexpected manager pnpm fallback') }
+  })
+}
 
 it('retries a real generation install through PluginManager with its exact pending script approval', async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-manager-script-')))
@@ -44,16 +62,7 @@ it('retries a real generation install through PluginManager with its exact pendi
     }
   })
   const installBackend = vi.fn(request => backend.install(request))
-  const observedBackend = { ...backend, install: installBackend }
-  const manager = Object.assign(Object.create(PluginManager.prototype), {
-    profile: { dir, name: profile, installAnchor: resolve('node_modules/@deepseek-ai/dsh/package.json') },
-    ownerContext: { get: service => service === 'profileBundlePackageBackend' ? observedBackend : service === 'hmr' ? {} : undefined, emit: vi.fn(), parallel: vi.fn(async () => {}), logger: { warn: vi.fn() } },
-    abort: new AbortController(), installs: new Map(), installedFrom: new Map(), packageOperations: new Set(), metas: new Map(),
-    managementBundles: new Set(), ownerEntryId: 'include:manager',
-    configure: async operation => operation(),
-    publishAndReload: vi.fn(async () => ({ warnings: [] })),
-    runPnpm: () => { throw new Error('Unexpected manager pnpm fallback') }
-  })
+  const manager = createManager(dir, profile, { ...backend, install: installBackend })
   const first = await manager.installBundle(archive, { enabled: true, requestId: 'first' })
   expect(first.application, JSON.stringify(first)).toBe('failed')
   expect(first.pendingBuilds).toHaveLength(1)
@@ -104,4 +113,111 @@ it('retries a real generation install through PluginManager with its exact pendi
   expect(refused.packageResult.exitCode, refused.packageResult.output).toBe(0)
   refused.commit()
   await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 30000)
+
+it('retries a Desktop registry plugin by package name and reuses approval across npm versions', async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-manager-registry-script-')))
+  roots.push(home)
+  const profile = 'desktop'
+  const dir = join(home, 'profiles', profile)
+  const witness = join(home, 'lifecycle-witness')
+  const policy = join(dir, 'pnpm-workspace.yaml')
+  const readPolicy = async () => parse(await readFile(policy, 'utf8')).allowBuilds
+  const undecided = 'set this to true or false'
+  const scoped = '@dsh-test/script-dependency'
+  const unscoped = 'dsh-test-script-dependency'
+  const pnpm = resolve('node_modules/pnpm/bin/pnpm.cjs')
+  const manifests = new Map()
+  const archives = new Map()
+  const publishedAt = new Date(Date.now() - 60_000).toISOString()
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).slice(1)
+    if (archives.has(path)) return response.end(archives.get(path))
+    if (!manifests.has(path)) {
+      response.statusCode = 404
+      return response.end()
+    }
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify(manifests.get(path)))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const registry = `http://127.0.0.1:${server.address().port}`
+  const addPackage = async (manifest, files) => {
+    const source = await mkdtemp(join(home, 'fixture-'))
+    const archive = join(source, 'fixture.tgz')
+    const { name, version } = manifest
+    await mkdir(join(source, 'package'))
+    await writeFile(join(source, 'package/package.json'), JSON.stringify(manifest))
+    for (const [filename, content] of Object.entries(files)) {
+      await writeFile(join(source, 'package', filename), content)
+    }
+    execFileSync('tar', ['-czf', archive, '-C', source, 'package'])
+    const tarball = `tarballs/${encodeURIComponent(name)}/${version}.tgz`
+    const bytes = await readFile(archive)
+    archives.set(decodeURIComponent(tarball), bytes)
+    const packument = manifests.get(name) ?? { name, time: {}, 'dist-tags': {}, versions: {} }
+    packument.time[version] = publishedAt
+    packument['dist-tags'].latest = version
+    packument.versions[version] = {
+      ...manifest,
+      dist: { tarball: `${registry}/${tarball}`, integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') }
+    }
+    manifests.set(name, packument)
+  }
+  try {
+    for (const major of [1, 2, 3]) {
+      const version = `${major}.0.0`
+      for (const name of [scoped, unscoped]) {
+        await addPackage({ name, version, scripts: { postinstall: 'node postinstall.cjs' } }, {
+          'index.js': 'module.exports = {}\n',
+          'postinstall.cjs': `require('node:fs').appendFileSync(process.env.DSH_SCRIPT_WITNESS, ${JSON.stringify(name + '@' + version + '\n')})`
+        })
+      }
+      await addPackage({
+        name: `dsh-test-script-plugin-${major}`, version: '1.0.0',
+        dsh: { bundle: { patch: 'cordis.patch.yml' } },
+        dependencies: { [scoped]: version, [unscoped]: version }
+      }, { 'cordis.patch.yml': '[]\n' })
+    }
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-profile-desktop', private: true, dependencies: {}, dsh: { profile: { bundles: [] } } }))
+    await writeFile(policy, `allowBuilds:
+  "${scoped}@0.9.0": ${undecided}
+  "${scoped}@1.0.0": ${undecided}
+  "${scoped}@3.0.0": false
+`)
+    const backend = createGenerationPackageBackend({
+      dshHome: home, profile, nodeExecutablePath: process.execPath, pnpmEntryPath: pnpm,
+      environment: { ...process.env, DSH_SCRIPT_WITNESS: witness }
+    })
+    const manager = createManager(dir, profile, backend)
+    const install = (major, approvedBuilds) => manager.installBundle(`dsh-test-script-plugin-${major}@1.0.0`, {
+      enabled: true, registry, approvedBuilds
+    })
+    const first = await install(1)
+    expect(first.application, JSON.stringify(first)).toBe('failed')
+    expect(first.packageResult.output).toContain('ERR_PNPM_IGNORED_BUILDS')
+    expect(first.pendingBuilds).toEqual([scoped, unscoped])
+    expect(await readPolicy()).toEqual({
+      [`${scoped}@0.9.0`]: undecided, [`${scoped}@1.0.0`]: undecided,
+      [`${scoped}@3.0.0`]: false, [unscoped]: undecided
+    })
+    await expect(readFile(witness)).rejects.toMatchObject({ code: 'ENOENT' })
+    const stale = await install(1, [scoped, 'unknown-dependency'])
+    expect(stale.error?.code).toBe('stale-approval')
+    expect((await readPolicy())[scoped]).toBeUndefined()
+
+    const retried = await install(1, first.pendingBuilds)
+    expect(retried.application, JSON.stringify(retried)).toBe('applied')
+    expect(await readPolicy()).toEqual({ [scoped]: true, [unscoped]: true, [`${scoped}@3.0.0`]: false })
+    for (const major of [2, 3]) {
+      const newer = await install(major)
+      expect(newer.application, JSON.stringify(newer)).toBe('applied')
+    }
+    expect((await readFile(witness, 'utf8')).trim().split('\n').sort()).toEqual([
+      `${scoped}@1.0.0`, `${scoped}@2.0.0`, `${unscoped}@1.0.0`, `${unscoped}@2.0.0`, `${unscoped}@3.0.0`
+    ])
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
 }, 30000)

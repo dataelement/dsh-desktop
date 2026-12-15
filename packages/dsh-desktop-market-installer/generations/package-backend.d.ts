@@ -29,6 +29,7 @@ export interface GenerationInstallationDrift {
 
 export interface ProfileBundlePackageBackend {
   readonly supportsVerifiedInstall: true
+  buildApprovalKey(key: string): string
   /** Only staged switches require restart; external changes to committed entries need explicit recovery. */
   readRestartStatus(): Promise<{
     restartRequired: boolean
