@@ -46,7 +46,7 @@ describe('pinned NSIS directory transaction', () => {
     expect(releaseAgain).toBeGreaterThan(backup)
     expect(releaseAgain).toBeLessThan(promote)
     expect(directories).toContain("StartsWith('$dshFinalDirectory' + '\\'")
-    expect(directories).toContain('ProcessId -ne $pid')
+    expect(directories.match(/ProcessId -ne \$\$pid/g)).toHaveLength(3)
     expect(directories).toContain('$R1 > 15')
     expect(directories).toContain('stopping known Computer Use helpers by image name')
   })

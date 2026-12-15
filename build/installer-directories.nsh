@@ -118,7 +118,9 @@ FunctionEnd
 ; A Computer Use helper can keep running from the old directory after the app
 ; exits. Stop every process whose executable is inside that directory, then
 ; wait until the directory is free. The trailing separator avoids a sibling
-; directory that only shares the prefix.
+; directory that only shares the prefix. Escape PowerShell's PID as $$pid.
+; A single dollar sign is an NSIS variable, and makensis treats the unknown
+; name "pid" as an error.
 Function dshReleaseInstallDirectory
   nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "exit 0"`
   Pop $R0
@@ -131,7 +133,7 @@ Function dshReleaseInstallDirectory
   ${EndIf}
   StrCpy $R1 0
   dsh_release_wait:
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$found = $$false; try { $$found = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $pid }).Count -gt 0 } catch { exit 2 }; if ($$found) { exit 0 } else { exit 3 }"`
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$found = $$false; try { $$found = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$pid }).Count -gt 0 } catch { exit 2 }; if ($$found) { exit 0 } else { exit 3 }"`
   Pop $R0
   ${If} $R0 == 3
     Return
@@ -141,7 +143,7 @@ Function dshReleaseInstallDirectory
     Return
   ${EndIf}
   DetailPrint "Stopping processes still using $dshFinalDirectory"
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $pid } | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$pid } | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
   Pop $R0
   IntOp $R1 $R1 + 1
   ${If} $R1 > 15
@@ -154,7 +156,7 @@ FunctionEnd
 
 Function dshDescribeDirectoryOccupants
   StrCpy $dshDirectoryOccupants ""
-  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$rows = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $pid } | Select-Object -First 5); if ($$rows.Count -eq 0) { exit 3 }; $$rows | % { $$_.Name + ' (' + $$_.ProcessId + ')' }; exit 0"`
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$rows = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$pid } | Select-Object -First 5); if ($$rows.Count -eq 0) { exit 3 }; $$rows | % { $$_.Name + ' (' + $$_.ProcessId + ')' }; exit 0"`
   Pop $R0
   Pop $R1
   ${If} $R0 == 0
