@@ -73,9 +73,15 @@ function runtimeRequirements(projectDir, platform, arch) {
   for (const name of platform === 'darwin' ? ['libonnxruntime.dylib', 'libsherpa-onnx-c-api.dylib', 'libsherpa-onnx-cxx-api.dylib']
     : platform === 'linux' ? ['libonnxruntime.so', 'libsherpa-onnx-c-api.so', 'libsherpa-onnx-cxx-api.so']
       : ['onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll']) native(sherpa, name)
+  if (platform === 'win32') {
+    native('@deepseek-ai/libreoffice-kit-wasm', 'prebuilds.json')
+    files.push({ path: 'app.asar/build/office-wasm-cache.cjs' })
+    for (const name of require('../../build/office-wasm-cache.cjs').assets) files.push({ path: 'office-wasm/' + name + '.zst' })
+  }
   if (platform === 'linux') {
     for (const name of ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata']) native('@deepseek-ai/libreoffice-kit-wasm', 'assets/' + name)
-  } else native('@deepseek-ai/libreoffice-kit-' + target, 'bin/' + (platform === 'win32' ? 'dsoffice.exe' : 'dsoffice'), true)
+  }
+  if (platform !== 'linux') native('@deepseek-ai/libreoffice-kit-' + target, 'bin/' + (platform === 'win32' ? 'dsoffice.exe' : 'dsoffice'), true)
   for (const name of ['packaged-pnpm-invocation.mjs', 'office-cli.mjs', 'office-engine-resolution.mjs',
     'dsh-desktop.patch.yml', 'dsh-desktop-safe.patch.yml', 'safe-mode.html', 'office-runtime/primary-runtime/runtime.json']) files.push({ path: name })
   files.push({ path: platform === 'win32' ? 'office-runtime/primary-runtime/dependencies/python/python.exe'

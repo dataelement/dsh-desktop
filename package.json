@@ -561,6 +561,14 @@
       "artifactName": "dsh-desktop-linux-${arch}-${version}.${ext}"
     },
     "win": {
+      "files": [
+        {
+          "filter": [
+            "build/office-wasm-cache.cjs",
+            "!node_modules/@deepseek-ai/libreoffice-kit-wasm/assets/dsoffice.*"
+          ]
+        }
+      ],
       "icon": "build/icon.ico",
       "verifyUpdateCodeSignature": true,
       "signtoolOptions": {

@@ -185,6 +185,9 @@ it.each([...(process.platform === 'darwin' ? [['darwin', 'arm64'], ['darwin', 'x
     expect(requirements.files.some(file => file.path.endsWith('/dsoffice.wasm'))).toBe(true)
   }
   if (platform === 'win32') {
+    for (const asset of ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata']) {
+      expect(requirements.files).toContainEqual({ path: 'office-wasm/' + asset + '.zst' })
+    }
     expect(Object.keys(requirements.requiredPackages).some(name => name.includes('node-addon-system-win32'))).toBe(false)
     const { officialWindowsPayloadFiles } = require('../scripts/cua-windows/official-payload.cjs')
     for (const name of officialWindowsPayloadFiles) {
