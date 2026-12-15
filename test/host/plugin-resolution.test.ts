@@ -26,13 +26,23 @@ it('loads the installation bundles on the new host', async () => {
   const result = await boot(home, {})
   expect(result.ok, result.diagnostic.slice(0, 500)).toBe(true)
   expect(result.diagnostic.includes('@deepseek-ai/dsh-client-modules')).toBe(true)
+  const native = ['include:cua-macos', 'include:cua-windows', 'include:frame-forwarding', 'include:app-cast', 'include:cua-animations']
+  for (const id of native) expect(result.enabledPlugins, id).not.toContain(id)
+  if (process.platform === 'linux') expect(result.enabledPlugins).not.toContain('include:ui-cua')
+  else expect(result.enabledPlugins).toContain('include:ui-cua')
 }, 120_000)
 
-it.skipIf(!['darwin', 'win32'].includes(process.platform))('starts the Host with the installation Computer Use bundle for this platform', async () => {
-  const result = await boot(await temporaryHome(), { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
+it('migrates a profile that still selects the retired Computer Use bundle', async () => {
+  const home = await temporaryHome()
+  const result = await boot(home, { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
   expect(result.ok, result.diagnostic).toBe(true)
-  const provider = process.platform === 'darwin' ? 'include:cua-macos' : 'include:cua-windows'
-  expect(result.enabledPlugins?.filter(name => ['include:cua-macos', 'include:cua-windows'].includes(name))).toEqual([provider])
+  const manifest = JSON.parse(await readFile(join(home, 'profiles', 'desktop', 'package.json'), 'utf8')) as {
+    dsh?: { profile?: { bundles?: string[] } }
+  }
+  expect(manifest.dsh?.profile?.bundles ?? []).not.toContain('@deepseek-ai/dsh-cua-bundle')
+  const patch = await readFile(join(home, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8')
+  expect(patch).toContain("id: ui-cua")
+  expect(patch).toContain('enabled: true')
 }, 120_000)
 
 it('keeps the installation schedule when a profile contains an incompatible same-name package', async () => {

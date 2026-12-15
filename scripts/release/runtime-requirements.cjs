@@ -101,6 +101,16 @@ function runtimeRequirements(projectDir, platform, arch) {
     [python + 'lib/pkgconfig/python3-embed.pc']: 'python-' + minor + '-embed.pc'
   }
   for (const entry of ['@deepseek-ai/dsh/lib/bin.js', 'pnpm/bin/pnpm.cjs', 'node-pty/lib/index.js', 'sherpa-onnx-node/sherpa-onnx.js']) files.push({ path: 'app.asar/node_modules/' + entry })
+  if (platform === 'darwin' || platform === 'win32') {
+    const animator = platform === 'win32' ? 'dsh-cua-animator.exe' : 'dsh-cua-animator'
+    native('@deepseek-ai/dsh-cua-animations', 'native/bin/' + target + '/' + animator, true)
+    if (platform === 'darwin') {
+      files.push({ path: 'app.asar/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/' + target + '/WindowBorder.metal', unpacked: true })
+    }
+  }
+  if (platform === 'win32') {
+    native('@deepseek-ai/dsh-app-cast', 'native/bin/' + target + '/dsh-app-cast-helper.exe', true)
+  }
   if (platform === 'darwin') {
     const name = '@deepseek-ai/dsh-cua-macos'
     const directory = 'native/bin/' + target + '/'

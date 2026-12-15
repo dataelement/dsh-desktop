@@ -8,6 +8,7 @@ import {
   setPluginDisabled
 } from 'dsh-desktop-market-installer/plugin-state'
 import { bundleEntryIds } from './patch-layer'
+import { COMPUTER_USE_SWITCH, writeComputerUseEnabled } from './computer-use-switch'
 import { profileCordisPatchPath, profilePackageJsonPath } from '../recovery/plugin-recovery'
 
 /**
@@ -237,6 +238,10 @@ export async function disableProfilePlugin(
   pluginName: string,
   profile = 'web'
 ): Promise<PluginDisableResult> {
+  if (pluginName === COMPUTER_USE_SWITCH) {
+    const result = await writeComputerUseEnabled(dshHome, profile, false)
+    return result.ok ? { ok: true, rows: ['ui-cua'] } : { ok: false, reason: 'patch-layer', detail: result.detail }
+  }
   const profileDirectory = dirname(profilePackageJsonPath(dshHome, profile))
   const { inserted, foreignDisables } = await pluginPatchRows(profileDirectory, pluginName)
   if (foreignDisables.length > 0) {
@@ -289,6 +294,10 @@ export async function enableProfilePlugin(
   pluginName: string,
   profile = 'web'
 ): Promise<{ ok: boolean; detail?: string }> {
+  if (pluginName === COMPUTER_USE_SWITCH) {
+    const result = await writeComputerUseEnabled(dshHome, profile, true)
+    return result.ok ? { ok: true } : { ok: false, detail: result.detail }
+  }
   const profileDirectory = dirname(profilePackageJsonPath(dshHome, profile))
   const { inserted } = await pluginPatchRows(profileDirectory, pluginName)
   try {

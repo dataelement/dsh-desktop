@@ -11,7 +11,7 @@ const root = join(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 
 describe('optional-capability product boundaries', () => {
-  it('keeps Computer Use optional and out of shipped profiles, and no longer treats chat import as an optional bundle', () => {
+  it('keeps the retired Computer Use bundle out of shipped profiles, and no longer treats chat import as an optional bundle', () => {
     const official = require('@deepseek-ai/dsh-official-bundles') as {
       OPTIONAL_BUNDLES: readonly string[]
       MORE_BUNDLES: readonly string[]
@@ -19,13 +19,10 @@ describe('optional-capability product boundaries', () => {
       EXPERIMENTAL_BUNDLES: readonly string[]
       PROFILE_TEMPLATES: Record<string, { bundles: readonly string[] }>
     }
-    const cua = require('@deepseek-ai/dsh-cua-bundle/package.json') as {
-      dsh?: { bundle?: { platforms?: string[] } }
-    }
     const cuaName = '@deepseek-ai/dsh-cua-bundle'
-    expect(official.OPTIONAL_BUNDLES).toContain(cuaName)
-    expect(official.EXPERIMENTAL_BUNDLES).toContain(cuaName)
-    expect(official.EXTENSION_BUNDLES).toContain(cuaName)
+    expect(official.OPTIONAL_BUNDLES).not.toContain(cuaName)
+    expect(official.EXPERIMENTAL_BUNDLES).not.toContain(cuaName)
+    expect(official.EXTENSION_BUNDLES).not.toContain(cuaName)
     expect(official.MORE_BUNDLES).not.toContain(cuaName)
     expect(SAFE_MODE_BUNDLES).not.toContain(cuaName)
     for (const template of Object.values(official.PROFILE_TEMPLATES)) {
@@ -38,36 +35,24 @@ describe('optional-capability product boundaries', () => {
     for (const template of Object.values(official.PROFILE_TEMPLATES)) {
       expect(template.bundles).not.toContain(chatImport)
     }
-    expect(cua.dsh?.bundle?.platforms).toEqual(['darwin', 'win32'])
   })
 
-  it.each(['darwin', 'win32', 'linux'])('loads only the matching native Computer Use provider on %s', async platform => {
-    const manifest = require('@deepseek-ai/dsh-cua-bundle/package.json') as {
-      dsh: { bundle: { patch: string } }
-      optionalDependencies: Record<string, string>
-    }
-    const source = await readFile(join(root, 'node_modules/@deepseek-ai/dsh-cua-bundle', manifest.dsh.bundle.patch), 'utf8')
-    // Use the shipped declarative platform expressions without importing native
-    // providers or probing the developer desktop. Each evaluation gets only a
-    // simulated platform; the registered entries themselves come from the bundle.
+  it.each(['darwin', 'win32', 'linux'])('disables the built-in Computer Use switch off macOS and Windows on %s', async platform => {
+    const source = await readFile(join(root, 'node_modules/@deepseek-ai/dsh-web-app/cua.patch.yml'), 'utf8')
     const layers = parse(source, { customTags: [{
       tag: 'tag:yaml.org,2002:js',
       resolve: (expression: string) => vm.runInNewContext(expression, { process: { platform } })
-    }] }) as { insert: { name: string; disabled?: boolean }[] }[]
-    const rows = layers.flatMap(layer => layer.insert)
-    const nativeProviders = rows.filter(row => row.name === '@deepseek-ai/dsh-cua-macos' || row.name === '@deepseek-ai/dsh-cua-windows')
-    expect(nativeProviders.map(row => row.name)).toEqual(['@deepseek-ai/dsh-cua-macos', '@deepseek-ai/dsh-cua-windows'])
-    for (const row of nativeProviders) expect(manifest.optionalDependencies[row.name]).toBeDefined()
-    expect(nativeProviders.filter(row => row.disabled !== true).map(row => row.name)).toEqual(
-      platform === 'darwin' ? ['@deepseek-ai/dsh-cua-macos'] : platform === 'win32' ? ['@deepseek-ai/dsh-cua-windows'] : []
-    )
+    }] }) as { insert: { id: string; disabled?: boolean }[] }[]
+    const uiCua = layers.flatMap(layer => layer.insert).find(row => row.id === 'ui-cua')
+    expect(uiCua).toBeDefined()
+    expect(uiCua?.disabled === true).toBe(platform !== 'darwin' && platform !== 'win32')
   })
 
   it('unpacks CUA payload directories including receipts and non-executable sidecars', async () => {
     const config = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { build: { asarUnpack: string[] } }
     const { minimatch } = require('minimatch') as { minimatch: (file: string, pattern: string) => boolean }
     const covered = (file: string) => config.build.asarUnpack.some(pattern => minimatch(file, pattern))
-    for (const packageName of ['dsh-cua-macos', 'dsh-cua-windows']) {
+    for (const packageName of ['dsh-cua-macos', 'dsh-cua-windows', 'dsh-cua-animations', 'dsh-app-cast']) {
       expect(config.build.asarUnpack).toContain('node_modules/@deepseek-ai/' + packageName + '/native/bin/**/*')
     }
     // macOS needs its receipt and complete signed .app, not just the extensionless

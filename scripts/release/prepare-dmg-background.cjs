@@ -1,6 +1,7 @@
 const { execFileSync } = require('node:child_process')
 const { mkdirSync } = require('node:fs')
 const path = require('node:path')
+const { buildCuaNative } = require('./build-cua-native.cjs')
 
 const root = path.resolve(__dirname, '../..')
 
@@ -23,8 +24,10 @@ function prepareDmgBackground() {
   run('tiffutil', ['-cathidpicheck', normal, retina, '-out', path.join(output, 'background.tiff')])
 }
 
-// beforePack runs for both release and development macOS packaging.
+// beforePack runs on every packaged platform. It compiles the Computer Use
+// native helpers first, then builds the DMG artwork on macOS only.
 module.exports = async context => {
+  buildCuaNative(context.electronPlatformName, context.arch)
   if (context.electronPlatformName === 'darwin') prepareDmgBackground()
 }
 

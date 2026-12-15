@@ -8,6 +8,7 @@ Var dshOldDirectory
 Var dshOldMoved
 Var dshNewMoved
 Var dshRenameRetries
+Var dshDirectoryOccupants
 
 ; Retry brief sharing/locking races before presenting the existing recovery dialog.
 ; The caller resets the budget on each explicit user Retry.
@@ -16,15 +17,18 @@ Var dshRenameRetries
   !define DSH_RENAME_RETRY_LABEL dsh_rename_retry_${__LINE__}
   ${DSH_RENAME_RETRY_LABEL}:
   ClearErrors
-  Rename "${SOURCE}" "${DESTINATION}"
-  ${If} ${Errors}
-    System::Call 'kernel32::GetLastError() i .R2'
+  ; The ?e flag returns the error from this call.
+  System::Call 'kernel32::MoveFileW(w "${SOURCE}", w "${DESTINATION}") i .R3 ?e'
+  Pop $R2
+  ${If} $R3 == 0
     ${If} $dshRenameRetries < 5
       IntOp $dshRenameRetries $dshRenameRetries + 1
       Sleep 400
       Goto ${DSH_RENAME_RETRY_LABEL}
     ${EndIf}
     SetErrors
+  ${Else}
+    StrCpy $R2 0
   ${EndIf}
   !undef DSH_RENAME_RETRY_LABEL
 !macroend
@@ -111,14 +115,78 @@ Function dshRollbackDirectories
   StrCpy $INSTDIR $dshFinalDirectory
 FunctionEnd
 
+; A Computer Use helper can keep running from the old directory after the app
+; exits. Stop every process whose executable is inside that directory, then
+; wait until the directory is free. The trailing separator avoids a sibling
+; directory that only shares the prefix.
+Function dshReleaseInstallDirectory
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "exit 0"`
+  Pop $R0
+  ${If} $R0 != 0
+    DetailPrint "PowerShell is unavailable; stopping known Computer Use helpers by image name"
+    nsExec::Exec `"$SYSDIR\cmd.exe" /C "taskkill /F /IM dsh-cua-windows.exe & taskkill /F /IM dsh-cua-animator.exe & taskkill /F /IM dsh-app-cast-helper.exe"`
+    Pop $R0
+    Sleep 1000
+    Return
+  ${EndIf}
+  StrCpy $R1 0
+  dsh_release_wait:
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$found = $$false; try { $$found = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $pid }).Count -gt 0 } catch { exit 2 }; if ($$found) { exit 0 } else { exit 3 }"`
+  Pop $R0
+  ${If} $R0 == 3
+    Return
+  ${EndIf}
+  ${If} $R0 != 0
+    DetailPrint "Could not query processes using $dshFinalDirectory (PowerShell exit $R0)"
+    Return
+  ${EndIf}
+  DetailPrint "Stopping processes still using $dshFinalDirectory"
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $pid } | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  Pop $R0
+  IntOp $R1 $R1 + 1
+  ${If} $R1 > 15
+    DetailPrint "Processes are still using $dshFinalDirectory"
+    Return
+  ${EndIf}
+  Sleep 1000
+  Goto dsh_release_wait
+FunctionEnd
+
+Function dshDescribeDirectoryOccupants
+  StrCpy $dshDirectoryOccupants ""
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$rows = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $pid } | Select-Object -First 5); if ($$rows.Count -eq 0) { exit 3 }; $$rows | % { $$_.Name + ' (' + $$_.ProcessId + ')' }; exit 0"`
+  Pop $R0
+  Pop $R1
+  ${If} $R0 == 0
+  ${AndIf} $R1 != ""
+    ${If} $LANGUAGE == 2052
+      StrCpy $dshDirectoryOccupants "仍在占用该目录的进程：$\r$\n$R1"
+    ${Else}
+      StrCpy $dshDirectoryOccupants "Still using this directory:$\r$\n$R1"
+    ${EndIf}
+    Return
+  ${EndIf}
+  ${If} $R0 == 3
+    Return
+  ${EndIf}
+  ${If} $LANGUAGE == 2052
+    StrCpy $dshDirectoryOccupants "无法列出占用进程。请在任务管理器中结束 dsh-cua-windows.exe、dsh-cua-animator.exe 和 dsh-app-cast-helper.exe。"
+  ${Else}
+    StrCpy $dshDirectoryOccupants "Could not list the processes using this directory. Close dsh-cua-windows.exe, dsh-cua-animator.exe, and dsh-app-cast-helper.exe in Task Manager."
+  ${EndIf}
+FunctionEnd
+
 Function dshPromoteDirectories
   ; SetOutPath keeps a directory handle open. Release it before either rename.
   SetOutPath $PLUGINSDIR
   ClearErrors
+  StrCpy $dshDirectoryOccupants ""
   ${If} ${FileExists} "$dshFinalDirectory\*.*"
     dsh_backup_retry:
+    Call dshReleaseInstallDirectory
     !insertmacro dshRenameWithRetry $dshFinalDirectory $dshOldDirectory
     ${If} ${Errors}
+      Call dshDescribeDirectoryOccupants
       !insertmacro dshRetryInstallError "Could not back up the installed version (Windows error: $R2).$\r$\n$\r$\nSource: $dshFinalDirectory$\r$\nBackup: $dshOldDirectory$\r$\n$\r$\nClose the application and programs using this directory, then choose Retry. Cancel stops installation." "无法备份旧版本目录（Windows 错误码：$R2）。$\r$\n$\r$\n源目录：$dshFinalDirectory$\r$\n备份目录：$dshOldDirectory$\r$\n$\r$\n请关闭应用及占用该目录的程序，然后点击“重试”；“取消”将中止安装。" dsh_backup_retry
       Call dshRollbackDirectories
       SetErrors
@@ -129,8 +197,10 @@ Function dshPromoteDirectories
     RMDir $dshFinalDirectory
   ${EndIf}
   dsh_promote_retry:
+  Call dshReleaseInstallDirectory
   !insertmacro dshRenameWithRetry $dshNewDirectory $dshFinalDirectory
   ${If} ${Errors}
+    Call dshDescribeDirectoryOccupants
     !insertmacro dshRetryInstallError "Could not move the new version into place (Windows error: $R2).$\r$\n$\r$\nSource: $dshNewDirectory$\r$\nDestination: $dshFinalDirectory$\r$\n$\r$\nClose programs using these directories and check write permissions, then choose Retry. Cancel stops installation; any previous version is restored if possible." "无法将新版本移到正式安装目录（Windows 错误码：$R2）。$\r$\n$\r$\n源目录：$dshNewDirectory$\r$\n正式目录：$dshFinalDirectory$\r$\n$\r$\n请关闭占用目录的程序并检查写入权限，然后点击“重试”；“取消”将中止安装，并尝试恢复旧版本。" dsh_promote_retry
     Call dshRollbackDirectories
     SetErrors
