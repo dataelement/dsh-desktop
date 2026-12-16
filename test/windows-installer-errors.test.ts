@@ -217,7 +217,7 @@ describe('Windows installation error dialogs', () => {
     const pids: number[] = []
     try {
       const executable = await compileErrorsInstaller(temp)
-      const target = join(temp, "必昇 Desktop's")
+      const target = join(temp, "必昇 Desktop's\u2019")
       const sibling = `${target}-sibling`
       await mkdir(target)
       await mkdir(sibling)
@@ -265,7 +265,7 @@ describe('Windows installation error dialogs', () => {
     const pids: number[] = []
     try {
       const executable = await compileErrorsInstaller(temp)
-      const target = join(temp, "必昇 Desktop's")
+      const target = join(temp, "必昇 Desktop's\u2019")
       await mkdir(target)
       await writeFile(join(target, 'old.txt'), 'old')
       const ping = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'ping.exe')

@@ -117,32 +117,14 @@ Function dshRollbackDirectories
   StrCpy $INSTDIR $dshFinalDirectory
 FunctionEnd
 
-; Double single quotes so an install path can be a PowerShell single-quoted literal.
-; Result is $R9. $R7 and $R8 are scratch registers.
-Function dshEscapePowerShellLiteral
-  StrCpy $R9 ""
-  StrCpy $R8 0
-  dsh_ps_escape:
-  StrCpy $R7 $dshFinalDirectory 1 $R8
-  ${If} $R7 == ""
-    Return
-  ${EndIf}
-  ${If} $R7 == "'"
-    StrCpy $R9 "$R9''"
-  ${Else}
-    StrCpy $R9 "$R9$R7"
-  ${EndIf}
-  IntOp $R8 $R8 + 1
-  Goto dsh_ps_escape
-FunctionEnd
-
 ; Helpers can keep running from the old directory after the app exits.
 ; One PowerShell process waits up to 5 seconds, then stops only processes whose
 ; executable is inside this install directory, in this Windows session, and not
-; reached through a reparse point. nsExec 3.0.4.1 accepts /TIMEOUT=, but that
-; limit resets whenever the child writes stdout and does not cover startup or
-; TerminateProcess. The script waits on AsyncWaitHandle.WaitOne(30000) and
-; returns 124. Do not stop helpers by image name.
+; reached through a reparse point. The directory is passed in
+; DSH_RELEASE_DIRECTORY. PowerShell treats Unicode quotes as string quotes, so
+; the path is not spliced into the script. These scripts write no stdout until
+; they exit, so nsExec /TIMEOUT is a hard cap on the helper and WaitOne is what
+; makes PowerShell return 124. Do not stop helpers by image name.
 Function dshReleaseInstallDirectory
   StrCpy $dshReleaseCode "skipped"
   StrLen $R8 $dshFinalDirectory
@@ -164,9 +146,10 @@ Function dshReleaseInstallDirectory
     Return
   ${EndIf}
   System::Call 'kernel32::GetCurrentProcessId() i .R6'
-  Call dshEscapePowerShellLiteral
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$ps=[PowerShell]::Create(); $$null=$$ps.AddScript({ param($$root,$$installer) try { $$session=(Get-Process -Id $$PID).SessionId; $$item=Get-Item -LiteralPath $$root -Force; if ($$item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 0 }; function Owned($$exe) { if (-not $$exe.StartsWith($$root+'\', [StringComparison]::OrdinalIgnoreCase)) { return $$false }; $$dir=Split-Path $$exe; while ($$dir -and $$dir.Length -gt $$root.Length) { $$node=Get-Item -LiteralPath $$dir -Force -ErrorAction Stop; if ($$node.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $$false }; $$next=Split-Path $$dir; if ($$next -eq $$dir) { break }; $$dir=$$next }; return $$true }; function Targets { @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? { $$_.ExecutablePath -and (Owned $$_.ExecutablePath) -and $$_.SessionId -eq $$session -and $$_.ProcessId -ne $$PID -and $$_.ProcessId -ne $$installer }) }; $$watch=[Diagnostics.Stopwatch]::StartNew(); while ($$watch.Elapsed.TotalSeconds -lt 15) { $$found=@(Targets); if ($$found.Count -eq 0) { return 0 }; if ($$watch.Elapsed.TotalSeconds -ge 5) { $$found | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }; Start-Sleep -Milliseconds 400 }; if (@(Targets).Count -gt 0) { return 4 } else { return 0 } } catch { return 2 } }).AddArgument('$R9').AddArgument($R6); $$handle=$$ps.BeginInvoke(); if (-not $$handle.AsyncWaitHandle.WaitOne(30000)) { $$ps.Stop(); exit 124 }; try { $$result=@($$ps.EndInvoke($$handle)) } catch { exit 2 }; if ($$result.Count -eq 0) { exit 2 }; exit [int]$$result[-1]"`
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", w "$dshFinalDirectory")'
+  nsExec::Exec /TIMEOUT=45000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$ps=[PowerShell]::Create(); $$null=$$ps.AddScript({ param($$installer) try { $$root=$$env:DSH_RELEASE_DIRECTORY; if (-not $$root) { return 2 }; $$session=(Get-Process -Id $$PID).SessionId; $$item=Get-Item -LiteralPath $$root -Force; if ($$item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 0 }; function Owned($$exe) { if (-not $$exe.StartsWith($$root+'\', [StringComparison]::OrdinalIgnoreCase)) { return $$false }; $$dir=Split-Path $$exe; while ($$dir -and $$dir.Length -gt $$root.Length) { $$node=Get-Item -LiteralPath $$dir -Force -ErrorAction Stop; if ($$node.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $$false }; $$next=Split-Path $$dir; if ($$next -eq $$dir) { break }; $$dir=$$next }; return $$true }; function Targets { @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 8 -ErrorAction Stop | ? { $$_.ExecutablePath -and (Owned $$_.ExecutablePath) -and $$_.SessionId -eq $$session -and $$_.ProcessId -ne $$PID -and $$_.ProcessId -ne $$installer }) }; $$watch=[Diagnostics.Stopwatch]::StartNew(); while ($$watch.Elapsed.TotalSeconds -lt 15) { $$found=@(Targets); if ($$found.Count -eq 0) { return 0 }; if ($$watch.Elapsed.TotalSeconds -ge 5) { $$found | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }; Start-Sleep -Milliseconds 400 }; if (@(Targets).Count -gt 0) { return 4 } else { return 0 } } catch { return 2 } }).AddArgument($R6); $$handle=$$ps.BeginInvoke(); if (-not $$handle.AsyncWaitHandle.WaitOne(30000)) { $$ps.Stop(); exit 124 }; try { $$result=@($$ps.EndInvoke($$handle)) } catch { exit 2 }; if ($$result.Count -eq 0) { exit 2 }; exit [int]$$result[-1]"`
   Pop $R0
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", p 0)'
   StrCpy $dshReleaseCode $R0
   ${If} $R0 == 0
     Return
@@ -181,13 +164,13 @@ FunctionEnd
 
 Function dshDescribeDirectoryOccupants
   StrCpy $dshDirectoryOccupants ""
-  Call dshEscapePowerShellLiteral
-  ; The diagnostic query waits on AsyncWaitHandle.WaitOne(10000). Failure must
-  ; not be reported as an empty process list, and it must not block the retry
-  ; dialog indefinitely.
-  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$ps=[PowerShell]::Create(); $$null=$$ps.AddScript({ param($$root) $$rows=@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$root+'\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 5); if ($$rows.Count -eq 0) { return 'NONE' }; $$rows | % { $$_.Name+' ('+$$_.ProcessId+')' } }).AddArgument('$R9'); $$handle=$$ps.BeginInvoke(); if (-not $$handle.AsyncWaitHandle.WaitOne(10000)) { $$ps.Stop(); exit 124 }; try { $$out=@($$ps.EndInvoke($$handle)) } catch { exit 2 }; if ($$out.Count -eq 0) { exit 2 }; if ($$out[0] -eq 'NONE') { exit 3 }; $$out | % { $$_ }; exit 0"`
+  ; Same directory variable as the release script. A missing value must not
+  ; look like an empty process list.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", w "$dshFinalDirectory")'
+  nsExec::ExecToStack /TIMEOUT=20000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$ps=[PowerShell]::Create(); $$null=$$ps.AddScript({ $$root=$$env:DSH_RELEASE_DIRECTORY; if (-not $$root) { throw 'missing install directory' }; $$rows=@(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 8 -ErrorAction Stop | ? { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$root+'\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 5); if ($$rows.Count -eq 0) { return 'NONE' }; $$rows | % { $$_.Name+' ('+$$_.ProcessId+')' } }); $$handle=$$ps.BeginInvoke(); if (-not $$handle.AsyncWaitHandle.WaitOne(10000)) { $$ps.Stop(); exit 124 }; try { $$out=@($$ps.EndInvoke($$handle)) } catch { exit 2 }; if ($$out.Count -eq 0) { exit 2 }; if ($$out[0] -eq 'NONE') { exit 3 }; $$out | % { $$_ }; exit 0"`
   Pop $R0
   Pop $R1
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", p 0)'
   ${If} $R0 == 0
   ${AndIf} $R1 != ""
     ${If} $LANGUAGE == 2052
