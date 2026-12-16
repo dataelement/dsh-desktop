@@ -19,6 +19,11 @@ async function pathExists (path: string): Promise<boolean> {
   }
 }
 
+async function readInstallerTrace (path: string): Promise<string> {
+  const text = await readFile(path, 'utf16le').catch(() => '')
+  return text.replace(/^\uFEFF/, '').replace(/\u0000+$/g, '')
+}
+
 function processIsAlive (pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -73,10 +78,11 @@ Section
   ${'$'}{GetOptions} $parameters "/ROOT=" $INSTDIR
   ${'$'}{GetOptions} $parameters "/CASE=" $scenario
   ; GetOptions treats apostrophes as quotes. A path that contains one is read
-  ; from UTF-16 root.txt instead of the command line.
+  ; from UTF-16LE root.txt instead of the command line. Plain FileRead stops at
+  ; the first UTF-16 null, so the read has to be FileReadUTF16LE.
   ${'$'}{If} ${'$'}{FileExists} "$EXEDIR\root.txt"
     FileOpen $R0 "$EXEDIR\root.txt" r
-    FileRead $R0 $INSTDIR
+    FileReadUTF16LE $R0 $INSTDIR
     FileClose $R0
     StrCpy $R1 $INSTDIR 1 -1
     ${'$'}{If} $R1 == "$\n"
@@ -88,7 +94,7 @@ Section
     ${'$'}{EndIf}
   ${'$'}{EndIf}
   FileOpen $R0 "$EXEDIR\trace.txt" w
-  FileWrite $R0 "case=$scenario dir=$INSTDIR"
+  FileWriteUTF16LE $R0 "case=$scenario dir=$INSTDIR"
   FileClose $R0
   ${'$'}{If} $scenario == "staging"
     ; The parent is a file, so CreateDirectory cannot succeed.
@@ -99,6 +105,9 @@ Section
   ${'$'}{ElseIf} $scenario == "release-unowned"
     StrCpy $dshFinalDirectory $INSTDIR
     Call dshReleaseInstallDirectory
+    FileOpen $R0 "$EXEDIR\trace.txt" a
+    FileWriteUTF16LE $R0 "$\r$\nrelease=$dshReleaseCode"
+    FileClose $R0
     SetErrorLevel 99
     Quit
   ${'$'}{ElseIf} $scenario == "release"
@@ -107,6 +116,9 @@ Section
     StrCpy $dshOldDirectory "$INSTDIR.old"
     Call dshPromoteDirectories
     ${'$'}{If} ${'$'}{Errors}
+      FileOpen $R0 "$EXEDIR\trace.txt" a
+      FileWriteUTF16LE $R0 "$\r$\nrelease=$dshReleaseCode stage=$dshOldMoved win32=$R2"
+      FileClose $R0
       SetErrorLevel 2
       Quit
     ${'$'}{EndIf}
@@ -226,7 +238,9 @@ describe('Windows installation error dialogs', () => {
       expect(processIsAlive(siblingProcess.pid)).toBe(true)
       await writeFile(join(temp, 'root.txt'), `${target}\r\n`, 'utf16le')
       const result = spawnSync(executable, ['/S', '/CASE=release'], { timeout: 60_000 })
-      const trace = await readFile(join(temp, 'trace.txt'), 'utf16le').catch(() => '')
+      const trace = await readInstallerTrace(join(temp, 'trace.txt'))
+      const pathLine = trace.split(/\r?\n/).find(line => line.startsWith('case=')) ?? ''
+      expect(pathLine, trace).toBe(`case=release dir=${target}`)
       expect(result.error, trace).toBeUndefined()
       expect(result.status, trace).toBe(99)
       expect(await waitForProcessState(targetProcess.pid, false)).toBe(true)
@@ -261,7 +275,10 @@ describe('Windows installation error dialogs', () => {
       expect(processIsAlive(child.pid)).toBe(true)
       await writeFile(join(temp, 'root.txt'), `${target}\r\n`, 'utf16le')
       const result = spawnSync(executable, ['/S', '/CASE=release-unowned'], { timeout: 60_000 })
-      const trace = await readFile(join(temp, 'trace.txt'), 'utf16le').catch(() => '')
+      const trace = await readInstallerTrace(join(temp, 'trace.txt'))
+      const pathLine = trace.split(/\r?\n/).find(line => line.startsWith('case=')) ?? ''
+      expect(pathLine, trace).toBe(`case=release-unowned dir=${target}`)
+      expect(trace, trace).toContain('release=skipped')
       expect(result.error, trace).toBeUndefined()
       expect(result.status, trace).toBe(99)
       expect(processIsAlive(child.pid)).toBe(true)
