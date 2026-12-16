@@ -72,6 +72,24 @@ Section
   ${'$'}{GetParameters} $parameters
   ${'$'}{GetOptions} $parameters "/ROOT=" $INSTDIR
   ${'$'}{GetOptions} $parameters "/CASE=" $scenario
+  ; GetOptions treats apostrophes as quotes. A path that contains one is read
+  ; from UTF-16 root.txt instead of the command line.
+  ${'$'}{If} ${'$'}{FileExists} "$EXEDIR\root.txt"
+    FileOpen $R0 "$EXEDIR\root.txt" r
+    FileRead $R0 $INSTDIR
+    FileClose $R0
+    StrCpy $R1 $INSTDIR 1 -1
+    ${'$'}{If} $R1 == "$\n"
+      StrCpy $INSTDIR $INSTDIR -1
+    ${'$'}{EndIf}
+    StrCpy $R1 $INSTDIR 1 -1
+    ${'$'}{If} $R1 == "$\r"
+      StrCpy $INSTDIR $INSTDIR -1
+    ${'$'}{EndIf}
+  ${'$'}{EndIf}
+  FileOpen $R0 "$EXEDIR\trace.txt" w
+  FileWrite $R0 "case=$scenario dir=$INSTDIR"
+  FileClose $R0
   ${'$'}{If} $scenario == "staging"
     ; The parent is a file, so CreateDirectory cannot succeed.
     StrCpy $INSTDIR "$INSTDIR\child"
@@ -206,9 +224,11 @@ describe('Windows installation error dialogs', () => {
       pids.push(targetProcess.pid, siblingProcess.pid)
       expect(processIsAlive(targetProcess.pid)).toBe(true)
       expect(processIsAlive(siblingProcess.pid)).toBe(true)
-      const result = spawnSync(executable, ['/S', '/CASE=release', `/ROOT=${target}`], { timeout: 60_000 })
-      expect(result.error).toBeUndefined()
-      expect(result.status).toBe(99)
+      await writeFile(join(temp, 'root.txt'), `${target}\r\n`, 'utf16le')
+      const result = spawnSync(executable, ['/S', '/CASE=release'], { timeout: 60_000 })
+      const trace = await readFile(join(temp, 'trace.txt'), 'utf16le').catch(() => '')
+      expect(result.error, trace).toBeUndefined()
+      expect(result.status, trace).toBe(99)
       expect(await waitForProcessState(targetProcess.pid, false)).toBe(true)
       expect(processIsAlive(siblingProcess.pid)).toBe(true)
       expect(await readFile(join(target, 'new.txt'), 'utf8')).toBe('new')
@@ -239,9 +259,11 @@ describe('Windows installation error dialogs', () => {
       if (child.pid === undefined) throw new Error('simulated process did not start')
       pids.push(child.pid)
       expect(processIsAlive(child.pid)).toBe(true)
-      const result = spawnSync(executable, ['/S', '/CASE=release-unowned', `/ROOT=${target}`], { timeout: 60_000 })
-      expect(result.error).toBeUndefined()
-      expect(result.status).toBe(99)
+      await writeFile(join(temp, 'root.txt'), `${target}\r\n`, 'utf16le')
+      const result = spawnSync(executable, ['/S', '/CASE=release-unowned'], { timeout: 60_000 })
+      const trace = await readFile(join(temp, 'trace.txt'), 'utf16le').catch(() => '')
+      expect(result.error, trace).toBeUndefined()
+      expect(result.status, trace).toBe(99)
       expect(processIsAlive(child.pid)).toBe(true)
     } finally {
       for (const pid of pids) {
