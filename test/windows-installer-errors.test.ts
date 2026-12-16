@@ -17,15 +17,21 @@ describe('Windows installation error dialogs', () => {
     expect(helper).toContain('StrCpy $dshInstallError "${ZH}"')
     expect(helper).toContain('/SD IDCANCEL IDRETRY ${RETRY_LABEL}')
     expect(helper).toContain('DetailPrint $dshInstallError')
+    expect(helper).toContain('StrCpy $dshInstallError "$dshInstallError$\\r$\\n$\\r$\\n$dshDirectoryOccupants"')
   })
 
   it('bounds both automatic rename retries before the existing dialogs', async () => {
     const source = await readFile(resolve('build/installer-directories.nsh'), 'utf8')
     expect(source).toContain('${If} $dshRenameRetries < 5')
     expect(source).toContain('Sleep 400')
+    expect(source).toContain('kernel32::MoveFileW')
+    expect(source).toContain('?e')
+    expect(source).not.toContain('GetLastError')
+    expect(source).toContain('仍在占用该目录的进程')
     expect(source).toContain('!insertmacro dshRenameWithRetry $dshFinalDirectory $dshOldDirectory')
     expect(source).toContain('!insertmacro dshRenameWithRetry $dshNewDirectory $dshFinalDirectory')
     expect(source).toContain('Call dshRollbackDirectories')
+    expect(source).not.toContain('taskkill')
   })
 
   it.skipIf(!compiler && process.env.DSH_TEST_NSIS !== '1')('compiles the real installer includes and preserves old files on silent failure', async () => {
