@@ -42,7 +42,7 @@ it('forwards optional labels through the actual cold-readable skill catalog and 
   const dispose = vi.fn(), release = vi.fn(), ensure = vi.fn()
   const host = { scopeFor: vi.fn(async () => ({ key: undefined, [Symbol.asyncDispose]: release })), ctx: {
     sessionQuery: { observeSession: async () => ({ projections: { values: { workingDirectory: '/fixture' } }, header: {}, [Symbol.dispose]: dispose }) },
-    agents: { get: () => undefined }, workingDirectory: { ensure },
+    agents: { get: () => undefined }, workingDirectory: { ensure, host: () => undefined },
     get: name => name === 'skills' ? ctx.skills : undefined
   } }
   const value = await SessionSkillCatalog.prototype.list.call(host, { sessionId: 'fixture-session' }, new AbortController().signal)

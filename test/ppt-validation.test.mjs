@@ -40,7 +40,7 @@ async function fixture({ broken = true, malformed = false } = {}) {
   let rpc
   const host = {
     provide() {},
-    workingDirectory: { ensure: async () => workspace },
+    workingDirectory: { ensure: async () => workspace, host: () => undefined },
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) },
     // The plugin scopes its webServer work under ctx.inject(['webServer'])
     // (0.1.5 owns connection routes on the reading Context). Give the fake host

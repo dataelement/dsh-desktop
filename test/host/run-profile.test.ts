@@ -38,8 +38,10 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:credentials',
   'include:deepseek-account',
   'include:deepseek-auth',
+  'include:deepseek-chat-import',
   'include:deepseek-llm-api-extensions',
   'include:deliverable-file-references',
+  'include:device-hub',
   'include:directory-picker',
   'include:dsh-desktop-client-ui',
   'include:dsh-desktop-market-installer',
@@ -77,13 +79,13 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:plugin-manager',
   'include:plugin-package-inventory-deepseek',
   'include:plugin-recommendations',
+  'include:preset-chat',
   'include:preset-cordis',
   'include:preset-minimal',
   'include:preset-ptc',
   'include:preset-standard',
   'include:ptc-runtime',
   'include:remote-access',
-  'include:remote-connection',
   'include:repeat-tool-reminder',
   'include:resources',
   'include:sandbox',
@@ -145,7 +147,9 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:ui-context-menu',
   'include:ui-conversation',
   'include:ui-cordis',
+  'include:ui-cua',
   'include:ui-deliverables',
+  'include:ui-device-info',
   'include:ui-directory-picker-browse',
   'include:ui-directory-picker-native',
   'include:ui-dockkit',
@@ -205,6 +209,7 @@ const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
   'include:web-startup',
   'include:webserver',
   'include:working-directory',
+  'include:working-directory-context',
   'include:workspace',
   'include:workspace-changes',
   'include:workspace-controller',
@@ -243,6 +248,7 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:deepseek-auth',
   'include:deepseek-llm-api-extensions',
   'include:deliverable-file-references',
+  'include:device-hub',
   'include:directory-picker',
   'include:dsh-desktop-client-ui',
   'include:entry-customization',
@@ -276,13 +282,13 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:plugin-manager',
   'include:plugin-package-inventory-deepseek',
   'include:plugin-recommendations',
+  'include:preset-chat',
   'include:preset-cordis',
   'include:preset-minimal',
   'include:preset-ptc',
   'include:preset-standard',
   'include:ptc-runtime',
   'include:remote-access',
-  'include:remote-connection',
   'include:repeat-tool-reminder',
   'include:resources',
   'include:sandbox',
@@ -344,7 +350,9 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:ui-context-menu',
   'include:ui-conversation',
   'include:ui-cordis',
+  'include:ui-cua',
   'include:ui-deliverables',
+  'include:ui-device-info',
   'include:ui-directory-picker-browse',
   'include:ui-directory-picker-native',
   'include:ui-dockkit',
@@ -403,6 +411,7 @@ const SAFE_MODE_ENABLED_PLUGINS: readonly string[] = [
   'include:web-startup',
   'include:webserver',
   'include:working-directory',
+  'include:working-directory-context',
   'include:workspace',
   'include:workspace-changes',
   'include:workspace-controller',
@@ -421,7 +430,10 @@ const DISABLED_PRODUCT_IDS = [
 // The snapshots keep bash-sandbox in sorted order; substitute before comparing.
 function expectedEnabledPlugins(plugins: readonly string[], platform = process.platform): string[] {
   const shellSandbox = platform === 'win32' ? 'include:pwsh-sandbox' : 'include:bash-sandbox'
-  return plugins.map(id => id === 'include:bash-sandbox' ? shellSandbox : id).sort()
+  return plugins
+    .map(id => id === 'include:bash-sandbox' ? shellSandbox : id)
+    .filter(id => platform === 'linux' ? id !== 'include:ui-cua' : true)
+    .sort()
 }
 
 function expectEnabledBoundaries(ids: readonly string[] | undefined, mode: 'desktop' | 'safe'): void {
@@ -430,7 +442,18 @@ function expectEnabledBoundaries(ids: readonly string[] | undefined, mode: 'desk
   for (const id of DISABLED_PRODUCT_IDS) expect(ids, id).not.toContain(id)
   expect(ids.filter(id => id === 'include:skill-office')).toHaveLength(1)
   expect(ids.filter(id => id === 'include:workspace-dependencies')).toHaveLength(mode === 'desktop' ? 1 : 0)
-  expect(ids.filter(id => id.includes('cua') || id.includes('chat-import'))).toEqual([])
+  const nativeComputerUse = [
+    'include:cua-macos',
+    'include:cua-windows',
+    'include:frame-forwarding',
+    'include:app-cast',
+    'include:cua-animations'
+  ]
+  for (const id of nativeComputerUse) expect(ids, id).not.toContain(id)
+  if (process.platform === 'linux') expect(ids).not.toContain('include:ui-cua')
+  else expect(ids).toContain('include:ui-cua')
+  expect(ids.includes('include:deepseek-chat-import')).toBe(mode === 'desktop')
+  expect(ids).not.toContain('include:remote-connection')
   for (const id of ['include:dsh-desktop-office', 'include:dsh-ppt-composer', 'include:dsh-desktop-workbenches', 'include:dsh-desktop-market-installer']) {
     expect(ids.includes(id)).toBe(mode === 'desktop')
   }

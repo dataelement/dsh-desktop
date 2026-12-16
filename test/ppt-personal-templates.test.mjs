@@ -36,7 +36,7 @@ async function fixture(existingRoot) {
   };
   const host = {
     provide() {},
-    workingDirectory: { ensure: async () => workspace },
+    workingDirectory: { ensure: async () => workspace, host: () => undefined },
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) },
     effect(run) { run(); return () => {}; },
     webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } },

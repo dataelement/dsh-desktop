@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js b/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js
-index 1cba019..2405222 100644
+index 1cba019..1b68db0 100644
 --- a/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js
 @@ -776,13 +776,27 @@ var WindowsJobOwner = class {
@@ -32,7 +32,7 @@ index 1cba019..2405222 100644
  			cwd: process.cwd(),
  			windowsHide: true,
 diff --git a/node_modules/@deepseek-ai/dsh-subprocess-local/src/windows-job.ts b/node_modules/@deepseek-ai/dsh-subprocess-local/src/windows-job.ts
-index 0112506..bd180bd 100644
+index 0112506..a35ab3c 100644
 --- a/node_modules/@deepseek-ai/dsh-subprocess-local/src/windows-job.ts
 +++ b/node_modules/@deepseek-ai/dsh-subprocess-local/src/windows-job.ts
 @@ -140,13 +140,30 @@ export function launchWindowsJob(
