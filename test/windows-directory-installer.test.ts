@@ -51,6 +51,7 @@ describe('pinned NSIS directory transaction', () => {
     expect(directories).toContain('/TIMEOUT=30000')
     expect(directories).toContain('/TIMEOUT=10000')
     expect(directories).toContain('${APP_EXECUTABLE_FILENAME}')
+    expect(directories).toContain('${PRODUCT_FILENAME}.exe')
     expect(directories).toContain('-ErrorAction Stop')
     expect(directories).toContain('ReparsePoint')
     expect(directories).not.toContain('$_.Path')

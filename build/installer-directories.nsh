@@ -147,8 +147,17 @@ Function dshReleaseInstallDirectory
     DetailPrint "Refusing to stop processes in a drive root: $dshFinalDirectory"
     Return
   ${EndIf}
-  ${IfNot} ${FileExists} "$dshFinalDirectory\${APP_EXECUTABLE_FILENAME}"
-    DetailPrint "No ${APP_EXECUTABLE_FILENAME} in $dshFinalDirectory; not stopping processes"
+  ; The custom include is compiled before common.nsh, so APP_EXECUTABLE_FILENAME
+  ; does not exist yet in a real package. PRODUCT_FILENAME is a makensis
+  ; command-line define and is the same base name common.nsh uses. Tests that
+  ; include this file directly can define APP_EXECUTABLE_FILENAME first.
+  !ifdef APP_EXECUTABLE_FILENAME
+    StrCpy $R5 "${APP_EXECUTABLE_FILENAME}"
+  !else
+    StrCpy $R5 "${PRODUCT_FILENAME}.exe"
+  !endif
+  ${IfNot} ${FileExists} "$dshFinalDirectory\$R5"
+    DetailPrint "No $R5 in $dshFinalDirectory; not stopping processes"
     Return
   ${EndIf}
   System::Call 'kernel32::GetCurrentProcessId() i .R6'
