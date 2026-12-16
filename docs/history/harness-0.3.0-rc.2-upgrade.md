@@ -39,7 +39,7 @@
 - 安装顺序是先解压到 `.new-{GUID}`，再执行 electron-builder 的 `CHECK_APP_RUNNING`，最后 `dshPromoteDirectories` 把旧目录改名为 `.old-{GUID}`。`CHECK_APP_RUNNING` 在 PowerShell 可用时按安装目录结束进程；不可用时只按主程序名查找。主程序已经退出时，按名字的检查看不到辅助进程。这次现场不能区分 PowerShell 不可用，还是按路径结束没有成功。
 - 改名失败后原来只重试约 2 秒。错误码来自改名之后另一次取错误码的调用，弹窗里的 80 不能当作这次失败的原因。
 
-改动在 [build/installer-directories.nsh](../../build/installer-directories.nsh)：备份和换位改名之前，结束可执行路径位于旧安装目录下的进程（路径末尾加 `\`，并排除安装器自己的 PID），然后最多等约 15 秒确认它们退出。PowerShell 不可用时按 `dsh-cua-windows.exe`、`dsh-cua-animator.exe`、`dsh-app-cast-helper.exe` 结束，并在安装日志写明走了这条降级路径。仍然失败时，对话框和安装日志列出最多 5 个占用进程的名称和 PID。改名改用 `MoveFileW`，错误码来自同一次调用。用户点“重试”会再清一次。静默安装沿用原来的 `/SD IDCANCEL`，不会停在看不见的对话框上。
+合入 V0.16.0 后沿用 #1022 的 [安装目录处理逻辑](../../build/installer-directories.nsh)：仅在备份旧目录之前清理进程。确认目录包含主程序后，先等待约 5 秒，再结束同一 Windows 会话中从旧目录运行的进程，排除安装器、当前 PowerShell 和经重解析点访问的子目录。PowerShell 不可用时不按进程名强杀。改名失败时尝试列出最多 5 个进程的名称和 PID；查询失败则提示用户手动结束辅助程序。改名使用 `MoveFileW`，错误码来自同一次调用。静默安装沿用 `/SD IDCANCEL`。
 
 结束这个共享服务会让另一个正在使用它的应用断开一次电脑操作，下次从它自己的目录重新启动。应用的退出路径没有改：辅助进程按官方设计可以比 Host 活得更久，安装器不能等满 10 分钟。
 

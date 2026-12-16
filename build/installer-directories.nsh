@@ -9,6 +9,7 @@ Var dshOldMoved
 Var dshNewMoved
 Var dshRenameRetries
 Var dshDirectoryOccupants
+Var dshReleaseCode
 
 ; Retry brief sharing/locking races before presenting the existing recovery dialog.
 ; The caller resets the budget on each explicit user Retry.
@@ -17,7 +18,8 @@ Var dshDirectoryOccupants
   !define DSH_RENAME_RETRY_LABEL dsh_rename_retry_${__LINE__}
   ${DSH_RENAME_RETRY_LABEL}:
   ClearErrors
-  ; The ?e flag returns the error from this call.
+  ; The ?e flag returns the error from this call. Reading the last error
+  ; after Rename reports a later NSIS call, not the failed move.
   System::Call 'kernel32::MoveFileW(w "${SOURCE}", w "${DESTINATION}") i .R3 ?e'
   Pop $R2
   ${If} $R3 == 0
@@ -115,56 +117,66 @@ Function dshRollbackDirectories
   StrCpy $INSTDIR $dshFinalDirectory
 FunctionEnd
 
-; A Computer Use helper can keep running from the old directory after the app
-; exits. Stop every process whose executable is inside that directory, then
-; wait until the directory is free. The trailing separator avoids a sibling
-; directory that only shares the prefix. Escape PowerShell's PID as $$pid.
-; A single dollar sign is an NSIS variable, and makensis treats the unknown
-; name "pid" as an error.
+; Helpers can keep running from the old directory after the app exits.
+; One PowerShell process waits up to 5 seconds, then stops only processes whose
+; executable is inside this install directory, in this Windows session, and not
+; reached through a reparse point. The directory is passed in
+; DSH_RELEASE_DIRECTORY. PowerShell treats Unicode quotes as string quotes, so
+; the path is not spliced into the script. These scripts write no stdout until
+; they exit, so nsExec /TIMEOUT is a hard cap on the helper and WaitOne is what
+; makes PowerShell return 124. Do not stop helpers by image name.
 Function dshReleaseInstallDirectory
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "exit 0"`
+  StrCpy $dshReleaseCode "skipped"
+  StrLen $R8 $dshFinalDirectory
+  ${If} $R8 < 4
+    DetailPrint "Refusing to stop processes in a drive root: $dshFinalDirectory"
+    Return
+  ${EndIf}
+  ; The custom include is compiled before common.nsh, so APP_EXECUTABLE_FILENAME
+  ; does not exist yet in a real package. PRODUCT_FILENAME is a makensis
+  ; command-line define and is the same base name common.nsh uses. Tests that
+  ; include this file directly can define APP_EXECUTABLE_FILENAME first.
+  !ifdef APP_EXECUTABLE_FILENAME
+    StrCpy $R5 "${APP_EXECUTABLE_FILENAME}"
+  !else
+    StrCpy $R5 "${PRODUCT_FILENAME}.exe"
+  !endif
+  ${IfNot} ${FileExists} "$dshFinalDirectory\$R5"
+    DetailPrint "No $R5 in $dshFinalDirectory; not stopping processes"
+    Return
+  ${EndIf}
+  System::Call 'kernel32::GetCurrentProcessId() i .R6'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", w "$dshFinalDirectory")'
+  nsExec::Exec /TIMEOUT=45000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$ps=[PowerShell]::Create(); $$null=$$ps.AddScript({ param($$installer) try { $$root=$$env:DSH_RELEASE_DIRECTORY; if (-not $$root) { return 2 }; $$session=(Get-Process -Id $$PID).SessionId; $$item=Get-Item -LiteralPath $$root -Force; if ($$item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 0 }; function Owned($$exe) { if (-not $$exe.StartsWith($$root+'\', [StringComparison]::OrdinalIgnoreCase)) { return $$false }; $$dir=Split-Path $$exe; while ($$dir -and $$dir.Length -gt $$root.Length) { $$node=Get-Item -LiteralPath $$dir -Force -ErrorAction Stop; if ($$node.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $$false }; $$next=Split-Path $$dir; if ($$next -eq $$dir) { break }; $$dir=$$next }; return $$true }; function Targets { @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 8 -ErrorAction Stop | ? { $$_.ExecutablePath -and (Owned $$_.ExecutablePath) -and $$_.SessionId -eq $$session -and $$_.ProcessId -ne $$PID -and $$_.ProcessId -ne $$installer }) }; $$watch=[Diagnostics.Stopwatch]::StartNew(); while ($$watch.Elapsed.TotalSeconds -lt 15) { $$found=@(Targets); if ($$found.Count -eq 0) { return 0 }; if ($$watch.Elapsed.TotalSeconds -ge 5) { $$found | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }; Start-Sleep -Milliseconds 400 }; if (@(Targets).Count -gt 0) { return 4 } else { return 0 } } catch { return 2 } }).AddArgument($R6); $$handle=$$ps.BeginInvoke(); if (-not $$handle.AsyncWaitHandle.WaitOne(30000)) { $$ps.Stop(); exit 124 }; try { $$result=@($$ps.EndInvoke($$handle)) } catch { exit 2 }; if ($$result.Count -eq 0) { exit 2 }; exit [int]$$result[-1]"`
   Pop $R0
-  ${If} $R0 != 0
-    DetailPrint "PowerShell is unavailable; stopping known Computer Use helpers by image name"
-    nsExec::Exec `"$SYSDIR\cmd.exe" /C "taskkill /F /IM dsh-cua-windows.exe & taskkill /F /IM dsh-cua-animator.exe & taskkill /F /IM dsh-app-cast-helper.exe"`
-    Pop $R0
-    Sleep 1000
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", p 0)'
+  StrCpy $dshReleaseCode $R0
+  ${If} $R0 == 0
     Return
+  ${ElseIf} $R0 == 4
+    DetailPrint "Processes are still running from $dshFinalDirectory"
+  ${ElseIf} $R0 == 2
+    DetailPrint "Could not query processes in $dshFinalDirectory"
+  ${Else}
+    DetailPrint "Process release returned $R0 for $dshFinalDirectory"
   ${EndIf}
-  StrCpy $R1 0
-  dsh_release_wait:
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$found = $$false; try { $$found = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$pid }).Count -gt 0 } catch { exit 2 }; if ($$found) { exit 0 } else { exit 3 }"`
-  Pop $R0
-  ${If} $R0 == 3
-    Return
-  ${EndIf}
-  ${If} $R0 != 0
-    DetailPrint "Could not query processes using $dshFinalDirectory (PowerShell exit $R0)"
-    Return
-  ${EndIf}
-  DetailPrint "Stopping processes still using $dshFinalDirectory"
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$pid } | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
-  Pop $R0
-  IntOp $R1 $R1 + 1
-  ${If} $R1 > 15
-    DetailPrint "Processes are still using $dshFinalDirectory"
-    Return
-  ${EndIf}
-  Sleep 1000
-  Goto dsh_release_wait
 FunctionEnd
 
 Function dshDescribeDirectoryOccupants
   StrCpy $dshDirectoryOccupants ""
-  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$rows = @(Get-CimInstance -ClassName Win32_Process | ? { $$_.Path -and $$_.Path.StartsWith('$dshFinalDirectory' + '\', 'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$pid } | Select-Object -First 5); if ($$rows.Count -eq 0) { exit 3 }; $$rows | % { $$_.Name + ' (' + $$_.ProcessId + ')' }; exit 0"`
+  ; Same directory variable as the release script. A missing value must not
+  ; look like an empty process list.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", w "$dshFinalDirectory")'
+  nsExec::ExecToStack /TIMEOUT=20000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$ps=[PowerShell]::Create(); $$null=$$ps.AddScript({ $$root=$$env:DSH_RELEASE_DIRECTORY; if (-not $$root) { throw 'missing install directory' }; $$rows=@(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 8 -ErrorAction Stop | ? { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$root+'\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 5); if ($$rows.Count -eq 0) { return 'NONE' }; $$rows | % { $$_.Name+' ('+$$_.ProcessId+')' } }); $$handle=$$ps.BeginInvoke(); if (-not $$handle.AsyncWaitHandle.WaitOne(10000)) { $$ps.Stop(); exit 124 }; try { $$out=@($$ps.EndInvoke($$handle)) } catch { exit 2 }; if ($$out.Count -eq 0) { exit 2 }; if ($$out[0] -eq 'NONE') { exit 3 }; $$out | % { $$_ }; exit 0"`
   Pop $R0
   Pop $R1
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_RELEASE_DIRECTORY", p 0)'
   ${If} $R0 == 0
   ${AndIf} $R1 != ""
     ${If} $LANGUAGE == 2052
-      StrCpy $dshDirectoryOccupants "仍在占用该目录的进程：$\r$\n$R1"
+      StrCpy $dshDirectoryOccupants "仍从该安装目录运行的进程：$\r$\n$R1"
     ${Else}
-      StrCpy $dshDirectoryOccupants "Still using this directory:$\r$\n$R1"
+      StrCpy $dshDirectoryOccupants "Still running from this installation directory:$\r$\n$R1"
     ${EndIf}
     Return
   ${EndIf}
@@ -172,9 +184,30 @@ Function dshDescribeDirectoryOccupants
     Return
   ${EndIf}
   ${If} $LANGUAGE == 2052
-    StrCpy $dshDirectoryOccupants "无法列出占用进程。请在任务管理器中结束 dsh-cua-windows.exe、dsh-cua-animator.exe 和 dsh-app-cast-helper.exe。"
+    StrCpy $dshDirectoryOccupants "无法列出从该安装目录运行的进程。请在任务管理器中结束 dsh-cua-windows.exe、dsh-cua-animator.exe 和 dsh-app-cast-helper.exe。"
   ${Else}
-    StrCpy $dshDirectoryOccupants "Could not list the processes using this directory. Close dsh-cua-windows.exe, dsh-cua-animator.exe, and dsh-app-cast-helper.exe in Task Manager."
+    StrCpy $dshDirectoryOccupants "Could not list processes running from this installation directory. Close dsh-cua-windows.exe, dsh-cua-animator.exe, and dsh-app-cast-helper.exe in Task Manager."
+  ${EndIf}
+FunctionEnd
+
+Function dshNoteInstallerInsideDirectory
+  StrCpy $R3 "$dshFinalDirectory\"
+  StrLen $R4 $R3
+  StrCpy $R5 $EXEPATH $R4
+  ${If} $R5 == $R3
+    ${If} $dshDirectoryOccupants == ""
+      ${If} $LANGUAGE == 2052
+        StrCpy $dshDirectoryOccupants "请将安装包移到安装目录之外后再运行。"
+      ${Else}
+        StrCpy $dshDirectoryOccupants "Move the installer out of the installation directory and run it again."
+      ${EndIf}
+    ${Else}
+      ${If} $LANGUAGE == 2052
+        StrCpy $dshDirectoryOccupants "$dshDirectoryOccupants$\r$\n请将安装包移到安装目录之外后再运行。"
+      ${Else}
+        StrCpy $dshDirectoryOccupants "$dshDirectoryOccupants$\r$\nMove the installer out of the installation directory and run it again."
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -189,6 +222,7 @@ Function dshPromoteDirectories
     !insertmacro dshRenameWithRetry $dshFinalDirectory $dshOldDirectory
     ${If} ${Errors}
       Call dshDescribeDirectoryOccupants
+      Call dshNoteInstallerInsideDirectory
       !insertmacro dshRetryInstallError "Could not back up the installed version (Windows error: $R2).$\r$\n$\r$\nSource: $dshFinalDirectory$\r$\nBackup: $dshOldDirectory$\r$\n$\r$\nClose the application and programs using this directory, then choose Retry. Cancel stops installation." "无法备份旧版本目录（Windows 错误码：$R2）。$\r$\n$\r$\n源目录：$dshFinalDirectory$\r$\n备份目录：$dshOldDirectory$\r$\n$\r$\n请关闭应用及占用该目录的程序，然后点击“重试”；“取消”将中止安装。" dsh_backup_retry
       Call dshRollbackDirectories
       SetErrors
@@ -199,10 +233,10 @@ Function dshPromoteDirectories
     RMDir $dshFinalDirectory
   ${EndIf}
   dsh_promote_retry:
-  Call dshReleaseInstallDirectory
   !insertmacro dshRenameWithRetry $dshNewDirectory $dshFinalDirectory
   ${If} ${Errors}
     Call dshDescribeDirectoryOccupants
+    Call dshNoteInstallerInsideDirectory
     !insertmacro dshRetryInstallError "Could not move the new version into place (Windows error: $R2).$\r$\n$\r$\nSource: $dshNewDirectory$\r$\nDestination: $dshFinalDirectory$\r$\n$\r$\nClose programs using these directories and check write permissions, then choose Retry. Cancel stops installation; any previous version is restored if possible." "无法将新版本移到正式安装目录（Windows 错误码：$R2）。$\r$\n$\r$\n源目录：$dshNewDirectory$\r$\n正式目录：$dshFinalDirectory$\r$\n$\r$\n请关闭占用目录的程序并检查写入权限，然后点击“重试”；“取消”将中止安装，并尝试恢复旧版本。" dsh_promote_retry
     Call dshRollbackDirectories
     SetErrors

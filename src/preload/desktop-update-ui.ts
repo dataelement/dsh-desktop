@@ -241,13 +241,6 @@ function render(): void {
     else row.appendChild(actions)
   }
 
-  if (status.phase === 'downloading') {
-    const actions = element('div', 'actions')
-    if (!centered) actions.appendChild(skipButton(status))
-    if (centered) body.appendChild(actions)
-    else row.appendChild(actions)
-  }
-
   if (status.phase === 'downloaded') {
     const actions = element('div', 'actions')
     const install = button(
@@ -266,7 +259,7 @@ function render(): void {
       })
     })
     actions.appendChild(install)
-    if (!centered) actions.appendChild(skipButton(status))
+    if (!centered && !installing) actions.appendChild(skipButton(status))
     if (centered) body.appendChild(actions)
     else row.appendChild(actions)
   }
