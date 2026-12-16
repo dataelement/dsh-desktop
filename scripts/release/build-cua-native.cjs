@@ -26,6 +26,24 @@ function matchingArchitecture(bytes, target) {
   return false
 }
 
+function vswhereArguments(component) {
+  return ['-latest', '-products', '*', '-requires', component, '-property', 'installationPath', '-utf8']
+}
+
+// cmd /u prints internal commands as UTF-16LE. vcvarsall's own text is moved to
+// stderr so that pipe stays one encoding; a Chinese ANSI code page would
+// otherwise corrupt paths such as TEMP or the user profile.
+function developerEnvironmentCommand(vcvarsall, target) {
+  return ['/u', '/d', '/s', '/c', `"call "${vcvarsall}" ${target} 1>&2 && echo ${ENVIRONMENT_MARKER}&& set"`]
+}
+
+function decodeUnicodeCommandOutput(output) {
+  const buffer = Buffer.isBuffer(output) ? output : Buffer.from(String(output ?? ''), 'utf16le')
+  const body = buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe ? buffer.subarray(2) : buffer
+  const text = body.toString('utf16le')
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
 function parseDeveloperEnvironment(output) {
   const lines = output.split(/\r?\n/u)
   const marker = lines.findIndex(line => line.trim() === ENVIRONMENT_MARKER)
@@ -46,19 +64,19 @@ function nativeBuildEnvironment(arch, environment = process.env) {
   const programFiles = Object.entries(environment).find(([name]) => name.toLowerCase() === 'programfiles(x86)')?.[1]
   const located = programFiles === undefined ? undefined : spawnSync(
     join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe'),
-    ['-latest', '-products', '*', '-requires', component, '-property', 'installationPath'],
+    vswhereArguments(component),
     { encoding: 'utf8', env: environment, windowsHide: true }
   )
-  const installation = located?.status === 0 ? located.stdout.trim() : ''
+  const installation = located?.status === 0 ? located.stdout.replace(/^\uFEFF/u, '').trim() : ''
   if (installation === '') throw new Error('CUA native build: win32-' + arch + ' needs Visual Studio C++ build tools (' + component + ')')
   const vcvarsall = join(installation, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat')
   const target = process.arch === arch ? arch : process.arch + '_' + arch
-  const result = spawnSync('cmd.exe', ['/d', '/s', '/c', `"call "${vcvarsall}" ${target} && echo ${ENVIRONMENT_MARKER} && set"`], {
-    encoding: 'utf8', env: environment, windowsHide: true, windowsVerbatimArguments: true, maxBuffer: 16 * 1024 * 1024
+  const result = spawnSync('cmd.exe', developerEnvironmentCommand(vcvarsall, target), {
+    encoding: 'buffer', env: environment, windowsHide: true, windowsVerbatimArguments: true, maxBuffer: 16 * 1024 * 1024
   })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error('CUA native build: vcvarsall.bat ' + target + ' failed (' + String(result.status) + ')')
-  return parseDeveloperEnvironment(result.stdout)
+  return parseDeveloperEnvironment(decodeUnicodeCommandOutput(result.stdout ?? Buffer.alloc(0)))
 }
 
 function verifyBuiltBinary(binaryPath, recordPath, target, options = {}) {
@@ -114,4 +132,13 @@ function buildCuaNative(platform, archInput, root = join(__dirname, '../..')) {
   )
 }
 
-module.exports = { archName, matchingArchitecture, parseDeveloperEnvironment, verifyBuiltBinary, buildCuaNative }
+module.exports = {
+  archName,
+  matchingArchitecture,
+  vswhereArguments,
+  developerEnvironmentCommand,
+  decodeUnicodeCommandOutput,
+  parseDeveloperEnvironment,
+  verifyBuiltBinary,
+  buildCuaNative
+}

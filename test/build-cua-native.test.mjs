@@ -3,7 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { archName, matchingArchitecture, verifyBuiltBinary } from '../scripts/release/build-cua-native.cjs'
+import {
+  archName,
+  matchingArchitecture,
+  vswhereArguments,
+  developerEnvironmentCommand,
+  decodeUnicodeCommandOutput,
+  parseDeveloperEnvironment,
+  verifyBuiltBinary
+} from '../scripts/release/build-cua-native.cjs'
 
 it('names electron-builder architectures', () => {
   expect(archName('arm64')).toBe('arm64')
@@ -25,6 +33,24 @@ it('accepts a Mach-O or PE file only for the requested architecture', () => {
   pe.writeUInt16LE(0x8664, 68)
   expect(matchingArchitecture(pe, { platform: 'win32', arch: 'x64' })).toBe(true)
   expect(matchingArchitecture(pe, { platform: 'win32', arch: 'arm64' })).toBe(false)
+})
+
+it('keeps Chinese paths from the UTF-16 Visual Studio environment', () => {
+  const text = [
+    '--- dsh native build environment ---',
+    'TEMP=C:\\Users\\张三\\AppData\\Local\\Temp',
+    'INCLUDE=C:\\用户\\include',
+    ''
+  ].join('\r\n')
+  const buffer = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
+  expect(buffer.subarray(2).toString('utf8')).not.toContain('张三')
+  const environment = parseDeveloperEnvironment(decodeUnicodeCommandOutput(buffer))
+  expect(environment.TEMP).toBe('C:\\Users\\张三\\AppData\\Local\\Temp')
+  expect(environment.INCLUDE).toBe('C:\\用户\\include')
+  const command = developerEnvironmentCommand('C:\\Program Files\\Microsoft Visual Studio\\VC\\Auxiliary\\Build\\vcvarsall.bat', 'x64')
+  expect(command.slice(0, 4)).toEqual(['/u', '/d', '/s', '/c'])
+  expect(command[4]).toContain('1>&2')
+  expect(vswhereArguments('Microsoft.VisualStudio.Component.VC.Tools.x86.x64')).toContain('-utf8')
 })
 
 it('rejects a binary whose record, architecture, or LibreOffice Kit SDK does not match', async () => {
