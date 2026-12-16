@@ -105,8 +105,10 @@ Section
   ${'$'}{ElseIf} $scenario == "release-unowned"
     StrCpy $dshFinalDirectory $INSTDIR
     Call dshReleaseInstallDirectory
-    FileOpen $R0 "$EXEDIR\trace.txt" a
-    FileWriteUTF16LE $R0 "$\r$\nrelease=$dshReleaseCode"
+    ; FileOpen "a" does not seek to the end, so a second write would replace
+    ; the start of the UTF-16 trace. Rewrite the whole record instead.
+    FileOpen $R0 "$EXEDIR\trace.txt" w
+    FileWriteUTF16LE $R0 "case=$scenario dir=$INSTDIR$\r$\nrelease=$dshReleaseCode"
     FileClose $R0
     SetErrorLevel 99
     Quit
@@ -116,8 +118,8 @@ Section
     StrCpy $dshOldDirectory "$INSTDIR.old"
     Call dshPromoteDirectories
     ${'$'}{If} ${'$'}{Errors}
-      FileOpen $R0 "$EXEDIR\trace.txt" a
-      FileWriteUTF16LE $R0 "$\r$\nrelease=$dshReleaseCode stage=$dshOldMoved win32=$R2"
+      FileOpen $R0 "$EXEDIR\trace.txt" w
+      FileWriteUTF16LE $R0 "case=$scenario dir=$INSTDIR$\r$\nrelease=$dshReleaseCode stage=$dshOldMoved win32=$R2"
       FileClose $R0
       SetErrorLevel 2
       Quit
