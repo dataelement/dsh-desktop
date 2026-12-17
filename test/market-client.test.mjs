@@ -56,7 +56,7 @@ function setup({ bundles = [], composed = false, language = 'en', desktop = {}, 
     effect: effect => { const dispose = effect(); if (typeof dispose === 'function') disposers.push(dispose) },
     locale: { register: (_ns, value) => { dictionaries = value }, bind: () => key => dictionaries[language][key] },
     slots: { inject: (name, register) => {
-      expect(['plugins.tab', 'settings.section']).toContain(name)
+      expect(['plugins.tab', 'settings.section', 'sidebar.panellist', 'main', 'plugins.add.actions', 'plugins.detail.section']).toContain(name)
       register()
     }, register: (options, Component) => { slots.set(options.id, { options, Component, props: options.inject() }) } }
   }
@@ -102,6 +102,7 @@ describe('recommended market ordinary PluginManager client', () => {
     const app = setup({ composed: true })
     expect(app.slots.has('desktop-host-plugins')).toBe(false)
     expect(app.slots.get('desktop-market-management').options).toMatchObject({ name: 'plugins.tab', id: 'desktop-market-management' })
+    expect(app.slots.get('desktop-market-management').options.label()).toBe('Install and update')
     expect(app.slots.get('desktop-market-settings').options).toMatchObject({ name: 'settings.section', id: 'desktop-market-settings', order: 40 })
     expect(app.slots.get('desktop-market-settings').options.label()).toBe('Plugin market')
     expect(app.slots.get('desktop-market-settings').Component).toBe(app.slots.get('desktop-market-management').Component)
@@ -397,5 +398,258 @@ describe('recommended market ordinary PluginManager client', () => {
     expect(Object.keys(app.dictionaries().zh).sort()).toEqual(Object.keys(app.dictionaries().en).sort())
     expect(Object.keys(app.dictionaries().en).some(key => key.startsWith('builtInImage'))).toBe(false)
     app.dispose()
+  })
+})
+
+function hostSetup({ market, preset = [], plugins = true } = {}) {
+  let exported
+  const listeners = new Map()
+  const entries = new Map()
+  const mounted = new Map()
+  const notify = (name) => { for (const listener of listeners.get(name) || []) listener() }
+  const slotKey = (options) => `${options.name}:${options.id || options.key}`
+  const slots = {
+    entriesOfSlot: (name) => entries.get(name) || [],
+    subscribe(name, fn) {
+      const list = listeners.get(name) || []
+      list.push(fn)
+      listeners.set(name, list)
+      return () => listeners.set(name, (listeners.get(name) || []).filter((item) => item !== fn))
+    },
+    inject(name, register) {
+      if (name === 'plugins.tab' && !plugins) return
+      register()
+    },
+    register(options, Component) {
+      const name = options.name
+      const record = { options, component: Component, locale: options.locale }
+      const list = entries.get(name) || []
+      list.push(record)
+      entries.set(name, list)
+      mounted.set(slotKey(options), { options, Component })
+      const dispose = () => {
+        entries.set(name, (entries.get(name) || []).filter((item) => item !== record))
+        if (mounted.get(slotKey(options))?.Component === Component) mounted.delete(slotKey(options))
+        notify(name)
+      }
+      record.dispose = dispose
+      notify(name)
+      return dispose
+    }
+  }
+  for (const options of preset) slots.register(options, () => null)
+  const sandbox = {
+    document: { querySelector: () => undefined, createElement: () => ({ dataset: {} }), head: { appendChild() {} } },
+    fetch: () => { throw new Error('HTTP calls are forbidden') },
+    setTimeout: () => { throw new Error('Polling is forbidden') },
+    __DSH_BOOT__: { entries: [{ id: 'dshmarket' }] },
+    window: { __ModuleLoader__: { load({ factory }) { exported = factory(() => ({
+      Fragment: Symbol('Fragment'),
+      createElement: (type, props, ...children) => ({
+        type,
+        props: { ...props, children: children.length <= 1 ? children[0] : children }
+      }),
+      useRef: (initial) => ({ current: initial ?? null }),
+      useEffect: () => {}
+    })) } } }
+  }
+  vm.runInNewContext(code, sandbox)
+  exported.apply({
+    remote: { pluginManager: { listBundles: async () => ok([]) }, $on: () => () => {} },
+    on: () => () => {},
+    effect: (effect) => effect(),
+    locale: { register() {}, bind: () => (key) => key },
+    slots,
+    inject(services, callback) {
+      if (services.includes('market') && market) callback({ market })
+    }
+  })
+  return {
+    entries,
+    mounted,
+    add(options) { return slots.register(options, () => null) }
+  }
+}
+
+describe('composed market doors follow the live slots', () => {
+  it('insets the sidebar market page the same way as the plugins page', () => {
+    const app = setup()
+    const css = app.getStyle().textContent
+    expect(css).toContain('.dshDesktopMarketPanel[data-plugin-panel]{--plugin-page-inset:clamp(24px, 4vw, 48px);box-sizing:border-box;height:100%;padding-inline:var(--plugin-page-inset)}')
+    expect(css).not.toContain('max-width:960px')
+    app.dispose()
+  })
+
+  it('fills settings and the sidebar when the market can render and both doors are empty', () => {
+    const market = { render: vi.fn((props) => ({ type: 'market', props })), setSettingsVisible: vi.fn() }
+    const host = hostSetup({ market })
+    const catalog = host.mounted.get('settings.section:desktop-market-catalog')
+    expect(catalog.options.label()).toBe('nav')
+    expect(catalog.Component({ preferredSubsectionId: 'installed' }).props.children).toEqual({
+      type: 'market', props: { preferredSubsectionId: 'installed', surface: 'settings' }
+    })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(host.mounted.get('main:desktop-market').Component({}).props.children.props.surface).toBe('sidebar')
+    expect(host.mounted.get('plugins.tab:desktop-market-management').options.label()).toBe('managementTab')
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+    expect(market.setSettingsVisible).not.toHaveBeenCalled()
+    expect(host.entries.get('settings.section').filter((entry) => entry.options.id === 'desktop-market-catalog')).toHaveLength(1)
+  })
+
+  it('keeps the market settings entry and still supplies a sidebar row', () => {
+    const market = { render: vi.fn(() => ({ type: 'market' })), setSettingsVisible: vi.fn() }
+    const host = hostSetup({
+      market,
+      preset: [{ name: 'settings.section', id: 'market', locale: 'dsh-market' }]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(market.setSettingsVisible).not.toHaveBeenCalled()
+  })
+
+  it('treats a market-owned settings entry as occupied even when its id changed', () => {
+    const host = hostSetup({
+      market: { render: () => null },
+      preset: [{ name: 'settings.section', id: 'custom-market', locale: 'dsh-market' }]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+  })
+
+  it('yields the sidebar when the market later claims dsh-market', () => {
+    const host = hostSetup({ market: { render: () => null } })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    host.add({ name: 'sidebar.panellist', id: 'dsh-market', locale: 'dsh-market' })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(true)
+  })
+
+  it('yields a sidebar row identified only by the market locale', () => {
+    const host = hostSetup({
+      market: { render: () => null },
+      preset: [{ name: 'sidebar.panellist', id: 'custom-row', locale: 'dsh-market' }]
+    })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(true)
+  })
+
+  it('leaves the sidebar empty after the market withdraws its own row', () => {
+    const host = hostSetup({
+      market: { render: () => null },
+      preset: [{ name: 'sidebar.panellist', id: 'dsh-market' }]
+    })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    host.entries.get('sidebar.panellist').find((entry) => entry.options.id === 'dsh-market').dispose()
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+  })
+
+  it('keeps a hidden settings door hidden when the market reports it', () => {
+    const market = { render: () => null, settingsVisible: () => false, setSettingsVisible: vi.fn() }
+    const host = hostSetup({ market })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('plugins.tab:desktop-market-management')).toBe(true)
+    expect(market.setSettingsVisible).not.toHaveBeenCalled()
+  })
+
+  it('does not refill settings after the user hides a door the market reported', () => {
+    let visible = true
+    const market = { render: () => null, settingsVisible: () => visible }
+    const host = hostSetup({
+      market,
+      preset: [{ name: 'settings.section', id: 'market', locale: 'dsh-market' }]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    visible = false
+    host.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+  })
+
+  it('supplies a sidebar when the visible settings door has no switch of its own', () => {
+    const market = { render: () => null, settingsVisible: () => true, setSettingsVisible: vi.fn() }
+    const host = hostSetup({
+      market,
+      preset: [{ name: 'settings.section', id: 'market', locale: 'dsh-market' }]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(market.setSettingsVisible).not.toHaveBeenCalled()
+  })
+
+  it('does not supply a sidebar when only the settings door remains on a market with switches', () => {
+    const market = { render: () => null, settingsVisible: () => true }
+    const host = hostSetup({
+      market,
+      preset: [
+        { name: 'settings.section', id: 'market', locale: 'dsh-market' },
+        { name: 'plugins.add.actions', id: 'dsh-market-browse', locale: 'dsh-market' }
+      ]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('plugins.tab:desktop-market-management')).toBe(true)
+  })
+
+  it('treats the market detail section as its own door switch', () => {
+    const host = hostSetup({
+      market: { render: () => null, settingsVisible: () => true },
+      preset: [{ name: 'plugins.detail.section', id: 'dsh-market-source', locale: 'dsh-market' }]
+    })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(true)
+  })
+
+  it('drops the desktop sidebar once the market add action appears', () => {
+    const host = hostSetup({ market: { render: () => null, settingsVisible: () => true } })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    host.add({ name: 'plugins.add.actions', id: 'dsh-market-browse', locale: 'dsh-market' })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+  })
+
+  it('fills settings after the market withdraws its own section', () => {
+    const host = hostSetup({
+      market: { render: () => null },
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    host.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(true)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+  })
+
+  it('leaves an older settings entry in place and does not invent a sidebar without render', () => {
+    const market = { setSettingsVisible: vi.fn() }
+    const host = hostSetup({
+      market,
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('plugins.tab:desktop-market-management')).toBe(true)
+    expect(market.setSettingsVisible).not.toHaveBeenCalled()
+  })
+
+  it('keeps one repair entry when the market service cannot render and registered nothing', () => {
+    const market = { setSettingsVisible: vi.fn() }
+    const host = hostSetup({ market })
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(true)
+    expect(host.mounted.get('settings.section:desktop-market-settings').options.label()).toBe('nav')
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(market.setSettingsVisible).not.toHaveBeenCalled()
+  })
+
+  it('puts install and update in settings when the host has no plugins tab', () => {
+    const host = hostSetup({ market: { render: () => null }, plugins: false })
+    expect(host.mounted.has('plugins.tab:desktop-market-management')).toBe(false)
+    expect(host.mounted.get('settings.section:desktop-market-install').options.label()).toBe('managementTab')
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(true)
   })
 })
