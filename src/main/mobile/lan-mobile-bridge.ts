@@ -79,7 +79,8 @@ const HARNESS_ENDPOINTS: Record<
   'session.list': { endpoint: 'session/list', args: () => ({ _request: {} }) },
   // The catalog is no longer per-session: it describes what the Host can route
   // to, so it takes no arguments and the page's sessionId is dropped.
-  'session.models': { endpoint: 'session/modelCatalog', args: () => ({}) },
+  // Harness 0.3.0-rc.2 moved this read from session/modelCatalog to models/catalog.
+  'session.models': { endpoint: 'models/catalog', args: () => ({}) },
   'session.selectModel': {
     endpoint: 'session/selectModel',
     args: (payload) => ({ request: payload })

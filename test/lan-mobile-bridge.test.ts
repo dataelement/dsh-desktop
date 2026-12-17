@@ -905,6 +905,62 @@ describe('LAN mobile bridge pairing surface', () => {
     expect(seen.some(item => item.url?.includes('spent-token') === true)).toBe(false)
   })
 
+  it('forwards session.models to the settings catalog and keeps the body', async () => {
+    const catalog = {
+      default: { provider: 'openai', model: 'sol', reasoningEffort: 'medium' },
+      routableProviders: ['openai'],
+      groups: [{
+        id: 'openai',
+        name: 'OpenAI',
+        models: [{
+          id: 'sol',
+          name: 'Sol',
+          reasoning: { efforts: [{ id: 'medium', name: 'Medium' }], defaultEffort: 'medium' }
+        }]
+      }],
+      failures: []
+    }
+    const seen: { url: string | undefined; args: unknown }[] = []
+    const harness = createServer(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      const body = Buffer.concat(chunks).toString('utf8')
+      if (body.length === 0) {
+        response.statusCode = 204
+        response.end()
+        return
+      }
+      const envelope = JSON.parse(body) as {
+        rpcId?: unknown
+        payload?: { args?: unknown }
+      }
+      seen.push({ url: request.url, args: envelope.payload?.args })
+      if (request.url !== '/api/models/catalog') {
+        response.statusCode = 404
+        response.end()
+        return
+      }
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({
+        type: 'server-response',
+        rpcId: envelope.rpcId,
+        result: { ok: true, value: catalog }
+      }))
+    })
+    servers.push(harness)
+    await new Promise<void>((resolve) => harness.listen(0, '127.0.0.1', resolve))
+    const harnessPort = (harness.address() as AddressInfo).port
+    const bridge = new LanMobileBridge({
+      harnessUrl: () => `http://127.0.0.1:${harnessPort}`
+    })
+    bridges.push(bridge)
+    const { port, cookie } = await pairBridge(bridge)
+    const listed = await mobileRpc(port, cookie, 'session.models', { sessionId: 'session-1' })
+    expect(listed.status).toBe(200)
+    expect(await listed.json()).toEqual({ ok: true, value: catalog })
+    expect(seen).toEqual([{ url: '/api/models/catalog', args: {} }])
+  })
+
   it('streams native session follow snapshots and events to an authorized phone', async () => {
     let sessionOpen: unknown
     const harness = createServer((_request, response) => {
