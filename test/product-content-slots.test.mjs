@@ -50,6 +50,8 @@ describe('optional product content slots', () => {
     expect(center.props.style).toEqual(contribution ? { gridColumn: 1 } : undefined)
     expect(rightbar.props.style).toEqual(contribution ? { gridColumn: 2 } : undefined)
     expect(wrapperProps.resizeHandle).toBeTruthy()
+    expect(nodes.filter(node => node?.props?.['data-side'] === 'rightbar')).toHaveLength(1)
+    expect(nodes.filter(node => node?.props?.['data-side'] === 'sidebar')).toHaveLength(1)
   })
   it.each([false, true])('keeps the localized hero headline fallback with contribution=%s', async contribution => {
     const { HeroShell } = await components('dsh-client-ui-conversation', ['HeroShell'])
