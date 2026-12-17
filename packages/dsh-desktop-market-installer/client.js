@@ -166,10 +166,38 @@ window.__ModuleLoader__.load({
       return Array.isArray(entries) && entries.some((entry) => entry?.id === 'dshmarket')
     }
 
+    function versionCore(version) {
+      const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version || '')
+      if (!match) return undefined
+      return [Number(match[1]), Number(match[2]), Number(match[3])]
+    }
+
+    function recommendedFloor(range) {
+      const match = /^\^(\d+)\.(\d+)\.(\d+)/.exec(range || '')
+      if (!match) return undefined
+      return [Number(match[1]), Number(match[2]), Number(match[3])]
+    }
+
+    // ^1.66.47 means "at least this 1.x". A newer 1.x already satisfies it.
+    function satisfiesRecommended(version) {
+      const installed = versionCore(version)
+      const floor = recommendedFloor(RECOMMENDED_MARKET_VERSION)
+      if (!installed || !floor || installed[0] !== floor[0]) return false
+      for (let index = 0; index < installed.length; index += 1) {
+        if (installed[index] !== floor[index]) return installed[index] > floor[index]
+      }
+      return true
+    }
+
     // Keep the ordinary manager's inventory and application outcome separate:
     // a persisted selection may still need a restart, or fail to apply.
-    function canUpdateRecommendation(status) {
-      return status?.installed && /^1[.]\d+[.]\d+(?:[-+].*)?$/.test(status.installedVersion || '')
+    // offered: an older 1.x can move up to the pin. current: already on it.
+    // blocked: another major, or an unreadable version, must not be replaced.
+    function recommendationState(status) {
+      if (!status?.installed) return 'hidden'
+      const version = status.installedVersion || ''
+      if (!/^1[.]\d+[.]\d+(?:[-+].*)?$/.test(version)) return 'blocked'
+      return satisfiesRecommended(version) ? 'current' : 'offered'
     }
 
     function createMarketController(ctx) {
@@ -192,7 +220,8 @@ window.__ModuleLoader__.load({
         if (disposed) return
         const current = ++ticket
         try {
-          const bundles = unwrap(await ctx.remote.pluginManager.listBundles())
+          // The client RPC counts this optional argument. Omitting it is rejected before the request.
+          const bundles = unwrap(await ctx.remote.pluginManager.listBundles(undefined))
           if (!Array.isArray(bundles)) throw new Error('Invalid plugin inventory')
           if (disposed || current !== ticket) return
           const bundle = bundles.find(item => item?.name === MARKET_PACKAGE)
@@ -209,8 +238,10 @@ window.__ModuleLoader__.load({
       }
       const change = async (operation) => {
         if (disposed || busy) return
-        if (operation === 'update' && !canUpdateRecommendation(snapshot.status)) {
-          publish({ error: ctx.locale.bind(NS)('updateBlocked') })
+        if (operation === 'update' && recommendationState(snapshot.status) !== 'offered') {
+          if (recommendationState(snapshot.status) === 'blocked') {
+            publish({ error: ctx.locale.bind(NS)('updateBlocked') })
+          }
           return
         }
         const selected = snapshot.status?.enabled === true
@@ -267,8 +298,9 @@ window.__ModuleLoader__.load({
     }
 
     function UpdateRecommendedButton({ t, status, controller, restarting }) {
-      if (!status?.installed) return null
-      const allowed = canUpdateRecommendation(status)
+      const recommendation = recommendationState(status)
+      if (recommendation === 'hidden' || recommendation === 'current') return null
+      const allowed = recommendation === 'offered'
       return React.createElement(React.Fragment, null,
         React.createElement('button', { type: 'button',
           className: 'dshDesktopMarketButton dshDesktopMarketSecondary',
@@ -736,6 +768,21 @@ window.__ModuleLoader__.load({
               id: 'desktop-market-management',
               order: 30,
               label: () => t('managementTab'),
+              inject: () => ({ t, controller })
+            },
+            MarketManagementTab
+          )
+        )
+        // dshmarket registers settings.section id "market" while it mounts, and a
+        // duplicate list id throws before that package can register its sidebar row.
+        // This management card uses its own id so both the sidebar and Settings stay.
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register(
+            {
+              name: 'settings.section',
+              id: 'desktop-market-settings',
+              order: 40,
+              label: () => t('nav'),
               inject: () => ({ t, controller })
             },
             MarketManagementTab

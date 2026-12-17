@@ -102,7 +102,9 @@ describe('recommended market ordinary PluginManager client', () => {
     const app = setup({ composed: true })
     expect(app.slots.has('desktop-host-plugins')).toBe(false)
     expect(app.slots.get('desktop-market-management').options).toMatchObject({ name: 'plugins.tab', id: 'desktop-market-management' })
-    expect(app.slots.has('market')).toBe(false)
+    expect(app.slots.get('desktop-market-settings').options).toMatchObject({ name: 'settings.section', id: 'desktop-market-settings', order: 40 })
+    expect(app.slots.get('desktop-market-settings').options.label()).toBe('Plugin market')
+    expect(app.slots.get('desktop-market-settings').Component).toBe(app.slots.get('desktop-market-management').Component)
     app.dispose()
   })
 
@@ -189,6 +191,7 @@ describe('recommended market ordinary PluginManager client', () => {
   it('refreshes inventory after manager changes and connection resets, ignoring stale reads', async () => {
     const app = setup()
     await flush()
+    expect(app.manager.listBundles).toHaveBeenCalledWith(undefined)
     const stale = deferred()
     app.manager.listBundles.mockReturnValueOnce(stale.promise)
     const oldRefresh = app.events.get('plugin-manager/changed')()
@@ -336,7 +339,7 @@ describe('recommended market ordinary PluginManager client', () => {
   })
 
   it.each(['failed', 'cancelled', 'overridden'])('retains a disabled selection and permits retry after replacement application=%s', async application => {
-    const app = setup({ composed: true, bundles: [bundle({ enabled: false })] })
+    const app = setup({ composed: true, bundles: [bundle({ version: '1.66.40', enabled: false })] })
     await flush()
     const page = app.mount('desktop-market-management')
     app.manager.installBundle.mockResolvedValueOnce(changed({ application, error: { diagnostic: 'replacement failed' } }))
@@ -363,11 +366,23 @@ describe('recommended market ordinary PluginManager client', () => {
     app.dispose()
   })
 
+  it.each(['1.66.47', '1.88.4'])('hides the recommended replacement once installed version %s already satisfies the pin', async version => {
+    const app = setup({ composed: true, bundles: [bundle({ version })] })
+    await flush()
+    const page = app.mount('desktop-market-settings')
+    expect(text(page.render())).toContain(version)
+    expect(button(page.render(), 'Update/reinstall recommended version · dshmarket@^1.66.47')).toBeUndefined()
+    expect(text(page.render())).not.toContain('avoid a downgrade')
+    await app.controller.update()
+    expect(app.manager.installBundle).not.toHaveBeenCalled()
+    app.dispose()
+  })
+
   it.each([false, true])('omits built-in image controls and bridge calls when composed=%s', async composed => {
     const desktop = new Proxy({}, { get: () => { throw new Error('The plugin market must not read the removed image bridge') } })
     const app = setup({ composed, desktop })
     await flush()
-    expect([...app.slots.keys()]).toEqual([composed ? 'desktop-market-management' : 'market'])
+    expect([...app.slots.keys()]).toEqual(composed ? ['desktop-market-management', 'desktop-market-settings'] : ['market'])
     const tree = app.mount(composed ? 'desktop-market-management' : 'market').render()
     expect(find(tree, node => node.props?.['data-testid'] === 'built-in-image-generation-control')).toHaveLength(0)
     expect(app.getStyle().textContent).not.toContain('dshDesktopBuiltInImage')
