@@ -3123,7 +3123,7 @@ describe('workbench market screenshot and metadata display', () => {
     expect(service.installs).toEqual({ 'o/helper': install })
     expect(service.packageEvidence).toEqual({ helper: { origin: 'market' } })
     expect(service.native).toMatchObject({ status: 'ready', bundles: { helper: { enabled: false } }, plugins: [{ id: 'helper:main', name: 'helper' }] })
-    expect(ctx.remote.pluginManager.listBundles).toHaveBeenCalledOnce()
+    expect(ctx.remote.pluginManager.listBundles).toHaveBeenCalledExactlyOnceWith(undefined)
     expect(ctx.remote.pluginManager.listPlugins).toHaveBeenCalledOnce()
   })
 
@@ -3763,7 +3763,7 @@ describe('workbench market screenshot and metadata display', () => {
     const readCatalog = vi.spyOn(service, 'readCatalog').mockResolvedValue({ entries: [listed({ version: '1.1.0' })], categories: [], stale: false })
     await service.checkUpdates()
     expect(readCatalog).toHaveBeenCalledWith(true)
-    expect(ctx.remote.pluginManager.listBundles).toHaveBeenCalledOnce()
+    expect(ctx.remote.pluginManager.listBundles).toHaveBeenCalledExactlyOnceWith(undefined)
     expect(service.getSnapshot().checkingUpdates).toBe(false)
     withMarket(service, { '/api/desktop-workbenches/market-install': () => Response.json({ error: 'Update rejected' }, { status: 500 }) })
     await expect(service.installFromMarket('o/helper')).rejects.toThrow('Update rejected')

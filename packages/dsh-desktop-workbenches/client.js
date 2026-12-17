@@ -545,7 +545,8 @@ Start by asking for the first piece of information still missing.`,
           if (!Array.isArray(lifecycle?.bundles)) {
             const manager = this.ctx.remote?.pluginManager
             if (!manager?.listBundles) throw new Error('Native plugin manager unavailable')
-            const result = await manager.listBundles()
+            // The client RPC counts this optional argument. Omitting it is rejected before the request.
+            const result = await manager.listBundles(undefined)
             if (!result?.ok || !Array.isArray(result.value)) throw new Error('Native plugin inventory unavailable')
             const plugins = manager.listPlugins ? await manager.listPlugins() : null
             lifecycle = { bundles: result.value, plugins: plugins?.ok && Array.isArray(plugins.value) ? plugins.value : [] }
