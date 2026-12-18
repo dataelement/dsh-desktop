@@ -41,11 +41,17 @@ if (process.env.FIXTURE_MODE === 'invalid') {
 } else {
   process.once('message', message => {
     if (message?.type !== 'desktop-auth' || !/^[A-Za-z0-9_-]{43}$/u.test(message.secret)) process.exit(2)
-    const ready = { type: 'ready', url: process.env.FIXTURE_MODE === 'secret-url'
-      ? 'http://127.0.0.1:9/?token=' + message.secret : 'http://127.0.0.1:9/', injections: ['boot'] }
-    process.send?.(ready)
-    if (process.env.FIXTURE_MODE === 'duplicate-ready') setTimeout(() => { process.send?.(ready) }, 30)
-    if (process.env.FIXTURE_MODE === 'disconnect-ready') setTimeout(() => { process.disconnect(); process.exit(0) }, 30)
+    if (process.env.FIXTURE_MODE === 'stall') return
+    const publishReady = () => {
+      const ready = { type: 'ready', url: process.env.FIXTURE_MODE === 'secret-url'
+        ? 'http://127.0.0.1:9/?token=' + message.secret : 'http://127.0.0.1:9/', injections: ['boot'] }
+      process.send?.(ready)
+      if (process.env.FIXTURE_MODE === 'duplicate-ready') setTimeout(() => { process.send?.(ready) }, 30)
+      if (process.env.FIXTURE_MODE === 'disconnect-ready') setTimeout(() => { process.disconnect(); process.exit(0) }, 30)
+    }
+    const delay = Number(process.env.FIXTURE_READY_DELAY_MS)
+    if (Number.isSafeInteger(delay) && delay > 0) setTimeout(publishReady, delay)
+    else publishReady()
   })
   process.on('message', message => {
     if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') {

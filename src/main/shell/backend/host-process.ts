@@ -58,6 +58,19 @@ export interface DesktopQuitInspection {
 /** Quit inspection deadline. A slower Host counts as unknown work. */
 export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 
+/**
+ * Total wait from Host spawn until `ready`. Cold plugin import from an asar
+ * on Windows has stayed in progress past 60s, so the previous budget killed a
+ * Host that was still loading. Loader lines keep printing during a real stall,
+ * so this stays a total deadline rather than an idle timer.
+ */
+export const HOST_STARTUP_DEADLINE_MS = 180_000
+
+/** Tests pass a short override. Production omits it and keeps {@link HOST_STARTUP_DEADLINE_MS}. */
+export function hostStartupDeadline(override?: number): number {
+  return override ?? HOST_STARTUP_DEADLINE_MS
+}
+
 const MAX_HOST_DIAGNOSTIC_CHARS = 64 * 1024
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 
@@ -113,6 +126,8 @@ export interface DesktopHostProcessOptions {
    * for this, and an inherited pipe that never closes must not block them.
    */
   onProcessExit?: (code: number | null, signal: NodeJS.Signals | null) => void
+  /** Replaces {@link HOST_STARTUP_DEADLINE_MS} for tests. Production omits it. */
+  startupDeadlineMs?: number
 }
 
 /** Node argv for one Host. `--import` stays ahead of the script so Node consumes it. */
@@ -191,7 +206,7 @@ export class DesktopHostProcess {
     this.startupTimer = setTimeout(() => {
       this.fail(new Error('dsh desktop host authentication/startup timed out'))
       child.kill('SIGTERM')
-    }, 60_000)
+    }, hostStartupDeadline(this.options.startupDeadlineMs))
     child.once('disconnect', () => { this.fail(new Error('dsh desktop host authentication channel disconnected')) })
     const capture = (source: 'stdout' | 'stderr') => (chunk: string): void => {
       this.stderr = redactHostOutput(this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS)
