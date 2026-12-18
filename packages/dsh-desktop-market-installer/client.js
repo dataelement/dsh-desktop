@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
     const NS = 'settings.desktopMarketInstaller'
     const MARKET_PACKAGE = 'dshmarket'
     const RECOMMENDED_MARKET_VERSION = '^1.66.47'
+    const MARKET_VERSION_FLOOR = RECOMMENDED_MARKET_VERSION.replace(/^\^/, '')
     const MARKET_REPOSITORY = 'https://github.com/dsh-market/dsh-market'
 
     const productName = typeof window.__DSH_PRODUCT_NAME__ === 'string' && window.__DSH_PRODUCT_NAME__.trim()
@@ -18,7 +19,7 @@ window.__ModuleLoader__.load({
       title: 'Plugin market',
       intro: `Install dsh-market to browse, search, install, and manage community plugins inside ${productName}.`,
       community: `dsh-market is maintained by its community; installing and using community plugins requires network access, those plugins are not reviewed by ${productName}, and after installation dsh-market will notify you when its own updates are available.`,
-      version: 'Recommended version',
+      version: `Installs the latest version at or above ${MARKET_VERSION_FLOOR}`,
       install: 'Install plugin market',
       enable: 'Enable plugin market',
       update: 'Update/reinstall recommended version',
@@ -61,7 +62,7 @@ window.__ModuleLoader__.load({
       title: '插件市场',
       intro: `安装 dsh-market，在 ${productName} 内浏览、搜索、安装并管理社区插件。`,
       community: `dsh-market 由社区维护，安装和使用社区插件需要联网且不由 ${productName} 审核，安装后有新版本时会提示并提供升级。`,
-      version: '推荐版本',
+      version: `安装不低于 ${MARKET_VERSION_FLOOR} 的最新版本`,
       install: '安装插件市场',
       enable: '启用插件市场',
       update: '更新/重新安装推荐版本',
@@ -232,7 +233,7 @@ window.__ModuleLoader__.load({
           const phase = bundle?.availability === 'missing' ? 'incomplete'
             : bundle?.installed || bundle?.availability === 'installation' ? 'installed' : 'absent'
           publish({ status: { ...previous, phase: busy ? previous?.phase : phase,
-            recommendedVersion: RECOMMENDED_MARKET_VERSION, installedVersion: bundle?.version,
+            installedVersion: bundle?.version,
             enabled: bundle?.enabled === true, removable: bundle?.removable === true,
             installed: phase === 'installed', detail: bundle?.error?.diagnostic }, error: undefined })
         } catch (failure) {
@@ -615,7 +616,6 @@ window.__ModuleLoader__.load({
       const busy = phase === 'installing'
       const installed = phase === 'installed' && status.enabled && !error
       const failed = phase === 'error' || phase === 'incomplete' || Boolean(error)
-      const version = status?.recommendedVersion || 'latest'
 
       return React.createElement(
         'section',
@@ -643,7 +643,7 @@ window.__ModuleLoader__.load({
               React.createElement(
                 'span',
                 { className: 'dshDesktopMarketVersion' },
-                `${t('version')} · ${version}`
+                t('version')
               )
             )
           ),
