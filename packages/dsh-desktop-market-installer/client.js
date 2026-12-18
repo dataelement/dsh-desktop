@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
       title: '插件市场',
       intro: `安装 dsh-market，在 ${productName} 内浏览、搜索、安装并管理社区插件。`,
       community: `dsh-market 由社区维护，安装和使用社区插件需要联网且不由 ${productName} 审核，安装后有新版本时会提示并提供升级。`,
-      version: `安装不低于 ${MARKET_VERSION_FLOOR} 的最新版本`,
+      version: `将安装不低于 ${MARKET_VERSION_FLOOR} 的最新版本`,
       install: '安装插件市场',
       enable: '启用插件市场',
       update: '更新/重新安装推荐版本',
