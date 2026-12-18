@@ -1,6 +1,10 @@
+export interface RestoreGenerationProjectionOptions {
+  readonly retireInstalled?: boolean
+}
+
 export interface SuspendedGenerationProjection {
   plugins: string[]
-  restore: () => Promise<void>
+  restore: (options?: RestoreGenerationProjectionOptions) => Promise<string[] | void>
 }
 
 export function suspendGenerationProjectionForPnpm(

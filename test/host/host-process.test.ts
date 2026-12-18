@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { electronNodeExecutable } from '../../src/main/shell/backend/electron-node-executable'
 import { DesktopHostFatalError, DesktopHostProcess, hostLaunchArguments, redactHostOutput } from '../../src/main/shell/backend/host-process'
-import { packageManagerEnvironment } from '../../src/host/index'
+import { hostPackageManager, packageManagerEnvironment } from '../../src/host/index'
 import { HIDE_CONSOLE_BOOTSTRAP_ENV } from 'dsh-desktop-market-installer/windows-hide-console'
 
 const require = createRequire(import.meta.url)
@@ -214,6 +214,20 @@ describe('host launch arguments', () => {
       hideConsoleBootstrapPath: undefined,
       inspectPort: undefined
     }, {}, 'win32')[1]).toBe(entry)
+    expect(hostLaunchArguments({
+      ...options,
+      hideConsoleBootstrapPath: undefined,
+      inspectPort: undefined,
+      packageManager: {
+        pnpm: '/app/pnpm.cjs',
+        nodeBin: '/home/.desktop-bin',
+        runner: '/app/pnpm-runner.mjs'
+      }
+    }, {}, 'win32').slice(-3)).toEqual([
+      '/app/pnpm.cjs',
+      '/home/.desktop-bin',
+      '/app/pnpm-runner.mjs'
+    ])
   })
 })
 
@@ -228,6 +242,27 @@ describe('package manager environment', () => {
       DSH_DESKTOP_NODE_EXECUTABLE: 'electron.exe',
       PATH: `desktop-bin${process.platform === 'win32' ? ';' : ':'}system-bin`,
       [HIDE_CONSOLE_BOOTSTRAP_ENV]: 'C:\\DSH\\windows-hide-console-import.mjs'
+    })
+  })
+
+  it('routes packageManager commands through pnpm-runner when the runner path is passed', () => {
+    expect(hostPackageManager(['node', 'host.js', 'r', 'p', 'rt'], {}, 'electron.exe')).toBeUndefined()
+    expect(hostPackageManager(
+      ['node', 'host.js', 'r', 'p', 'rt', '/app/pnpm.cjs', '/home/.desktop-bin'],
+      { PATH: 'base' },
+      'electron.exe'
+    )).toMatchObject({
+      command: 'electron.exe',
+      args: ['--expose-internals', '/app/pnpm.cjs']
+    })
+    expect(hostPackageManager(
+      ['node', 'host.js', 'r', 'p', 'rt', '/app/pnpm.cjs', '/home/.desktop-bin', '/app/pnpm-runner.mjs'],
+      { PATH: 'base' },
+      'electron.exe'
+    )).toEqual({
+      command: 'electron.exe',
+      args: ['--expose-internals', '/app/pnpm-runner.mjs', '/app/pnpm.cjs'],
+      env: packageManagerEnvironment({ PATH: 'base' }, 'electron.exe', '/home/.desktop-bin')
     })
   })
 })
@@ -250,5 +285,6 @@ describe('shell boundaries', () => {
     expect(source.includes('DesktopFatalRecovery')).toBe(false)
     expect(source.includes('../recovery/fatal-entry')).toBe(true)
     expect(source.includes('node: electronNodeExecutable(process.execPath)')).toBe(true)
+    expect(source.includes('packageManager: desktopHostPackageManager(')).toBe(true)
   })
 })

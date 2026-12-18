@@ -102,7 +102,7 @@ export interface DesktopHostProcessOptions {
    */
   hideConsoleBootstrapPath?: string
   primaryRuntime?: string
-  packageManager?: { readonly pnpm: string, readonly nodeBin: string }
+  packageManager?: { readonly pnpm: string, readonly nodeBin: string, readonly runner?: string }
   onFailure?: (error: Error) => void
   onPlatformSession?: (session: PlatformSession | null) => void
   onPluginOperation?: (record: PluginOperationRecord) => void
@@ -134,7 +134,11 @@ export function hostLaunchArguments(
     options.runtimeDir,
     options.projectDir,
     options.primaryRuntime,
-    ...(options.packageManager === undefined ? [] : [options.packageManager.pnpm, options.packageManager.nodeBin])
+    ...(options.packageManager === undefined ? [] : [
+      options.packageManager.pnpm,
+      options.packageManager.nodeBin,
+      ...(options.packageManager.runner === undefined ? [] : [options.packageManager.runner])
+    ])
   ]
 }
 

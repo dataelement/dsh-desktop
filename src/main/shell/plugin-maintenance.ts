@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import type { PluginHealthReport } from '../recovery/plugin-market-check'
 import { profilePackageJsonPath } from '../recovery/plugin-recovery'
@@ -17,6 +18,27 @@ export function pnpmEntryPath(appPath: string, exists: (path: string) => boolean
 export function pluginPnpmRunnerPath(appPath: string): string {
   const require = createRequire(join(appPath, 'package.json'))
   return join(require.resolve('dsh-desktop-market-installer/package.json'), '..', 'pnpm-runner.mjs')
+}
+
+export function desktopHostPackageManager(
+  runtimeDir: string,
+  dshHome: string,
+  nodeExecutable: string,
+  safeMode: boolean,
+  exists: (path: string) => boolean = existsSync
+): { readonly pnpm: string, readonly nodeBin: string, readonly runner?: string } | undefined {
+  if (safeMode) return undefined
+  const pnpm = pnpmEntryPath(runtimeDir, exists)
+  if (pnpm === undefined) return undefined
+  let runner: string | undefined
+  try {
+    const candidate = pluginPnpmRunnerPath(runtimeDir)
+    if (exists(candidate)) runner = candidate
+  } catch {
+    // Allow minimal dev/test layouts without the market installer package to still pass pnpm.
+  }
+  const nodeBin = `${join(dshHome, '.desktop-bin')}${delimiter}${dirname(nodeExecutable)}`
+  return { pnpm, nodeBin, ...(runner === undefined ? {} : { runner }) }
 }
 
 export function upgradeTargets(
