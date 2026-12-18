@@ -575,7 +575,7 @@ export class RepairAgentService {
       if (!this.options.harnessUrl()) {
         if ((this.options.environment?.() ?? 'safe') === 'safe') await this.options.ensureHarnessReady()
       }
-      modelCatalog = await this.invokeHarness('session/modelCatalog', {})
+      modelCatalog = await this.invokeHarness('models/catalog', {})
     } catch (err) {
       return {
         ok: false,
@@ -650,7 +650,7 @@ export class RepairAgentService {
   private async selectDefaultModel(sessionId: string): Promise<void> {
     let modelCatalog: any
     try {
-      modelCatalog = await this.invokeHarness('session/modelCatalog', {})
+      modelCatalog = await this.invokeHarness('models/catalog', {})
     } catch (err) {
       console.warn('[repair-agent] could not load model catalog', err)
       return

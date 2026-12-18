@@ -1,8 +1,8 @@
 diff --git a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-index 8a3f3cf..bdb3920 100644
+index 8844701..4291605 100644
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-@@ -1554,8 +1554,9 @@ function transportCode(message) {
+@@ -1560,8 +1560,9 @@ function transportCode(message) {
  */
  function classifyPiAiError(message, status, rawStopReason) {
  	const statusSource = status === void 0 ? LEADING_HTTP_STATUS.exec(message)?.[0] ?? message : String(status);
@@ -13,7 +13,7 @@ index 8a3f3cf..bdb3920 100644
  	if (/\b429\b/.test(statusSource) || /rate.?limit/i.test(message)) return "RATE_LIMIT";
  	if (/\b413\b/.test(statusSource) || /failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return "INVALID_REQUEST";
  	if (/\b400\b/.test(statusSource) || /invalid.?request/i.test(message)) return "INVALID_REQUEST";
-@@ -1689,6 +1690,14 @@ function mapStopReason(message, contextWindow, response) {
+@@ -1695,6 +1696,14 @@ function mapStopReason(message, contextWindow, response) {
  		}
  	}
  }
@@ -28,7 +28,7 @@ index 8a3f3cf..bdb3920 100644
  /**
  * Translate the pi-ai event stream into StreamChunks. pi-ai never throws
  * mid-stream — failures arrive as `error` events, which become error/aborted
-@@ -1708,6 +1717,7 @@ function mapStopReason(message, contextWindow, response) {
+@@ -1714,6 +1723,7 @@ function mapStopReason(message, contextWindow, response) {
  */
  async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, lastResponse) {
  	const toolIds = /* @__PURE__ */ new Map();
@@ -36,7 +36,7 @@ index 8a3f3cf..bdb3920 100644
  	let argumentsError;
  	for await (const event of events) switch (event.type) {
  		case "start": break;
-@@ -1725,16 +1735,19 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+@@ -1731,16 +1741,19 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
  				text: event.delta
  			};
  			break;
@@ -61,7 +61,7 @@ index 8a3f3cf..bdb3920 100644
  		case "thinking_start":
  			yield {
  				type: "block-start",
-@@ -1749,16 +1762,19 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+@@ -1755,16 +1768,19 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
  				text: event.delta
  			};
  			break;
@@ -86,7 +86,7 @@ index 8a3f3cf..bdb3920 100644
  		case "toolcall_start": {
  			const partial = event.partial.content[event.contentIndex];
  			const id = partial?.type === "toolCall" ? partial.id : "";
-@@ -1786,6 +1802,7 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+@@ -1792,6 +1808,7 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
  			break;
  		}
  		case "toolcall_end":
@@ -94,7 +94,7 @@ index 8a3f3cf..bdb3920 100644
  			if (event.toolCall.argumentsError !== void 0) {
  				argumentsError ??= `Tool call "${event.toolCall.name}": ${event.toolCall.argumentsError}`;
  				break;
-@@ -1801,18 +1818,20 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
+@@ -1807,18 +1824,20 @@ async function* toStreamChunks(events, contextWindow, callerSignal, requestedMod
  				}
  			};
  			break;
@@ -120,7 +120,7 @@ index 8a3f3cf..bdb3920 100644
  		case "error":
  			yield {
  				type: "usage",
-@@ -2118,6 +2137,7 @@ function requestHeaders(configured, options, baseURL, prepare) {
+@@ -2124,6 +2143,7 @@ function requestHeaders(configured, options, baseURL, prepare) {
  		});
  		const headers = prepare === void 0 ? initial : prepare(request, initial);
  		for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value);

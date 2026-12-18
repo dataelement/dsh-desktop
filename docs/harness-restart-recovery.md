@@ -29,4 +29,4 @@ Host 进程的 `exit` 表示旧 Host 已结束。`close` 还要等待标准输�
 
 `dsh-app-boot@0.2.3-alpha.3` 的安装包入口补丁在组合 Profile 时解析插件。对安装 bundle 显式声明的可选 provider，如其 `disabled: !!js process.platform !== 'win32'` 平台条件在本机成立且包未安装，组合时略过该行。当前平台缺包和其它解析错误继续报告 bundle、缺失的包和解析位置。Harness 自身支持这一行为后，可移除该补丁中的平台筛选。
 
-如果 Host 报告准备 `@deepseek-ai/dsh-cua-bundle` 失败，Recovery 可停用该 Profile 的 Computer Use 并重启。Safe Mode 也可切换普通 Profile 中已配置的 Computer Use。修好当前平台依赖后可重新启用。回归入口为 `test/host/plugin-resolution.test.ts`、`test/shell/startup-recovery.test.ts` 和 `test/shell/safe-mode-manager.test.ts`。
+自动电脑操作从 0.3.0-rc.2 起是 `dsh-web-app` 的内置开关 `ui-cua`，默认关闭。旧 Profile 里的 `@deepseek-ai/dsh-cua-bundle` 由 Harness 在启动时迁走，并在普通 Profile 的 `cordis.patch.yml` 把 `ui-cua.config.enabled` 写成 `true`。Recovery 和安全模式只改这个字段，不再把已停发的包名写回 bundles。只有 loader 或 prepare 失败明确点名受开关控制的包（含 `@deepseek-ai/dsh-cua/runtime-group`）时，恢复动作才关掉开关，并同时保留同一失败里点名的已安装市场插件。栈路径里出现包名不算。原始报错保留。开关为关时，安全模式不列出这一项。回归入口为 `test/host/plugin-resolution.test.ts`、`test/shell/startup-recovery.test.ts`、`test/shell/safe-mode-manager.test.ts` 和 `test/computer-use-switch.test.ts`。

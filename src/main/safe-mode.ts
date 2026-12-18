@@ -1,3 +1,4 @@
+import { COMPUTER_USE_SWITCH } from './profile/computer-use-identity'
 import type { ProfileCompatibilityIssue } from './profile/profile-compatibility'
 import type { PluginHealthReport, PluginHealthStatus } from './recovery/plugin-market-check'
 
@@ -268,6 +269,7 @@ export function buildSafeModeViewModel(options: {
 
     return {
       name,
+      ...(name === COMPUTER_USE_SWITCH ? { displayName: options.locale === 'zh' ? '自动电脑操作' : 'Computer Use' } : {}),
       statusLabel: labels.length > 0
         ? options.locale === 'zh'
           ? `（${labels.join('，')}）`

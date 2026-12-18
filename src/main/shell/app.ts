@@ -100,6 +100,7 @@ import { DESKTOP_IPC, PLATFORM_IPC, SCHEME, assertDesktopSender } from './window
 import { DesktopPlatformView, platformBounds } from './window/platform-view'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, WindowStateManager } from './window/window-state'
 import { dispatchAppDocument, removeLegacyHostCookies } from './window/web-document'
+import { LOOPBACK_SOCKET_FILTER, loopbackSocketHeaderPatch } from './window/loopback-socket-headers'
 import { desktopFileUrl } from '../desktop-navigation'
 import {
   applyPersistedGpuFallback,
@@ -1514,25 +1515,17 @@ async function main(): Promise<void> {
     assertMain(event)
     platformView.close()
   })
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
-    const url = hostUrl()
-    const cookie = hostCookie()
-    if (url === undefined || cookie === undefined || details.webContentsId !== mainWindow?.webContents.id) {
-      callback({})
-      return
-    }
-    const target = new URL(url)
-    const requested = new URL(details.url)
-    if (requested.host !== target.host || requested.protocol !== (target.protocol === 'https:' ? 'wss:' : 'ws:')) {
-      callback({})
-      return
-    }
-    const headers = Object.fromEntries(Object.entries(details.requestHeaders).map(([name, value]) => [name.toLowerCase(), value]))
-    if (headers.origin !== 'dsh-app://app') {
-      callback({ cancel: true })
-      return
-    }
-    callback({ requestHeaders: { ...headers, origin: target.origin, cookie, 'sec-fetch-site': 'same-origin' } })
+  let rewriteLoopbackSockets = true
+  window.once('closed', () => { rewriteLoopbackSockets = false })
+  session.defaultSession.webRequest.onBeforeSendHeaders(LOOPBACK_SOCKET_FILTER, (details, callback) => {
+    callback(loopbackSocketHeaderPatch({
+      hostUrl: hostUrl(),
+      cookie: hostCookie(),
+      requestUrl: details.url,
+      requestHeaders: details.requestHeaders,
+      webContentsId: details.webContentsId,
+      window: rewriteLoopbackSockets ? mainWindow : undefined
+    }))
   })
   focusExistingInstance = showMainWindow
   app.on('activate', () => { showMainWindow() })

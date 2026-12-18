@@ -6,7 +6,12 @@ import { describe, expect, it, vi } from 'vitest'
 const projectRoot = path.resolve(import.meta.dirname, '..')
 
 interface Registration {
-  config: { name: string; id?: string; order?: number }
+  config: {
+    name: string
+    id?: string
+    order?: number
+    inject?: () => Record<string, unknown>
+  }
   component: (props: Record<string, unknown>) => unknown
 }
 
@@ -31,17 +36,24 @@ describe('DSH Desktop client slot occupants', () => {
       createElement: vi.fn(() => ({ id: '', dataset: {}, textContent: '', remove: removeStyle })),
       head: { appendChild: (node: { textContent?: string }) => appended.push(node) }
     }
+    const sandboxWindow = {
+      dshDesktop: {
+        getRepairDraft: vi.fn(),
+        openRepairAgent: vi.fn(),
+        openInFinder: vi.fn(async () => undefined)
+      },
+      confirm: vi.fn(() => true),
+      alert: vi.fn(),
+      __ModuleLoader__: {
+        load: (value: typeof definition) => {
+          definition = value
+        }
+      }
+    }
     vm.runInNewContext(source, {
       document,
       navigator: { language: 'en-US' },
-      window: {
-        dshDesktop: { getRepairDraft: vi.fn(), openRepairAgent: vi.fn() },
-        __ModuleLoader__: {
-          load: (value: typeof definition) => {
-            definition = value
-          }
-        }
-      }
+      window: sandboxWindow
     })
 
     expect(definition).toBeDefined()
@@ -86,7 +98,20 @@ describe('DSH Desktop client slot occupants', () => {
       }
     }
     const overrideTokens = vi.fn(() => () => undefined)
-    plugin.apply({ slots, theme: { overrideTokens }, locale: { register: () => () => undefined, bind: () => (key: string) => key }, effect: (setup: () => (() => void) | undefined) => { disposeStyle = setup() } })
+    const deleteSession = vi.fn(async () => undefined)
+    plugin.apply({
+      slots,
+      theme: { overrideTokens },
+      locale: { register: () => () => undefined, bind: () => (key: string) => key },
+      effect: (setup: () => (() => void) | undefined) => { disposeStyle = setup() },
+      get: (name: string) => {
+        if (name === 'uiWorkspace') return { deleteSession }
+        if (name === 'sessions') return {
+          list: { getSnapshot: () => ({ byId: { one: { cwd: 'D:\\工作区\\项目' } } }) }
+        }
+        return undefined
+      }
+    })
     expect(overrideTokens).toHaveBeenCalledWith('dsh-desktop-client-ui', expect.objectContaining({
       '--dsw-alias-bg-base': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'var(--dsw-static-neutral-bluish-900)' }
     }))
@@ -100,9 +125,34 @@ describe('DSH Desktop client slot occupants', () => {
       'sidebar.brand.name',
       'conversation.hero.brand.mark',
       'sidebar.workspaces.session.menu.item',
-      'sidebar.workspaces.session.menu.item',
       'sidebar.workspaces.session.menu.item'
     ])
+    expect(source).not.toContain('desktop-unread-session')
+    const sessionMenus = registrations.filter(({ config }) => config.name === 'sidebar.workspaces.session.menu.item')
+    expect(sessionMenus.map(({ config }) => config.id)).toEqual([
+      'desktop-delete-session',
+      'desktop-open-session-folder'
+    ])
+    const useMenuOpenState = () => [false, vi.fn()] as const
+    const deletion = sessionMenus[0]
+    const folder = sessionMenus[1]
+    if (!deletion || !folder) throw new Error('Expected the delete and open-folder session menus')
+    const deletionNode = deletion.component({
+      ...deletion.config.inject?.(),
+      sessionId: 'one',
+      displayTitle: '标题',
+      useMenuOpenState
+    }) as { props: { onSelect: () => void } }
+    deletionNode.props.onSelect()
+    expect(sandboxWindow.confirm).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(deleteSession).toHaveBeenCalledWith('one'))
+    const folderNode = folder.component({
+      ...folder.config.inject?.(),
+      sessionId: 'one',
+      useMenuOpenState
+    }) as { props: { onSelect: () => void } }
+    folderNode.props.onSelect()
+    await vi.waitFor(() => expect(sandboxWindow.dshDesktop.openInFinder).toHaveBeenCalledWith('D:\\工作区\\项目'))
     const enterprise = registrations.find(({ config }) => config.name === 'settings.sidebar.footer')
     expect(enterprise?.config.id).toBe('desktop-enterprise-entry')
     const entry = enterprise!.component({ t: () => '了解企业版' }) as { type: unknown; props: Record<string, unknown> }

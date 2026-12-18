@@ -36,7 +36,7 @@
 
 ## Office 逐页预览接缝
 
-目标包为 LibreOffice Kit `0.2.3`，维护补丁 `patches/@deepseek-ai+libreoffice-kit+0.2.3.patch`。现有 `renderImages` 在整个批次完成后返回；宿主增加可选第三参数 `onImage(image, pageCount)`，在原生 PNG 完整写入、像素与页码校验后通知，并等待消费回调。回调属于 Host 内的授权调用，JSON 请求和渲染 worker 继续使用原协议；CLI 与现有调用保持原行为。WASM 路径在 worker 完成后按结果顺序通知。
+目标包为 LibreOffice Kit `0.2.5`，维护补丁 `patches/@deepseek-ai+libreoffice-kit+0.2.5.patch`。现有 `renderImages` 在整个批次完成后返回；宿主增加可选第三参数 `onImage(image, pageCount)`，在原生 PNG 完整写入、像素与页码校验后通知，并等待消费回调。回调属于 Host 内的授权调用，JSON 请求和渲染 worker 继续使用原协议；CLI 与现有调用保持原行为。WASM 路径在 worker 完成后按结果顺序通知。
 
 完整结果仍执行字体快照、清单与批次成功检查。回调失败、取消或最终检查失败时，释放原生进程并清理该批次；模板准备沿已有审计和草稿归属逻辑失败清理。回归覆盖真实 PNG 回调顺序、回调失败后继续使用转换器、已完成文件可读、流水线错误清理及干净安装重放。Windows 与 WASM 的真实执行按独立平台门禁验收。上游提供兼容的逐页完成 API 后，迁移调用并移除该补丁。
 

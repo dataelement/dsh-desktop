@@ -1,7 +1,7 @@
 {
   "repository": "deepseek-ai/deepseek-harness",
   "commit": "9c2670d3bce5275e0d1610272958121af87787bb",
-  "dshVersion": "0.2.3-alpha.4",
+  "dshVersion": "0.3.0-rc.2",
   "portedDshVersion": "0.2.2-rc.5",
   "modules": [
     {
@@ -359,6 +359,21 @@
       "sourceDshVersion": "0.2.3-alpha.3",
       "divergences": [
         "参考真实 Electron 校验、签名拒绝与差分回退场景，接本产品更新管理器和回环服务；签名验收必须在原生 Windows 运行"
+      ]
+    },
+    {
+      "path": "scripts/release/build-cua-native.cjs",
+      "upstream": [
+        "apps/desktop/scripts/build-cua-animator.ts",
+        "apps/desktop/scripts/verify-app-cast-helper.ts",
+        "apps/desktop/scripts/native-package-builds.mjs"
+      ],
+      "sourceCommit": "3c8592f5417a5cb74e52832ac656260f3a3b58ee",
+      "sourceDshVersion": "0.3.0-rc.2",
+      "divergences": [
+        "由 electron-builder beforePack 按目标平台和架构调用插件自带的 native/build.mjs，而不是官方 prepare-runtime；Linux 和开发模式不编译",
+        "编完核对 sha256、文件头架构，以及 Windows 预览辅助程序记录的 sdk 与已安装 libreoffice-kit 版本；任一不符则打包失败",
+        "macOS 预览仍使用 dsh-cua-macos 里伴随的 dsh-app-cast-helper，不单独编译 app-cast 辅助程序"
       ]
     }
   ],

@@ -12,6 +12,7 @@ import { ensureSafeModeProfile, SAFE_MODE_PROFILE } from '../../src/main/recover
 import { SAFE_MODE_RENDERER_FLAG } from '../../src/main/shell/mobile-pairing'
 import { savedDesktopLocaleValue } from '../../src/main/shell/desktop-locale-preference'
 import { installDesktopShortcuts } from '../../src/main/shell/keyboard'
+import { LOOPBACK_SOCKET_FILTER, loopbackSocketHeaderPatch } from '../../src/main/shell/window/loopback-socket-headers'
 
 const root = process.env.DSH_AUTH_UI_ROOT
 const temporary = process.env.DSH_AUTH_UI_TEMP
@@ -103,14 +104,16 @@ async function start(safe: boolean): Promise<void> {
 async function run(): Promise<void> {
   await app.whenReady()
   protocol.handle(SCHEME, request => dispatchAppDocument(request, boot.documentTarget(frontend)))
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
+  session.defaultSession.webRequest.onBeforeSendHeaders(LOOPBACK_SOCKET_FILTER, (details, callback) => {
     const ready = boot.ready
-    if (!ready || details.webContentsId !== window?.webContents.id) { callback({}); return }
-    const target = new URL(ready.url), requested = new URL(details.url)
-    if (requested.host !== target.host) { callback({}); return }
-    const headers = Object.fromEntries(Object.entries(details.requestHeaders).map(([key, value]) => [key.toLowerCase(), value]))
-    if (headers.origin !== 'dsh-app://app') { callback({ cancel: true }); return }
-    callback({ requestHeaders: { ...headers, origin: target.origin, cookie: ready.cookie, 'sec-fetch-site': 'same-origin' } })
+    callback(loopbackSocketHeaderPatch({
+      hostUrl: ready?.url,
+      cookie: ready?.cookie,
+      requestUrl: details.url,
+      requestHeaders: details.requestHeaders,
+      webContentsId: details.webContentsId,
+      window
+    }))
   })
   await start(false)
   await mount('normal', false)

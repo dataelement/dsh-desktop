@@ -1,8 +1,8 @@
 diff --git a/node_modules/@deepseek-ai/dsh-settings/lib/index.js b/node_modules/@deepseek-ai/dsh-settings/lib/index.js
-index 7ea25d5..196caf3 100644
+index 27dad7d..8267013 100644
 --- a/node_modules/@deepseek-ai/dsh-settings/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-settings/lib/index.js
-@@ -510,6 +510,19 @@ var SettingsForms = class extends Service {
+@@ -512,6 +512,19 @@ var SettingsForms = class extends Service {
  			if (descriptor === void 0) throw new Error(`Plugin entry "${ns}" is no longer configurable`);
  			if (expected !== void 0 && descriptor.revision !== expected) throw new SettingsConflictError(ns, expected, descriptor.revision);
  			const next = cloneJsonShaped(change(projectForm(form, raw), projectForm(form, inherited), schema));

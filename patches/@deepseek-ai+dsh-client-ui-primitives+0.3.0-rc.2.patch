@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js b/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js
-index a0aef79..82976e2 100644
+index 8fc889b..9ab9adb 100644
 --- a/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js
 +++ b/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js
 @@ -463,10 +463,14 @@ l0,-`+(midHeight+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,

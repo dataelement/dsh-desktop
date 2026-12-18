@@ -202,7 +202,7 @@ describe('profile maintenance actions', () => {
 })
 
 describe('safe mode manager', () => {
-  it.each(['example-plugin', '@deepseek-ai/dsh-cua-bundle'])('disables and re-enables %s in the desktop profile, then exits', async plugin => {
+  it.each(['example-plugin'])('disables and re-enables %s in the desktop profile, then exits', async plugin => {
     const home = join(tmpdir(), `dsh-safe-manager-${Date.now()}`)
     temporary.push(home)
     await writeProfile(home, 'desktop', plugin)
@@ -240,6 +240,49 @@ describe('safe mode manager', () => {
     const desktopState = JSON.parse(await readFile(join(home, 'profiles', 'desktop', '.dsh-market', 'state.json'), 'utf8')) as { disabled?: unknown }
     expect(desktopState.disabled).toEqual([])
     await expect(readFile(join(home, 'profiles', 'web', '.dsh-market', 'state.json'), 'utf8')).rejects.toThrow()
+  })
+
+  it('turns off Computer Use in the normal profile and does not list it again', async () => {
+    const home = join(tmpdir(), `dsh-safe-cua-${Date.now()}`)
+    temporary.push(home)
+    const directory = join(home, 'profiles', 'desktop')
+    await mkdir(directory, { recursive: true })
+    const manifest = JSON.stringify({ dsh: { profile: { bundles: [] } } })
+    await writeFile(join(directory, 'package.json'), manifest)
+    await writeFile(join(directory, 'cordis.patch.yml'), [
+      '- id: ui-cua',
+      "  name: '@deepseek-ai/dsh-cua'",
+      '  config:',
+      '    enabled: true',
+      '    note: stay'
+    ].join('\n') + '\n')
+    const urls: string[] = []
+    await runSafeModeManager({
+      dshHome: home,
+      profile: DESKTOP_PROFILE,
+      locale: 'zh',
+      theme: 'light',
+      show: url => { urls.push(url) },
+      nextAction: async () => urls.length === 1
+        ? { action: 'apply', selection: { plugins: ['@deepseek-ai/dsh-cua'] } }
+        : { action: 'quit', selection: {} },
+      quit: () => {},
+      exitSafeMode: () => {},
+      isQuitting: () => false
+    })
+    const first = JSON.parse(new URL(urls[0] ?? '').searchParams.get('state') ?? '{}') as { pluginItems?: { displayName?: string }[] }
+    expect(first.pluginItems?.map(plugin => plugin.displayName)).toContain('自动电脑操作')
+    const second = new URL(urls[1] ?? '').searchParams.get('state') ?? ''
+    expect(second).not.toContain('自动电脑操作')
+    expect(await readFile(join(directory, 'cordis.patch.yml'), 'utf8')).toBe([
+      '- id: ui-cua',
+      "  name: '@deepseek-ai/dsh-cua'",
+      '  config:',
+      '    enabled: false',
+      '    note: stay'
+    ].join('\n') + '\n')
+    expect(await readFile(join(directory, 'package.json'), 'utf8')).toBe(manifest)
+    expect(await readFile(join(directory, 'package.json'), 'utf8')).not.toContain('@deepseek-ai/dsh-cua-bundle')
   })
 
   it('steps aside after the repair agent opens and stays when it fails', async () => {

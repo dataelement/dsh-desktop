@@ -11,8 +11,11 @@ Var dshRenameRetries
 Var dshDirectoryOccupants
 Var dshReleaseCode
 
-; Retry brief sharing/locking races before presenting the existing recovery dialog.
-; The caller resets the budget on each explicit user Retry.
+; Error 5 (access denied) and 32 (sharing violation) are often a scanner or
+; indexer holding the directory. The same rename succeeds a few seconds later,
+; which is what the Retry button was doing by hand. Wait about 12 seconds
+; before the dialog. An existing destination cannot become free by waiting.
+; The caller resets this budget on each explicit user Retry.
 !macro dshRenameWithRetry SOURCE DESTINATION
   StrCpy $dshRenameRetries 0
   !define DSH_RENAME_RETRY_LABEL dsh_rename_retry_${__LINE__}
@@ -23,10 +26,15 @@ Var dshReleaseCode
   System::Call 'kernel32::MoveFileW(w "${SOURCE}", w "${DESTINATION}") i .R3 ?e'
   Pop $R2
   ${If} $R3 == 0
-    ${If} $dshRenameRetries < 5
-      IntOp $dshRenameRetries $dshRenameRetries + 1
-      Sleep 400
-      Goto ${DSH_RENAME_RETRY_LABEL}
+    ${If} $R2 == 5
+    ${OrIf} $R2 == 32
+      ${IfNot} ${FileExists} "${DESTINATION}"
+      ${AndIf} $dshRenameRetries < 15
+        IntOp $dshRenameRetries $dshRenameRetries + 1
+        DetailPrint "Directory is busy (Windows error $R2). Retrying."
+        Sleep 800
+        Goto ${DSH_RENAME_RETRY_LABEL}
+      ${EndIf}
     ${EndIf}
     SetErrors
   ${Else}

@@ -36,6 +36,11 @@ describe('desktop update card visibility', () => {
     ).toBe(true)
   })
 
+  it('only separates progress from a version when one is present', () => {
+    expect(updateHeadline({ ...downloading, availableVersion: undefined }, 'zh').description).toBe('42%')
+    expect(updateHeadline(downloading, 'en').description).toBe('v1.1.0 · 42%')
+  })
+
   it('keeps a dismissed version hidden while its download phase changes', () => {
     expect(isUpdateDismissed(downloading, '1.1.0')).toBe(true)
     expect(isUpdateDismissed({ ...downloading, availableVersion: '1.2.0' }, '1.1.0')).toBe(
