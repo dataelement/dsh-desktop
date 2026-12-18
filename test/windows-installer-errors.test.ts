@@ -162,8 +162,19 @@ describe('Windows installation error dialogs', () => {
 
   it('bounds both automatic rename retries before the existing dialogs', async () => {
     const source = await readFile(resolve('build/installer-directories.nsh'), 'utf8')
-    expect(source).toContain('${If} $dshRenameRetries < 5')
-    expect(source).toContain('Sleep 400')
+    // Waiting only helps a busy source directory. Asserting the order keeps a
+    // later edit from waiting out an existing destination or any other error.
+    const rename = source.slice(source.indexOf('!macro dshRenameWithRetry'), source.indexOf('!macroend'))
+    const busy = rename.indexOf('$R2 == 5')
+    const destinationFree = rename.indexOf('${IfNot} ${FileExists} "${DESTINATION}"')
+    const wait = rename.indexOf('Sleep 800')
+    const giveUp = rename.indexOf('SetErrors')
+    expect(busy).toBeGreaterThan(-1)
+    expect(busy).toBeLessThan(destinationFree)
+    expect(destinationFree).toBeLessThan(wait)
+    expect(wait).toBeLessThan(giveUp)
+    expect(rename).toContain('$R2 == 32')
+    expect(rename).toContain('${AndIf} $dshRenameRetries < 15')
     expect(source).toContain('kernel32::MoveFileW')
     expect(source).toContain('?e')
     expect(source).not.toContain('GetLastError')
