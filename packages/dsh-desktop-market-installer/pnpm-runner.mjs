@@ -122,6 +122,179 @@ async function writeTextAtomically(path, value) {
   }
 }
 
+const VIRTUAL_STORE_SETTING = /^\s*virtual-store-dir\s*=.*(?:\r?\n|$)/mu
+
+/**
+ * The virtual store pnpm recorded in `node_modules/.modules.yaml`.
+ * pnpm writes that file as JSON. On Windows the value is absolute, because
+ * the junctions under `node_modules` are absolute and do not follow a move.
+ * @param {string} raw
+ * @returns {string | undefined}
+ */
+export function recordedVirtualStoreDir(raw) {
+  if (typeof raw !== 'string') return undefined
+  try {
+    const parsed = JSON.parse(raw)
+    if (isRecord(parsed) && typeof parsed.virtualStoreDir === 'string') {
+      const value = parsed.virtualStoreDir.trim()
+      if (value !== '') return value
+    }
+  } catch {
+    // A partial modules manifest is still readable field by field.
+  }
+  const quoted = /"virtualStoreDir"\s*:\s*"((?:\\.|[^"\\])*)"/u.exec(raw)
+  if (quoted !== null) {
+    try {
+      const value = JSON.parse(`"${quoted[1]}"`)
+      if (typeof value === 'string' && value.trim() !== '') return value.trim()
+    } catch {
+      // Fall through to an unquoted layout.
+    }
+  }
+  const bare = /^\s*virtualStoreDir\s*:\s*([^"\s][^,\n]*?)\s*,?\s*$/mu.exec(raw)
+  const value = bare?.[1]?.trim()
+  return value ? value : undefined
+}
+
+/** The virtual store an `.npmrc` pins, if it pins one. Quotes are not part of the path. */
+export function configuredVirtualStoreDir(npmrc) {
+  const match = /^\s*virtual-store-dir\s*=\s*(.+?)\s*$/mu.exec(npmrc)
+  const value = match?.[1]
+  if (!value) return undefined
+  if (
+    (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+    (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+  ) {
+    return value.slice(1, -1)
+  }
+  return value
+}
+
+function absoluteStorePath(value) {
+  return value.startsWith('/') || value.startsWith('\\') || /^[A-Za-z]:[\\/]/u.test(value)
+}
+
+function resolveStorePath(modulesDirectory, recorded) {
+  if (absoluteStorePath(recorded)) return recorded
+  const separator = modulesDirectory.includes('\\') ? '\\' : '/'
+  const base = modulesDirectory.replace(/[\\/]+$/u, '')
+  const child = recorded.replace(/^[\\/]+/u, '')
+  return `${base}${separator}${child}`
+}
+
+function sameStorePath(left, right) {
+  const normalize = (value) => {
+    const slashed = value.replaceAll('\\', '/').replace(/\/+$/u, '')
+    return /^[A-Za-z]:\//u.test(slashed) ? slashed.toLowerCase() : slashed
+  }
+  return normalize(left) === normalize(right)
+}
+
+function npmrcStoreValue(storePath) {
+  const portable = storePath.replaceAll('\\', '/')
+  return /[\s#;"']/u.test(portable) ? `"${portable.replaceAll('"', '\\"')}"` : portable
+}
+
+/**
+ * The virtual store pnpm must keep using, or undefined when the record already
+ * matches this profile's own `node_modules/.pnpm`.
+ *
+ * Copying `profiles/web` to `profiles/desktop` leaves Windows junctions and
+ * `virtualStoreDir` pointed at `web/node_modules/.pnpm`. The latest package
+ * still runs uninstall through pnpm, which then wants
+ * `desktop/node_modules/.pnpm` and refuses with
+ * `ERR_PNPM_UNEXPECTED_VIRTUAL_STORE`. The returned path is the one those
+ * junctions already use.
+ * @param {string | undefined} recorded
+ * @param {string} modulesDirectory - the profile's `node_modules`.
+ * @returns {string | undefined} an absolute path with forward slashes.
+ */
+export function virtualStoreDirPin(recorded, modulesDirectory) {
+  if (!recorded) return undefined
+  const recordedAbsolute = resolveStorePath(modulesDirectory, recorded)
+  const defaultStore = resolveStorePath(modulesDirectory, '.pnpm')
+  if (sameStorePath(recordedAbsolute, defaultStore)) return undefined
+  return recordedAbsolute.replaceAll('\\', '/')
+}
+
+/**
+ * Put the recorded virtual store on this pnpm invocation.
+ * pnpm reads `--config.virtual-store-dir` before it compares the store, so an
+ * `.npmrc` that another entrypoint has not loaded yet cannot leave uninstall
+ * on the default desktop path.
+ * @param {readonly string[]} args
+ * @param {string | undefined} virtualStoreDir
+ * @returns {string[]}
+ */
+export function pnpmArgumentsWithVirtualStore(args, virtualStoreDir) {
+  if (!virtualStoreDir) return [...args]
+  const flag = `--config.virtual-store-dir=${virtualStoreDir}`
+  if (args.includes(flag)) return [...args]
+  const commandAt = args.findIndex((arg, index) => index > 0 && !arg.startsWith('-'))
+  const insertAt = commandAt === -1 ? args.length : commandAt
+  return [...args.slice(0, insertAt), flag, ...args.slice(insertAt)]
+}
+
+/**
+ * An `.npmrc` that tells later pnpm runs to keep using the linked virtual store.
+ * A record that already matches the profile's own `.pnpm` drops a stale pin.
+ * @param {string} npmrc
+ * @param {string | undefined} recorded
+ * @param {string} modulesDirectory - the profile's `node_modules`.
+ * @returns {string | undefined} the text to write, or undefined when the file already agrees.
+ */
+export function virtualStoreDirConfig(npmrc, recorded, modulesDirectory) {
+  const pin = virtualStoreDirPin(recorded, modulesDirectory)
+  const configured = configuredVirtualStoreDir(npmrc)
+  if (pin === undefined ? configured === undefined : configured !== undefined && sameStorePath(configured, pin)) {
+    return undefined
+  }
+  const newline = npmrc.includes('\r\n') ? '\r\n' : '\n'
+  const body = npmrc.replace(VIRTUAL_STORE_SETTING, '')
+  if (pin === undefined) return body
+  const separator = body.length === 0 || body.endsWith('\n') ? '' : newline
+  return `${body}${separator}virtual-store-dir=${npmrcStoreValue(pin)}${newline}`
+}
+
+/**
+ * Remember the recorded virtual store and return the path this pnpm run must use.
+ * A profile that never installed anything has nothing to state.
+ * @returns {Promise<string | undefined>}
+ */
+async function alignVirtualStoreDir(profileDirectory, report) {
+  const modulesDirectory = join(profileDirectory, 'node_modules')
+  let raw
+  try {
+    raw = await readFile(join(modulesDirectory, '.modules.yaml'), 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      report(`could not read the recorded virtual store (${errorText(error)})`)
+    }
+    return undefined
+  }
+  const recorded = recordedVirtualStoreDir(raw)
+  const pin = virtualStoreDirPin(recorded, modulesDirectory)
+  const npmrcPath = join(profileDirectory, '.npmrc')
+  let npmrc = ''
+  try {
+    npmrc = await readFile(npmrcPath, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      report(`could not read .npmrc before pinning the virtual store (${errorText(error)})`)
+      return pin
+    }
+  }
+  const next = virtualStoreDirConfig(npmrc, recorded, modulesDirectory)
+  if (next === undefined) return pin
+  try {
+    await writeTextAtomically(npmrcPath, next)
+    report('pinned virtual-store-dir to the store node_modules is already linked from')
+  } catch (error) {
+    report(`could not pin virtual-store-dir (${errorText(error)})`)
+  }
+  return pin
+}
+
 function buildApprovalValues(workspaceYaml) {
   const values = new Map()
   for (const block of workspaceYaml.matchAll(ALLOW_BUILDS_BLOCK_PATTERN)) {
@@ -607,12 +780,26 @@ export async function runWithLockRecovery(executable, args, options = {}) {
   const profileDirectory = options.profileDirectory ?? process.cwd()
   const isolateProjection = options.isolateProjection ?? suspendGenerationProjectionForPnpm
   const report = options.report ?? ((message) => process.stderr.write(`${MARKER} ${message}\n`))
+  const virtualStoreDir = await alignVirtualStoreDir(profileDirectory, report)
   const isolation = await isolateProjection(profileDirectory)
   if (isolation.plugins.length > 0) {
     report(`excluded ${isolation.plugins.length} generation projection(s) from pnpm`)
   }
+  const pnpmOptions = virtualStoreDir === undefined ? options : {
+    ...options,
+    environment: {
+      ...(options.environment ?? process.env),
+      // pnpm 10.34 reads npm_config_*. pnpm_config_virtual_store_dir does not
+      // reach the virtual-store check in that version.
+      npm_config_virtual_store_dir: virtualStoreDir
+    }
+  }
   try {
-    return await runWithLockRecoveryUnisolated(executable, args, options)
+    return await runWithLockRecoveryUnisolated(
+      executable,
+      pnpmArgumentsWithVirtualStore(args, virtualStoreDir),
+      pnpmOptions
+    )
   } finally {
     await isolation.restore()
     if (isolation.plugins.length > 0) {

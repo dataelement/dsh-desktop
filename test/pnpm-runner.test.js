@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,12 +8,15 @@ import {
   MARKER,
   SIDELINE_MARKER,
   blockedTargets,
+  configuredVirtualStoreDir,
   gitPrepareApprovalKey,
   lockedRenameTarget,
   mergeApprovedGitPrepareKey,
+  recordedVirtualStoreDir,
   runWithLockRecovery,
   sidelinePath,
-  suspendGenerationProjectionForPnpm
+  suspendGenerationProjectionForPnpm,
+  virtualStoreDirConfig
 } from '../packages/dsh-desktop-market-installer/pnpm-runner.mjs'
 
 const WINDOWS_LOCK_FAILURE = [
@@ -88,6 +91,63 @@ describe('packaged pnpm runner', () => {
     expect(result.code).toBe(0)
     expect(isolateProjection).not.toHaveBeenCalled()
     expect(calls[0].options.env.DSH_DESKTOP_REGISTRY_VIEW).toMatch(/registry-view\.mjs$/u)
+  })
+
+  it('pins the virtual store a copied desktop profile is still linked from', async () => {
+    const webStore = 'C:\\Users\\47048\\AppData\\Roaming\\dsh-desktop\\harness\\profiles\\web\\node_modules\\.pnpm'
+    const modules = 'C:\\Users\\47048\\AppData\\Roaming\\dsh-desktop\\harness\\profiles\\desktop\\node_modules'
+    const recorded = JSON.stringify({
+      storeDir: 'C:\\Users\\47048\\AppData\\Roaming\\dsh-desktop\\harness\\profiles\\web\\.pnpm-store\\v10',
+      virtualStoreDir: webStore
+    }, null, 2)
+    expect(recordedVirtualStoreDir(recorded)).toBe(webStore)
+    expect(configuredVirtualStoreDir('store-dir=C:/keep\n')).toBeUndefined()
+
+    const pinned = virtualStoreDirConfig('store-dir=C:/keep\r\n', webStore, modules)
+    expect(pinned).toBe(
+      'store-dir=C:/keep\r\nvirtual-store-dir=C:/Users/47048/AppData/Roaming/dsh-desktop/harness/profiles/web/node_modules/.pnpm\r\n'
+    )
+    // The next uninstall must not rewrite a pin pnpm will already accept.
+    expect(virtualStoreDirConfig(pinned, webStore, modules)).toBeUndefined()
+    // A profile whose junctions already point at its own .pnpm keeps its config.
+    expect(virtualStoreDirConfig('side-effects-cache=false\n', '.pnpm', modules)).toBeUndefined()
+    expect(virtualStoreDirConfig(
+      'virtual-store-dir=C:/Users/47048/AppData/Roaming/dsh-desktop/harness/profiles/web/node_modules/.pnpm\n',
+      `${modules}\\.pnpm`,
+      modules
+    )).toBe('')
+  })
+
+  it('pins the recorded virtual store before pnpm can refuse the uninstall', async () => {
+    const profile = await mkdtemp(join(tmpdir(), 'dsh-pnpm-virtual-store-'))
+    const modules = join(profile, 'node_modules')
+    const webStore = 'C:\\Users\\47048\\AppData\\Roaming\\dsh-desktop\\harness\\profiles\\web\\node_modules\\.pnpm'
+    try {
+      await writeFile(join(profile, 'package.json'), '{}\n', 'utf8')
+      await writeFile(join(profile, '.npmrc'), 'store-dir=C:/keep\n', 'utf8')
+      await mkdir(modules, { recursive: true })
+      await writeFile(join(modules, '.modules.yaml'), JSON.stringify({ virtualStoreDir: webStore }), 'utf8')
+      const { spawnProcess, calls } = fakePnpm([{ code: 0, output: '' }])
+      const lines = []
+
+      const result = await runWithLockRecovery('/node', ['/pnpm.cjs', 'remove', 'dsh-market'], {
+        profileDirectory: profile,
+        spawnProcess,
+        report: (line) => lines.push(line)
+      })
+
+      expect(result.code).toBe(0)
+      expect(calls).toHaveLength(1)
+      const store = 'C:/Users/47048/AppData/Roaming/dsh-desktop/harness/profiles/web/node_modules/.pnpm'
+      expect(calls[0].args).toContain(`--config.virtual-store-dir=${store}`)
+      expect(calls[0].options.env.npm_config_virtual_store_dir).toBe(store)
+      expect(await readFile(join(profile, '.npmrc'), 'utf8')).toBe(
+        `store-dir=C:/keep\nvirtual-store-dir=${store}\n`
+      )
+      expect(lines.join('\n')).toContain('pinned virtual-store-dir')
+    } finally {
+      await rm(profile, { recursive: true, force: true })
+    }
   })
 
   it('extracts only a safe exact key from pnpm git prepare failures', () => {
