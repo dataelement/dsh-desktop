@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { electronNodeExecutable } from '../../src/main/shell/backend/electron-node-executable'
-import { DesktopHostFatalError, DesktopHostProcess, hostLaunchArguments, redactHostOutput } from '../../src/main/shell/backend/host-process'
+import { DesktopHostFatalError, DesktopHostProcess, hostLaunchArguments, hostStartupDeadline, redactHostOutput } from '../../src/main/shell/backend/host-process'
 import { packageManagerEnvironment } from '../../src/host/index'
 import { HIDE_CONSOLE_BOOTSTRAP_ENV } from 'dsh-desktop-market-installer/windows-hide-console'
 
@@ -160,6 +160,57 @@ describe('desktop host process', () => {
     expect(launched.bootstrap).toBe(bootstrap)
     expect(launched.execArgv.includes('--import')).toBe(process.platform === 'win32')
     await host.stop()
+  })
+
+  it('keeps a host that becomes ready inside the startup deadline', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'shell-host-'))
+    temporary.push(directory)
+    const host = new DesktopHostProcess({
+      node: electron,
+      entry: fixture,
+      runtimeDir: directory,
+      projectDir: directory,
+      dshHome: directory,
+      startupDeadlineMs: 1_500,
+      environment: { FIXTURE_READY_DELAY_MS: '400' }
+    })
+    const started = Date.now()
+    try {
+      await expect(host.start()).resolves.toEqual({ url: 'http://127.0.0.1:9/', injections: ['boot'] })
+      expect(Date.now() - started).toBeGreaterThanOrEqual(400)
+    } finally {
+      await host.stop()
+    }
+  })
+
+  it('stops a host that does not become ready within the startup deadline', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'shell-host-'))
+    temporary.push(directory)
+    const host = new DesktopHostProcess({
+      node: electron,
+      entry: fixture,
+      runtimeDir: directory,
+      projectDir: directory,
+      dshHome: directory,
+      startupDeadlineMs: 300,
+      environment: { FIXTURE_MODE: 'stall' }
+    })
+    const started = Date.now()
+    try {
+      await expect(host.start()).rejects.toThrow('dsh desktop host authentication/startup timed out')
+      const elapsed = Date.now() - started
+      expect(elapsed).toBeGreaterThanOrEqual(300)
+      expect(elapsed).toBeLessThan(2_000)
+    } finally {
+      await host.stop()
+    }
+  })
+
+  it('uses the three minute deadline when production omits an override', async () => {
+    expect(hostStartupDeadline(undefined)).toBe(180_000)
+    expect(hostStartupDeadline(300)).toBe(300)
+    const source = await readFile(join(import.meta.dirname, '../../src/main/shell/backend/host-process.ts'), 'utf8')
+    expect(source.includes('hostStartupDeadline(this.options.startupDeadlineMs)')).toBe(true)
   })
 
   it('rejects a fatal host message', async () => {
