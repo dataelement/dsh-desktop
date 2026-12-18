@@ -28,6 +28,8 @@ export const WINDOWS_SERIAL_SUITES = [
   'test/migration-failure-paths.test.ts',
   'test/legacy-preset-migration.test.ts',
   'test/pnpm-runner.test.js',
+  // Real pnpm pack and generation install. Keep it out of the parallel phase that hits EBUSY.
+  'test/script-approval-manager-integration.test.mjs',
   'test/local-path-links.test.ts',
   'test/office-engine-resolution.test.ts',
   'test/office-engine-asar.test.ts',
