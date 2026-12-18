@@ -215,6 +215,24 @@ describe('recommended market ordinary PluginManager client', () => {
     app.dispose()
   })
 
+  it('keeps the uninstalled management copy and shows the install card only after restart', async () => {
+    const installed = setup({ composed: true, bundles: [bundle()] })
+    await flush()
+    await installed.controller.uninstall()
+    const management = text(installed.mount('desktop-market-management').render())
+    expect(management).toContain('Plugin market uninstalled')
+    expect(management).toContain('Restart Harness to finish.')
+    expect(installed.slots.has('market')).toBe(false)
+    installed.dispose()
+
+    const restarted = setup()
+    await flush()
+    expect([...restarted.slots.keys()]).toEqual(['market'])
+    expect(text(restarted.mount('market').render())).toContain('Install plugin market')
+    expect(restarted.slots.has('desktop-market')).toBe(false)
+    restarted.dispose()
+  })
+
   it('uses ordinary removeBundle and retains its restart outcome without touching the desktop uninstall bridge', async () => {
     const uninstallMarket = vi.fn()
     const app = setup({ composed: true, bundles: [bundle()], desktop: { uninstallMarket } })
@@ -403,9 +421,17 @@ describe('recommended market ordinary PluginManager client', () => {
 
 function hostSetup({ market, preset = [], plugins = true } = {}) {
   let exported
+  let activeRender
+  let inventory = []
+  let releaseMarketService
+  let restoreMarketService
+  let controller
+  let enableError
+  let removeError
   const listeners = new Map()
   const entries = new Map()
   const mounted = new Map()
+  const changedListeners = []
   const notify = (name) => { for (const listener of listeners.get(name) || []) listener() }
   const slotKey = (options) => `${options.name}:${options.id || options.key}`
   const slots = {
@@ -422,11 +448,13 @@ function hostSetup({ market, preset = [], plugins = true } = {}) {
     },
     register(options, Component) {
       const name = options.name
-      const record = { options, component: Component, locale: options.locale }
+      const injected = typeof options.inject === 'function' ? options.inject() : undefined
+      if (injected?.controller) controller = injected.controller
+      const record = { options, component: Component, locale: options.locale, injected }
       const list = entries.get(name) || []
       list.push(record)
       entries.set(name, list)
-      mounted.set(slotKey(options), { options, Component })
+      mounted.set(slotKey(options), { options, Component, injected })
       const dispose = () => {
         entries.set(name, (entries.get(name) || []).filter((item) => item !== record))
         if (mounted.get(slotKey(options))?.Component === Component) mounted.delete(slotKey(options))
@@ -449,25 +477,85 @@ function hostSetup({ market, preset = [], plugins = true } = {}) {
         type,
         props: { ...props, children: children.length <= 1 ? children[0] : children }
       }),
+      useState: initial => {
+        if (!activeRender) return [initial, () => {}]
+        const current = activeRender
+        const index = current.index++
+        if (!(index in current.state)) current.state[index] = initial
+        return [current.state[index], value => {
+          current.state[index] = typeof value === 'function' ? value(current.state[index]) : value
+        }]
+      },
+      useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
       useRef: (initial) => ({ current: initial ?? null }),
       useEffect: () => {}
     })) } } }
   }
   vm.runInNewContext(code, sandbox)
   exported.apply({
-    remote: { pluginManager: { listBundles: async () => ok([]) }, $on: () => () => {} },
+    remote: {
+      pluginManager: {
+        listBundles: async () => ok(inventory),
+        setBundleEnabled: async () => {
+          if (enableError) throw new Error(enableError)
+          inventory = inventory.map((item) => item?.name === 'dshmarket' ? { ...item, enabled: true } : item)
+          return changed({ stage: 'enable', enabled: true })
+        },
+        removeBundle: async () => {
+          if (removeError) throw new Error(removeError)
+          inventory = []
+          return changed({ stage: 'remove', enabled: false })
+        }
+      },
+      $on: (name, callback) => {
+        if (name !== 'plugin-manager/changed') return () => {}
+        changedListeners.push(callback)
+        return () => {
+          const index = changedListeners.indexOf(callback)
+          if (index >= 0) changedListeners.splice(index, 1)
+        }
+      }
+    },
     on: () => () => {},
     effect: (effect) => effect(),
     locale: { register() {}, bind: () => (key) => key },
     slots,
     inject(services, callback) {
-      if (services.includes('market') && market) callback({ market })
+      if (!services.includes('market') || !market) return
+      restoreMarketService = () => callback({ market })
+      releaseMarketService = callback({ market })
     }
   })
   return {
     entries,
     mounted,
-    add(options) { return slots.register(options, () => null) }
+    controller: () => controller,
+    failEnable(message = 'enable failed') { enableError = message },
+    failRemove(message = 'remove failed') { removeError = message },
+    add(options) { return slots.register(options, () => null) },
+    async setInventory(next) {
+      inventory = next
+      for (const callback of [...changedListeners]) await callback()
+    },
+    releaseMarket() {
+      const release = releaseMarketService
+      releaseMarketService = undefined
+      if (typeof release === 'function') release()
+    },
+    restoreMarket() {
+      if (typeof restoreMarketService === 'function') releaseMarketService = restoreMarketService()
+    },
+    mount(key) {
+      const slot = mounted.get(key)
+      const current = { index: 0, state: [] }
+      return { render() {
+        activeRender = current
+        current.index = 0
+        const tree = slot.Component(slot.injected || {})
+        activeRender = undefined
+        return tree
+      } }
+    }
   }
 }
 
@@ -621,6 +709,123 @@ describe('composed market doors follow the live slots', () => {
     host.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
     expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(true)
     expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+  })
+
+  it('removes the old market doors when the installed package is disabled', async () => {
+    const host = hostSetup({
+      market: { render: () => ({ type: 'market' }) },
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(host.mounted.has('main:desktop-market')).toBe(true)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    await host.setInventory([bundle({ enabled: false, version: '1.66.21' })])
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+    host.releaseMarket()
+    host.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+    expect(host.mounted.has('plugins.tab:desktop-market-management')).toBe(true)
+    const tree = host.mount('plugins.tab:desktop-market-management').render()
+    expect(text(tree)).not.toContain('removed')
+    expect(button(tree, 'install')).toBeUndefined()
+    expect(button(tree, 'enable')).toBeDefined()
+    await host.setInventory([bundle({ enabled: true, version: '1.66.21' })])
+    host.add({ name: 'settings.section', id: 'market' })
+    host.restoreMarket()
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(host.mounted.has('main:desktop-market')).toBe(true)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+
+    const early = hostSetup({
+      market: { render: () => ({ type: 'market' }) },
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    early.releaseMarket()
+    early.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(early.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(early.mounted.has('main:desktop-market')).toBe(false)
+    expect(early.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(early.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+  })
+
+  it('keeps the old market doors closed when enabling a disabled package fails', async () => {
+    const host = hostSetup({
+      market: { render: () => ({ type: 'market' }) },
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    await host.setInventory([bundle({ enabled: false, version: '1.66.21' })])
+    host.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    host.failEnable()
+    const enabling = host.controller().install()
+    expect(host.controller().getSnapshot().status?.phase).toBe('installing')
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    await enabling
+    expect(host.controller().getSnapshot().status?.phase).toBe('error')
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+
+    const enabled = hostSetup({
+      market: { render: () => ({ type: 'market' }) }
+    })
+    await enabled.setInventory([bundle()])
+    let hidden = false
+    const unsubscribe = enabled.controller().subscribe(() => {
+      if (!enabled.mounted.has('sidebar.panellist:desktop-market')) hidden = true
+    })
+    enabled.failRemove()
+    await enabled.controller().uninstall()
+    unsubscribe()
+    expect(hidden).toBe(false)
+    expect(enabled.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(enabled.controller().getSnapshot().status?.phase).toBe('error')
+  })
+
+  it('removes the old market doors when the package is uninstalled or already absent', async () => {
+    const host = hostSetup({
+      market: { render: () => ({ type: 'market' }) },
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    await host.setInventory([bundle()])
+    await host.controller().uninstall()
+    expect(host.controller().getSnapshot().status?.phase).toBe('uninstalled')
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    await host.setInventory([])
+    expect(host.controller().getSnapshot().status?.phase).toBe('absent')
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('main:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
+    await host.setInventory([bundle()])
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    host.releaseMarket()
+    host.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(host.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(host.mounted.has('plugins.tab:desktop-market-management')).toBe(true)
+
+    const absent = hostSetup({
+      market: { render: () => ({ type: 'market' }) },
+      preset: [{ name: 'settings.section', id: 'market' }]
+    })
+    await absent.setInventory([])
+    absent.releaseMarket()
+    absent.entries.get('settings.section').find((entry) => entry.options.id === 'market').dispose()
+    expect(absent.mounted.has('sidebar.panellist:desktop-market')).toBe(false)
+    expect(absent.mounted.has('main:desktop-market')).toBe(false)
+    expect(absent.mounted.has('settings.section:desktop-market-catalog')).toBe(false)
+    expect(absent.mounted.has('settings.section:desktop-market-settings')).toBe(false)
   })
 
   it('leaves an older settings entry in place and does not invent a sidebar without render', () => {

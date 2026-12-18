@@ -274,7 +274,8 @@ window.__ModuleLoader__.load({
         publish({ status: { ...snapshot.status,
           phase: failure ? 'error' : operation === 'remove' ? 'uninstalled' : 'installed',
           application: failure ? undefined : value.restartRequired ? 'restart-required' : value.application,
-          enabled: operation === 'update' ? selected : !failure && operation !== 'remove',
+          // A rejected remove must keep the previous switch until inventory refresh.
+          enabled: failure || operation === 'update' ? selected : operation !== 'remove',
           installedVersion: value?.version || snapshot.status?.installedVersion } })
         await refresh()
         if (failure) publish({ error: failure })
@@ -792,8 +793,17 @@ window.__ModuleLoader__.load({
     // switches too; the add-plugin and detail rows stay registered when every
     // door is off, which is how a cold start tells that market from one that
     // has no switches. setSettingsVisible stays unused.
+    //
+    // Disable and uninstall both take down the Plugin market entry in this
+    // session. Drop the browsing doors when the market service leaves, and
+    // also when the inventory says the package is switched off, uninstalled,
+    // or absent after it was installed. A later list drops the removed package
+    // to absent instead of keeping the uninstalled phase. The plugins-tab
+    // management entry stays.
     function installComposedMarket(ctx, t, controller) {
       let market
+      let marketServiceLive = false
+      let marketServiceSeen = false
       let pluginsSeat = false
       let settingsSeat = false
       let sidebarSeat = false
@@ -802,6 +812,19 @@ window.__ModuleLoader__.load({
       let reconciling = false
       let again = false
       const held = { catalog: undefined, repair: undefined, install: undefined, sidebar: undefined }
+      let sawInstalledMarket = false
+      const noteInstalledMarket = () => {
+        if (controller.getSnapshot().status?.installed === true) sawInstalledMarket = true
+      }
+      // Switched off stays closed while enable is installing or has failed.
+      // A later inventory read reports the removed package as absent, not uninstalled.
+      const marketClosed = () => {
+        const status = controller.getSnapshot().status
+        if (status?.phase === 'uninstalled') return true
+        if (status?.installed === true && status.enabled === false) return true
+        return sawInstalledMarket && status?.phase === 'absent'
+      }
+      const browsingSuppressed = () => marketServiceSeen && (!marketServiceLive || marketClosed())
 
       const release = (key) => {
         const dispose = held[key]
@@ -860,6 +883,9 @@ window.__ModuleLoader__.load({
         }
         reconciling = true
         try {
+          noteInstalledMarket()
+          if (marketServiceSeen && !marketServiceLive) market = undefined
+          const suppressed = browsingSuppressed()
           const owns = (name, id) => slotEntries(ctx.slots, name).some((entry) => isMarketOwned(entry, id))
           const reported = typeof market?.settingsVisible === 'function' ? market.settingsVisible() : undefined
           if (reported === false || owns('plugins.tab', MARKET_SIDEBAR_ID) || owns('sidebar.panellist', MARKET_SIDEBAR_ID) || owns('plugins.add.actions', MARKET_ADD_ACTION_ID) || owns('plugins.detail.section', MARKET_DETAIL_SECTION_ID)) {
@@ -867,11 +893,11 @@ window.__ModuleLoader__.load({
           }
           const theirSettings = settingsSeat && owns('settings.section', MARKET_SETTINGS_ID)
           const theirSidebar = sidebarSeat && owns('sidebar.panellist', MARKET_SIDEBAR_ID)
-          const canRender = typeof market?.render === 'function'
+          const canRender = !suppressed && typeof market?.render === 'function'
           const settingsHidden = reported === false
           const showCatalog = settingsSeat && !theirSettings && canRender && !settingsHidden
-          const showRepair = settingsSeat && !theirSettings && !canRender && !settingsHidden
-          const showInstall = settingsSeat && !pluginsSeat && !showRepair && (theirSettings || showCatalog)
+          const showRepair = !suppressed && settingsSeat && !theirSettings && !canRender && !settingsHidden
+          const showInstall = !suppressed && settingsSeat && !pluginsSeat && !showRepair && (theirSettings || showCatalog)
           const showSidebar = sidebarSeat && mainSeat && !theirSidebar && canRender && !marketOwnsDoors
 
           if (showCatalog && !held.catalog) {
@@ -956,10 +982,18 @@ window.__ModuleLoader__.load({
       watch('main', () => { mainSeat = true })
       watch('plugins.add.actions', () => {})
       watch('plugins.detail.section', () => {})
+      if (typeof controller.subscribe === 'function') controller.subscribe(reconcile)
       if (typeof ctx.inject === 'function') {
         ctx.inject(['market'], (scoped) => {
           market = scoped?.market
+          marketServiceSeen = true
+          marketServiceLive = true
           reconcile()
+          return () => {
+            marketServiceLive = false
+            market = undefined
+            reconcile()
+          }
         })
       }
     }
