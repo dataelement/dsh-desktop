@@ -1,4 +1,5 @@
 import type { DesktopStorageAction, DesktopStorageManager } from '../profile/desktop-storage'
+import { REPAIR_SESSION_KEY } from './repair-session'
 
 export interface DesktopStorageIpcEvent {
   sender: unknown
@@ -31,7 +32,8 @@ export function attachDesktopStorage(
   ipc: DesktopStorageIpc,
   storage: DesktopStorageManager,
   owner: () => unknown
-): void {
+) {
+  let repairNavigations = 0
   ipc.removeAllListeners('dsh:storage-load-sync')
   ipc.on('dsh:storage-load-sync', event => {
     event.returnValue = event.sender === owner() ? storage.getAll() : {}
@@ -40,6 +42,20 @@ export function attachDesktopStorage(
   ipc.on('dsh:storage-sync', (event, action) => {
     if (event.sender !== owner()) return
     const parsed = readStorageAction(action)
-    if (parsed !== undefined) storage.applyAction(parsed)
+    if (parsed === undefined) return
+    if (repairNavigations > 0 && (parsed.type === 'clear' || parsed.key === REPAIR_SESSION_KEY)) return
+    storage.applyAction(parsed)
   })
+
+  return {
+    async duringRepairNavigation(navigate: () => Promise<void>): Promise<void> {
+      // The outgoing document can still persist its old selection as it reloads.
+      repairNavigations += 1
+      try {
+        await navigate()
+      } finally {
+        repairNavigations -= 1
+      }
+    }
+  }
 }
