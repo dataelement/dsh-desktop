@@ -582,6 +582,9 @@ describe('composed market doors follow the live slots', () => {
       type: 'market', props: { preferredSubsectionId: 'installed', surface: 'settings' }
     })
     expect(host.mounted.has('sidebar.panellist:desktop-market')).toBe(true)
+    const icon = host.mounted.get('sidebar.panellist:desktop-market').Component({ size: 16 })
+    expect(icon.props.children[0].props.children).toHaveLength(8)
+    expect(icon.props.children[1].props.transform).toBe('rotate(9 12.39 3.74)')
     expect(host.mounted.get('main:desktop-market').Component({}).props.children.props.surface).toBe('sidebar')
     expect(host.mounted.get('plugins.tab:desktop-market-management').options.label()).toBe('managementTab')
     expect(host.mounted.has('settings.section:desktop-market-settings')).toBe(false)
