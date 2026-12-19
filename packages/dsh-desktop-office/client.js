@@ -91,7 +91,7 @@ window.__ModuleLoader__.load({ id: 'dsh-desktop-office', factory: require => {
       this.bump(id); this.update(id, { mode: null, selectedTemplateId: null, engaged: false, busy: false, loading: false, error: '' })
       void this.load(id, true)
     }
-    reset() { this.libraryRequest?.abort(); this.libraryRequest = null; for (const request of this.requests.values()) request.abort(); this.requests.clear(); for (const key of this.states.keys()) { this.bump(key); this.update(key, { loaded: false, loading: false, busy: false }); void this.load(key === staged ? undefined : key, true) } }
+    reset() { this.libraryRequest?.abort(); this.libraryRequest = null; for (const request of this.requests.values()) request.abort(); this.requests.clear(); for (const key of this.states.keys()) { this.bump(key); this.update(key, { loaded: false, loading: false, busy: false, importing: false }); void this.load(key === staged ? undefined : key, true) } }
     dispose() { this.libraryRequest?.abort(); this.libraryRequest = null; for (const request of this.requests.values()) request.abort(); this.requests.clear(); this.listeners.clear() }
   }
   function useOffice(store, sessionId) {
