@@ -298,7 +298,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "saxes": "6.0.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@babel/parser": "^7.29.11",
