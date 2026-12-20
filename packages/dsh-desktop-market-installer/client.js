@@ -774,15 +774,32 @@ window.__ModuleLoader__.load({
       return entry?.options?.id === id || entry?.locale === MARKET_LOCALE
     }
 
+    // Old markets never register a sidebar row, so this door draws the mark
+    // from dsh-market assets/logo.svg. A newer market that owns the row keeps
+    // its own icon and this component stays unused.
     function DesktopMarketIcon(owner) {
       const size = owner?.size ?? 16
+      const block = { width: 3.3, height: 3.3, rx: 0.53 }
+      const cells = [
+        [1.96, 3.36], [5.71, 3.36],
+        [1.96, 7.11], [5.71, 7.11], [9.46, 7.11],
+        [1.96, 10.86], [5.71, 10.86], [9.46, 10.86]
+      ]
       return React.createElement(
         'svg',
-        { viewBox: '0 0 16 16', width: size, height: size, 'aria-hidden': 'true', focusable: 'false' },
-        React.createElement('rect', { x: 2, y: 2, width: 5, height: 5, rx: 1, fill: 'currentColor' }),
-        React.createElement('rect', { x: 9, y: 2, width: 5, height: 5, rx: 1, fill: 'currentColor' }),
-        React.createElement('rect', { x: 2, y: 9, width: 5, height: 5, rx: 1, fill: 'currentColor' }),
-        React.createElement('rect', { x: 9, y: 9, width: 5, height: 5, rx: 1, fill: 'currentColor', opacity: 0.35 })
+        { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', 'aria-hidden': 'true', focusable: 'false' },
+        React.createElement(
+          'g',
+          { fill: 'currentColor' },
+          cells.map(([x, y]) => React.createElement('rect', { key: `${x},${y}`, x, y, ...block }))
+        ),
+        React.createElement('rect', {
+          x: 10.74,
+          y: 2.09,
+          ...block,
+          fill: 'currentColor',
+          transform: 'rotate(9 12.39 3.74)'
+        })
       )
     }
 
