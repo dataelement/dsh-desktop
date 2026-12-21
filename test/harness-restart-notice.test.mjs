@@ -190,4 +190,67 @@ describe('global Harness restart notice', () => {
       globalThis.window = previous.window; globalThis.document = previous.document; globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
     }
   })
+
+  it('dismisses the restart notice page-locally, keeps it hidden for the same reasons, reopens on new reasons and blocks closing while restarting', async () => {
+    const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+    const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+    globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    let resolveRestart
+    const restartHarness = vi.fn(() => new Promise(resolve => { resolveRestart = resolve }))
+    let Notice
+    vm.runInNewContext(source, { document: dom.window.document, dshDesktop: { restartHarness }, window: { localStorage: { getItem: () => null }, __ModuleLoader__: { load({ factory }) {
+      Notice = factory(name => name === 'react' ? React : name === 'react-dom' ? ReactDOM : name === '@deepseek-ai/cordis' ? { Service: { tracker: Symbol() } } : {}).RestartNotice
+    } } } })
+    let snapshot = { restartNeeded: true, restartReasons: ['@team/plugin', 'market'] }
+    const listeners = new Set()
+    const publish = next => {
+      snapshot = next
+      for (const listener of listeners) listener()
+    }
+    const service = {
+      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
+      getSnapshot: () => snapshot,
+      refreshRestartStatus: vi.fn(async () => {}),
+      load: vi.fn(async () => {}),
+      reloadPage: vi.fn(),
+      run: promise => void promise,
+      dismissError: () => publish({ ...snapshot, errorDismissed: true })
+    }
+    const copy = { close: '关闭', title: '有更改需重启 Harness 后生效', description: '会话记录和数据将保留', restart: '重启 Harness', restarting: '正在重启…', details: '查看详情', hide: '收起详情', market: '插件市场安装变更', workbenches: '工作台安装变更', interrupted: '重启将中断正在执行的任务。', failed: '无法重启 Harness，请重试。', unavailable: '请从菜单 Harness → 重启 Harness。' }
+    const root = createRoot(dom.window.document.getElementById('root'))
+    try {
+      await React.act(async () => root.render(React.createElement(Notice, { service, t: key => copy[key] })))
+      const doc = dom.window.document
+      const notice = doc.querySelector('.dshRestartNotice')
+      expect(notice).not.toBeNull()
+      // The glyph needs horizontal room so it never overlaps the body text.
+      expect(dom.window.getComputedStyle(notice).paddingRight).toBe('44px')
+      const close = notice.querySelector('.dshRestartClose')
+      expect(close.getAttribute('aria-label')).toBe(copy.close)
+      expect(close.textContent).toBe('×')
+      expect(dom.window.getComputedStyle(close).position).toBe('absolute')
+      expect(dom.window.getComputedStyle(close).top).toBe('8px')
+      expect(dom.window.getComputedStyle(close).right).toBe('8px')
+      // Dismiss is page-local: the host keeps reporting the same pending restart.
+      await React.act(async () => close.click())
+      expect(doc.querySelector('.dshRestartNotice')).toBeNull()
+      await React.act(async () => publish({ restartNeeded: true, restartReasons: ['market', '@team/plugin'] }))
+      expect(doc.querySelector('.dshRestartNotice')).toBeNull() // Reorder is the same key; stays hidden.
+      // A genuinely new reason is a new key and must surface again.
+      await React.act(async () => publish({ restartNeeded: true, restartReasons: ['@team/plugin', 'market', 'workbenches'] }))
+      expect(doc.querySelector('.dshRestartNotice')).not.toBeNull()
+      // Closing is blocked while a restart is in flight.
+      const action = doc.querySelector('.dshRestartPrimary')
+      await React.act(async () => { action.click() })
+      expect(restartHarness).toHaveBeenCalledTimes(1)
+      expect(doc.querySelector('.dshRestartClose').disabled).toBe(true)
+      await React.act(async () => resolveRestart({ ok: true }))
+      expect(doc.querySelector('.dshRestartClose').disabled).toBe(false)
+      await React.act(async () => root.unmount())
+      expect(listeners.size).toBe(0)
+    } finally {
+      dom.window.close()
+      globalThis.window = previous.window; globalThis.document = previous.document; globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    }
+  })
 })
