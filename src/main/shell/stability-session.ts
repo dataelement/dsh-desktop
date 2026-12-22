@@ -65,14 +65,20 @@ interface CloseTarget {
   hide(): void
 }
 
-/** macOS and Windows keep the process alive when the user closes the window without quitting. */
+/** macOS and Windows keep the process alive when the user closes the window without quitting; Linux does so while a tray icon exists. */
 export function attachBackgroundClose(
   window: CloseTarget,
-  options: { platform: NodeJS.Platform; quitting: () => boolean; onClose?: () => void; onHidden?: () => void }
+  options: {
+    platform: NodeJS.Platform
+    quitting: () => boolean
+    hasTrayIcon?: () => boolean
+    onClose?: () => void
+    onHidden?: () => void
+  }
 ): void {
   window.on('close', event => {
     options.onClose?.()
-    if (!shouldKeepRunningInBackground(options.platform, options.quitting())) return
+    if (!shouldKeepRunningInBackground(options.platform, options.quitting(), options.hasTrayIcon?.() ?? true)) return
     event.preventDefault()
     window.hide()
     options.onHidden?.()
