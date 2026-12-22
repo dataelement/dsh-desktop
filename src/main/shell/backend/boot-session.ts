@@ -54,14 +54,23 @@ export class DesktopBootSession {
     this.attempt = attempt
   }
 
-  async readBoot(): Promise<DesktopBootPayload> {
+  async readBoot(): Promise<DesktopBootPayload | { retryRefresh: true }> {
     await this.attempt
     const ready = this.published
     if (ready === undefined) throw new Error('Desktop Host is unavailable')
     // Repair navigation and reload must see settings changed since Host startup.
     const refresh = this.initialDocument ? undefined : ready.refreshInjections
     this.initialDocument = false
-    const injections = refresh ? await refresh() : ready.injections
+    let injections = ready.injections
+    if (refresh) {
+      try {
+        injections = await refresh()
+      } catch (error) {
+        if (ready !== this.published) throw new Error('Desktop Host is unavailable')
+        console.warn('desktop: boot refresh failed', error)
+        return { retryRefresh: true }
+      }
+    }
     if (ready !== this.published) throw new Error('Desktop Host is unavailable')
     return {
       injections,

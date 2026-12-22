@@ -24,7 +24,7 @@ it('mounts the real custom-scheme client with main-only credentials across resta
     const evidence = result.stdout + '\n' + result.stderr
     expect(result.error, evidence).toBeUndefined()
     expect(result.status, evidence).toBe(0)
-    for (const phase of ['normal', 'restart', 'safe', 'stale-generation-rejected', 'credential-rotation']) {
+    for (const phase of ['normal', 'refresh-retry', 'restart', 'safe', 'stale-generation-rejected', 'credential-rotation']) {
       expect(result.stdout, evidence).toContain('PASS ' + phase)
     }
     console.log(result.stdout.trim())

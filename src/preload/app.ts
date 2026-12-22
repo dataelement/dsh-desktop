@@ -13,6 +13,7 @@ import { createSidebarBrowserBridge } from './sidebar-browser'
 import { usesDesktopCaption } from '../shared/desktop-menu'
 import { markDesktopPlatform } from './desktop-platform'
 import { mountMacosPreviewChrome } from './macos-window-chrome'
+import { readDesktopBoot } from './boot-retry'
 import { mountWindowTheme } from './window-theme'
 import { mountDesktopUpdateUi } from './desktop-update-ui'
 import { markWindowsTitlebar, mountWindowsTitlebarLayout } from './windows-titlebar'
@@ -72,7 +73,7 @@ if (appDocument) {
   else document.addEventListener('DOMContentLoaded', mountUpdateUi, { once: true })
   mountSafeModeFrame()
   contextBridge.exposeInMainWorld('dshDesktopBoot', {
-    ready: () => ipcRenderer.invoke(DESKTOP_IPC.boot) as Promise<unknown>,
+    ready: () => readDesktopBoot(ipcRenderer),
     failed: (message: string) => ipcRenderer.invoke(DESKTOP_IPC.bootFailed, message) as Promise<void>
   })
   contextBridge.exposeInMainWorld('__DSH_HOST_PATHS__', {

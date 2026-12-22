@@ -30,7 +30,7 @@ describe('desktop boot session', () => {
       }
     })
     await session.readBoot()
-    await expect(session.readBoot()).rejects.toThrow('refresh failed')
+    await expect(session.readBoot()).resolves.toEqual({ retryRefresh: true })
     fail = false
     await expect(session.readBoot()).rejects.toThrow('Desktop Host is unavailable')
     await expect(session.readBoot()).resolves.toMatchObject({ injections: ['light'] })

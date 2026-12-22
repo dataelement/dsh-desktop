@@ -53,7 +53,12 @@ if (process.env.FIXTURE_MODE === 'invalid') {
     if (Number.isSafeInteger(delay) && delay > 0) setTimeout(publishReady, delay)
     else publishReady()
   })
+  let refreshCount = 0
   process.on('message', message => {
+    if (process.env.FIXTURE_MODE === 'refresh-errors' && message?.type === 'boot-injections') {
+      if (++refreshCount === 1) return
+      process.send?.({ type: 'boot-injections', requestId: message.requestId, error: 'Desktop boot injections unavailable' })
+    }
     if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') {
       if (process.env.FIXTURE_MODE === 'inherited-pipes') {
         // Outlive the Host while holding its stdout/stderr open, like a plugin proxy.
