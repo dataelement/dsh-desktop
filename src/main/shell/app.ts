@@ -809,7 +809,7 @@ async function main(): Promise<void> {
   const runtimeDir = app.getAppPath()
   const hostEntry = fileURLToPath(new URL('./host.js', import.meta.url))
   const frontend = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist')
-  attachDesktopStorage(ipcMain, desktopStorage, () => mainWindow?.webContents)
+  const storageBridge = attachDesktopStorage(ipcMain, desktopStorage, () => mainWindow?.webContents)
   const bootSession = new DesktopBootSession()
   bootSession.suspend()
   function hostUrl(): string | undefined {
@@ -1278,7 +1278,8 @@ async function main(): Promise<void> {
     }
     const previous = safeMode ? undefined : await repairSessions.load('normal')
     const session = await repairAgent.initSession({ fresh })
-    if (!session.ok || session.sessionId === undefined) {
+    const sessionId = session.sessionId
+    if (!session.ok || sessionId === undefined) {
       const detail = (session.error ?? '').split('\n').map(line => line.trim()).filter(line => line.length > 0).slice(0, 2).join(' ').slice(0, 240)
       return {
         ok: false,
@@ -1286,19 +1287,21 @@ async function main(): Promise<void> {
       }
     }
     try {
-      applyRepairNavigation({
-        storage: desktopStorage,
-        drafts: repairDrafts,
-        sessionId: session.sessionId,
-        prompt,
-        rememberReturn: !safeMode,
-        ...(previous?.sessionId === undefined ? {} : { previousSessionId: previous.sessionId })
+      await storageBridge.duringRepairNavigation(async () => {
+        applyRepairNavigation({
+          storage: desktopStorage,
+          drafts: repairDrafts,
+          sessionId,
+          prompt,
+          rememberReturn: !safeMode,
+          ...(previous?.sessionId === undefined ? {} : { previousSessionId: previous.sessionId })
+        })
+        if (!window.isDestroyed()) await loadDesktopPage(window, window.webContents.getURL())
       })
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       return { ok: false, error: detail.slice(0, 240) }
     }
-    if (!window.isDestroyed()) await loadDesktopPage(window, window.webContents.getURL())
     return { ok: true }
   }
   ipcMain.handle(DESKTOP_IPC.repairOpen, event => {

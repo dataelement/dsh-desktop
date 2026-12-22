@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DesktopStorageManager } from '../../src/main/profile/desktop-storage'
 import { attachDesktopStorage, readStorageAction, type DesktopStorageIpc, type DesktopStorageIpcEvent } from '../../src/main/shell/desktop-storage-bridge'
+import { REPAIR_NAVIGATION_KEY, REPAIR_SESSION_KEY } from '../../src/main/shell/repair-session'
 
 const temporary: string[] = []
 
@@ -55,6 +56,40 @@ describe('desktop storage bridge', () => {
     expect(storage.getItem('dsh.sessions.current')).toBe('{"sessionId":"saved"}')
     ipc.emit('dsh:storage-sync', owned, { type: 'set', key: 'dsh.sessions.current' })
     expect(storage.getItem('dsh.sessions.current')).toBe('{"sessionId":"saved"}')
+  })
+
+  it('preserves the repair selection until the outgoing document has been replaced', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'shell-storage-'))
+    temporary.push(directory)
+    const storage = new DesktopStorageManager(directory)
+    const owner = { id: 'window' }
+    const ipc = fakeIpc()
+    const bridge = attachDesktopStorage(ipc, storage, () => owner)
+    const owned: DesktopStorageIpcEvent = { sender: owner }
+    const repair = '{"sessionId":"repair"}'
+    const previous = '{"sessionId":"previous"}'
+    const writePrevious = () => ipc.emit('dsh:storage-sync', owned, { type: 'set', key: REPAIR_SESSION_KEY, val: previous })
+    writePrevious()
+
+    await bridge.duringRepairNavigation(async () => {
+      storage.setItem(REPAIR_SESSION_KEY, repair)
+      storage.setItem(REPAIR_NAVIGATION_KEY, repair)
+      await Promise.resolve()
+      writePrevious()
+      ipc.emit('dsh:storage-sync', owned, { type: 'remove', key: REPAIR_SESSION_KEY })
+      ipc.emit('dsh:storage-sync', owned, { type: 'clear' })
+      ipc.emit('dsh:storage-sync', owned, { type: 'set', key: 'theme', val: 'dark' })
+      ipc.emit('dsh:storage-load-sync', owned)
+      expect(owned.returnValue).toEqual({
+        [REPAIR_SESSION_KEY]: repair,
+        [REPAIR_NAVIGATION_KEY]: repair,
+        theme: 'dark'
+      })
+    })
+
+    writePrevious()
+    expect(storage.getItem(REPAIR_SESSION_KEY)).toBe(previous)
+    await storage.flush()
   })
 
   it('wires the new shell preload to the copied profile storage', async () => {
