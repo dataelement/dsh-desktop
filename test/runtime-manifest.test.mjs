@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const require = createRequire(import.meta.url)
 const asar = require('@electron/asar')
 const { createRuntimeManifest, writeRuntimeManifest, verifyRuntimeManifest, parseManifest, runtimePath } = require('../scripts/release/runtime-manifest.cjs')
-const { runtimeRequirements } = require('../scripts/release/runtime-requirements.cjs')
+const { runtimeRequirements, forbiddenFiles } = require('../scripts/release/runtime-requirements.cjs')
 const { buildPackageGraph, verifyPackageGraph } = require('../scripts/release/runtime-package-graph.cjs')
 const { finalRuntimeManifest } = require('../scripts/release/final-runtime-manifest.cjs')
 let root, source, resources, archive
@@ -124,16 +124,60 @@ it('rejects missing locked production versions independently of installed paths'
   const entries = { 'app.asar/node_modules/token': { name: 'token', version: '1.0.0' } }
   expect(() => verifyPackageGraph([], buildPackageGraph(entries, entries))).toThrow('Missing locked production package identity: token@1.0.0')
 })
-it('projects local file-package private dependencies from their physical lock location', async () => {
+it('does not ship or require a private PPT compiler', async () => {
   const requirements = runtimeRequirements(process.cwd(), target.platform, target.arch)
-  expect(requirements.requiredPackagePaths['app.asar/node_modules/dsh-ppt/node_modules/typescript']).toBe('6.0.3')
-  expect(requirements.packageGraph.profiles['dsh-ppt@0.1.1-rc.2'][0]).toContainEqual({ request: 'typescript', name: 'typescript', version: '6.0.3' })
+  expect(requirements.requiredPackagePaths['app.asar/node_modules/dsh-ppt/node_modules/typescript']).toBeUndefined()
+  expect(requirements.packageGraph.profiles['dsh-ppt@0.1.1-rc.2'].flat().some(edge => edge.request === 'typescript')).toBe(false)
+  expect(requirements.packageGraph.required).not.toContain('typescript@6.0.3')
   const rootMetadata = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8'))
   const projection = rootMetadata.build.files.find(file => typeof file === 'object' && file.to === 'node_modules/dsh-ppt/node_modules/typescript')
-  expect(projection).toEqual({ from: 'packages/ppt-runtime/core/node_modules/typescript', to: 'node_modules/dsh-ppt/node_modules/typescript', filter: ['**/*'] })
-  const privateMetadata = JSON.parse(await readFile(join(process.cwd(), projection.from, 'package.json'), 'utf8'))
-  expect(privateMetadata.version).toBe(requirements.requiredPackagePaths['app.asar/node_modules/dsh-ppt/node_modules/typescript'])
+  expect(projection).toBeUndefined()
   expect(rootMetadata.build.files).toContain('!node_modules/typescript/**')
+})
+it('projects a local private dependency and rejects a different locked version', async () => {
+  const lock = require('../package-lock.json')
+  const fixture = structuredClone(lock)
+  fixture.packages['node_modules/local'] = { link: true, resolved: 'packages/local' }
+  fixture.packages['packages/local/node_modules/token'] = { version: '2.0.0' }
+  fixture.packages['node_modules/token'] = { version: '1.0.0', dev: true }
+  await put(join(root, 'package-lock.json'), JSON.stringify(fixture))
+  await put(join(root, 'packages/local/package.json'), JSON.stringify({ name: 'local', version: '1', dependencies: { token: '2' } }))
+  for (const name of ['package.json', 'scripts/office-runtime/lock.json', ...Object.values(lock.packages).filter(pkg => pkg.link).map(pkg => pkg.resolved + '/package.json')]) {
+    await put(join(root, name), await readFile(name))
+  }
+  await mkdir(join(root, 'node_modules/pnpm/dist/node_modules'), { recursive: true })
+  const { requiredPackagePaths, packageGraph } = runtimeRequirements(root, 'linux', 'x64')
+  const parent = 'app.asar/node_modules/local'
+  expect(requiredPackagePaths[parent + '/node_modules/token']).toBe('2.0.0')
+  expect(packageGraph.profiles['local@1'][0]).toContainEqual({ request: 'token', name: 'token', version: '2.0.0' })
+  const installed = [{ path: parent, name: 'local', version: '1' }, { path: parent + '/node_modules/token', name: 'token', version: '1.0.0' }]
+  expect(() => verifyPackageGraph(installed, { profiles: packageGraph.profiles, required: ['local@1'] })).toThrow('expected token@2.0.0')
+})
+it.each([
+  ['source-map', 'node_modules/plugin/foo.js.map', false],
+  ['source-map', 'extra/style.css.map', true],
+  ['ppt-private-compiler', 'node_modules/dsh-ppt/node_modules/typescript/lib/tsc.js', false],
+  ['mac-wasm', 'node_modules/plugin/node_modules/@deepseek-ai/libreoffice-kit-wasm/prebuilds.json', false],
+  ['raw-wasm', 'extra/dsoffice.wasm', true]
+])('blocks %s before writing the descriptor: %s', async (rule, file, external) => {
+  await put(join(external ? resources : source, file), 'leak')
+  await pack()
+  for (const stage of ['assembled', 'signed']) {
+    expect(() => createRuntimeManifest(resources, { ...policy, forbiddenFiles: forbiddenFiles('darwin') }, { ...target, stage }))
+      .toThrow(` [${rule}]: ${external ? '' : 'app.asar/'}${file} (4 bytes)`)
+  }
+})
+it('retains unrelated map data but rejects unpacked debug maps', async () => {
+  const gated = { ...policy, forbiddenFiles: forbiddenFiles(target.platform) }
+  await put(join(resources, 'world.map'), 'geography')
+  createRuntimeManifest(resources, gated, target)
+  await put(join(resources, 'bundle.map'), JSON.stringify({ version: 3, sources: [], mappings: '' }))
+  expect(() => createRuntimeManifest(resources, gated, target)).toThrow('source-map]: bundle.map')
+  await unlink(join(resources, 'bundle.map'))
+  await put(join(source, 'plugin.mjs.map'), 'leak')
+  asar.uncache(archive)
+  await closedArchive(source, archive, { unpack: '**/{helper,*.map}' })
+  expect(() => createRuntimeManifest(resources, gated, target)).toThrow('source-map')
 })
 it('rejects mixed package versions before generating a baseline', async () => {
   await put(join(source, 'node_modules/plugin/package.json'), JSON.stringify({ name: 'plugin', version: '2.0.0' })); await pack()
@@ -178,6 +222,10 @@ it.each(['../outside', '/absolute', 'C:/windows', 'a\\b', 'a//b', './entry', 'a/
 })
 it.each([...(process.platform === 'darwin' ? [['darwin', 'arm64'], ['darwin', 'x64']] : []), ['linux', 'x64'], ['win32', 'x64']])('constructs an explicit locked native policy for %s-%s', (platform, arch) => {
   const requirements = runtimeRequirements(process.cwd(), platform, arch)
+  const wasm = '@deepseek-ai/libreoffice-kit-wasm'
+  expect(requirements.requiredPackages[wasm]).toBe(platform === 'darwin' ? undefined : '0.2.4')
+  expect(requirements.requiredPackagePaths['app.asar/node_modules/' + wasm]).toBe(requirements.requiredPackages[wasm])
+  expect(requirements.packageGraph.required.includes(wasm + '@0.2.4')).toBe(platform !== 'darwin')
   expect(requirements.files.some(file => file.unpacked)).toBe(true)
   expect(requirements.files.some(file => file.path.endsWith('/koffi.node'))).toBe(true)
   if (platform === 'linux') {
@@ -196,6 +244,27 @@ it.each([...(process.platform === 'darwin' ? [['darwin', 'arm64'], ['darwin', 'x
         unpacked: true, executable: name.endsWith('.exe')
       })
     }
+  }
+})
+it.each(['win32', 'linux'])('blocks missing assembled WASM payloads on %s', async platform => {
+  const product = runtimeRequirements(process.cwd(), platform, 'x64')
+  const files = product.files.filter(file => file.path.includes('office-wasm') || file.path.includes('libreoffice-kit-wasm/'))
+  const requirements = { ...policy, files, forbiddenFiles: product.forbiddenFiles }
+  const options = { platform, arch: 'x64' }
+  const location = file => file.path.startsWith('app.asar/') ? join(source, file.path.slice(9)) : join(resources, file.path)
+  for (const file of files) await put(location(file), 'fixture')
+  const rebuild = async () => {
+    asar.uncache(archive)
+    await rm(join(resources, 'app.asar.unpacked'), { recursive: true, force: true })
+    await closedArchive(source, archive, { unpackDir: 'node_modules' })
+  }
+  await rebuild()
+  createRuntimeManifest(resources, requirements, options)
+  for (const file of files) {
+    await unlink(location(file))
+    await rebuild()
+    expect(() => writeRuntimeManifest(resources, requirements, options)).toThrow(`Missing required runtime file: ${file.path}`)
+    await put(location(file), 'fixture')
   }
 })
 it('validates schema, duplicates, hashes and targets before comparing bytes', () => {

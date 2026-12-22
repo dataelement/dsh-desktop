@@ -25,7 +25,7 @@
   "scripts": {
     "postinstall": "patch-package && node scripts/release/install-brand-assets.mjs && install-electron --no",
     "dev": "npm run office:prepare && npm run ppt:build && electron-vite dev",
-    "build": "npm run office:prepare && npm run ppt:build && electron-vite build",
+    "build": "node scripts/release/verify-office-wasm-input.cjs && npm run office:prepare && npm run ppt:build && electron-vite build",
     "cua:windows:verify": "node scripts/cua-windows/verify-official-payload.mjs",
     "icons:generate": "node scripts/release/generate-app-icons.mjs",
     "loader:generate": "node scripts/release/generate-loader-gifs.mjs",
@@ -280,7 +280,6 @@
     "@deepseek-ai/dsh-workflow-ptc": "0.3.0-rc.2",
     "@deepseek-ai/dsh-working-directory-context": "0.3.0-rc.2",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.2",
-    "@deepseek-ai/libreoffice-kit-wasm": "0.2.4",
     "@deepseek-ai/schemastery": "3.20.0",
     "dsh-desktop-client-ui": "file:packages/dsh-desktop-client-ui",
     "dsh-desktop-hmr-fallback": "file:packages/dsh-desktop-hmr-fallback",
@@ -299,6 +298,9 @@
     "react-dom": "19.3.1",
     "saxes": "6.0.0",
     "ws": "^8.21.3"
+  },
+  "optionalDependencies": {
+    "@deepseek-ai/libreoffice-kit-wasm": "0.2.4"
   },
   "devDependencies": {
     "@babel/parser": "^7.29.11",
@@ -368,6 +370,7 @@
     "files": [
       "out/**/*",
       "node_modules/**/*",
+      "!node_modules/**/*.{js,mjs,cjs,ts,mts,cts,css}.map",
       "!node_modules/dsh-ppt-composer{,/**}",
       "!node_modules/dsh-ppt{,/**}",
       "!node_modules/dsh-desktop-office/sources{,/**}",
@@ -376,21 +379,16 @@
         "from": ".build/ppt-runtime/packages/dsh-ppt-composer",
         "to": "node_modules/dsh-ppt-composer",
         "filter": [
-          "**/*"
+          "**/*",
+          "!**/*.{js,mjs,cjs,ts,mts,cts,css}.map"
         ]
       },
       {
         "from": ".build/ppt-runtime/packages/dsh-ppt",
         "to": "node_modules/dsh-ppt",
         "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "packages/ppt-runtime/core/node_modules/typescript",
-        "to": "node_modules/dsh-ppt/node_modules/typescript",
-        "filter": [
-          "**/*"
+          "**/*",
+          "!**/*.{js,mjs,cjs,ts,mts,cts,css}.map"
         ]
       },
       "package.json",
@@ -509,6 +507,14 @@
     "detectUpdateChannel": false,
     "artifactName": "dsh-desktop-${os}-${arch}.${ext}",
     "mac": {
+      "files": [
+        {
+          "filter": [
+            "node_modules/@deepseek-ai/libreoffice-kit-wasm/package.json",
+            "!node_modules/**/@deepseek-ai/libreoffice-kit-wasm{,/**}"
+          ]
+        }
+      ],
       "notarize": false,
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
@@ -569,7 +575,7 @@
         {
           "filter": [
             "build/office-wasm-cache.cjs",
-            "!node_modules/@deepseek-ai/libreoffice-kit-wasm/assets/dsoffice.*"
+            "!node_modules/**/@deepseek-ai/libreoffice-kit-wasm/assets/dsoffice.*"
           ]
         }
       ],
@@ -600,7 +606,7 @@
       "createStartMenuShortcut": true,
       "runAfterFinish": true
     },
-    "beforePack": "scripts/release/prepare-dmg-background.cjs",
+    "beforePack": "scripts/release/before-pack.cjs",
     "afterPack": "scripts/release/after-pack.cjs",
     "afterSign": "scripts/release/notarize-macos.mjs"
   }

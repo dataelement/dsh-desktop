@@ -25,6 +25,19 @@ function fileRecord(name, body, executable, storage) {
   return { path: name, size: body.length, sha256: createHash('sha256').update(body).digest('hex'), executable, storage }
 }
 
+// A .map can also contain application data. Recognise v3 maps with arbitrary
+// names (including indexed maps) without treating every .map as debug output.
+function isSourceMap(body) {
+  let value
+  try {
+    value = JSON.parse(body.toString('utf8').replace(/^\uFEFF/u, ''))
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
+  }
+  return value?.version === 3 && (typeof value.mappings === 'string' || Array.isArray(value.sections))
+}
+
 function physicalFileRecord(name, physical, platform) {
   const stat = fs.lstatSync(physical)
   const hash = createHash('sha256')
@@ -47,6 +60,7 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
   if (!fs.lstatSync(archive).isFile()) throw new Error('Runtime app.asar is not a regular file')
   asar.uncache(archive)
   const files = []
+  const sourceMaps = new Set()
   const bodies = new Map()
   const unpacked = new Set()
   for (const entry of asar.listPackage(archive)) {
@@ -76,6 +90,7 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
       unpacked.add(`app.asar.unpacked/${name}`)
     } else body = asar.extractFile(archive, archiveName)
     files.push(fileRecord(logical, body, executable, info.unpacked ? 'unpacked' : 'asar'))
+    if (logical.endsWith('.map') && isSourceMap(body)) sourceMaps.add(logical)
     if (PACKAGE.test(name) || name === 'package.json' || name.endsWith('/current.json')) bodies.set(logical, body)
   }
   const visit = (directory, prefix = '') => {
@@ -91,6 +106,7 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
       else if (entry.isFile()) {
         if (name.startsWith('app.asar.unpacked/') && !unpacked.has(name) && !(stage === 'signed' && SIGNED_BUNDLE_SIGNATURE.test(name))) throw new Error(`Untracked unpacked runtime file: ${name}`)
         files.push(physicalFileRecord(name, physical, platform))
+        if (name.endsWith('.map') && !unpacked.has(name) && isSourceMap(fs.readFileSync(physical))) sourceMaps.add(name)
       } else if (entry.isSymbolicLink() && allowedLinks[name] === fs.readlinkSync(physical)) {
         const linkTarget = allowedLinks[name]
         const resolved = fs.realpathSync(physical)
@@ -108,11 +124,16 @@ function inventoryRuntime(resources, platform, stage = 'assembled', allowedLinks
     if (!record(metadata) || metadata.name !== expectedName || typeof metadata.version !== 'string' || !metadata.version) throw new Error(`Invalid runtime package: ${name}`)
     return { name: metadata.name, version: metadata.version, path: name.slice(0, -'/package.json'.length) }
   }).sort((a, b) => a.path.localeCompare(b.path, 'en'))
-  return { files, packages, bodies }
+  return { files, packages, bodies, sourceMaps }
 }
 
 /** Check independent requirements BEFORE writing; missing files cannot become the new baseline. */
 function assertRequirements(inventory, requirements, platform) {
+  for (const { rule, pattern } of requirements.forbiddenFiles ?? []) {
+    const match = new RegExp(pattern, 'u')
+    const file = inventory.files.find(entry => match.test(entry.path) || (rule === 'source-map' && inventory.sourceMaps?.has(entry.path)))
+    if (file) throw new Error(`Forbidden runtime file [${rule}]: ${file.path} (${file.size} bytes)`)
+  }
   const root = JSON.parse(inventory.bodies.get('app.asar/package.json')?.toString() ?? 'null')
   if (!record(root) || root.version !== requirements.release) throw new Error('Runtime shell release version mismatch')
   const files = new Map(inventory.files.map(file => [file.path, file]))
@@ -132,7 +153,7 @@ function assertRequirements(inventory, requirements, platform) {
   for (const required of requirements.files) {
     runtimePath('', required.path)
     const file = files.get(required.path)
-    if (!file || file.size === 0) throw new Error(`Missing required runtime file: ${required.path}`)
+    if (!file || file.size === 0) throw new Error(`Missing required runtime file: ${required.path} (0 bytes)`)
     if (required.sha256 && file.sha256 !== required.sha256) throw new Error(`Required runtime entry integrity mismatch: ${required.path}`)
     if (required.unpacked && file.storage !== 'unpacked') throw new Error(`Required native payload is not unpacked: ${required.path}`)
     if (required.executable && platform !== 'win32' && !file.executable) throw new Error(`Required runtime file lacks executable permission: ${required.path}`)
@@ -168,8 +189,13 @@ function parseManifest(value) {
 }
 
 function createRuntimeManifest(resources, requirements, { platform, arch, stage = 'assembled' }) {
-  const inventory = inventoryRuntime(resources, platform, stage, requirements.allowedLinks, requirements.packageAliases)
-  assertRequirements(inventory, requirements, platform)
+  let inventory
+  try {
+    inventory = inventoryRuntime(resources, platform, stage, requirements.allowedLinks, requirements.packageAliases)
+    assertRequirements(inventory, requirements, platform)
+  } catch (cause) {
+    throw new Error(`[${stage} ${platform}-${arch}] ${cause.message}`, { cause })
+  }
   return parseManifest({ schemaVersion: 1, platform, arch, stage, release: requirements.release,
     requirementsSha256: createHash('sha256').update(JSON.stringify(requirements)).digest('hex'), requiredPayloads: requirements.files, files: inventory.files, packages: inventory.packages })
 }
