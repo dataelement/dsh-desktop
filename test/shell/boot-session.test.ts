@@ -4,6 +4,38 @@ import { DesktopBootSession, retainDesktopBoot, type DesktopBootReady } from '..
 import { dispatchAppDocument } from '../../src/main/shell/window/web-document'
 
 describe('desktop boot session', () => {
+  it('refreshes the active theme on repair navigation and every subsequent reload', async () => {
+    const session = new DesktopBootSession()
+    let preference = 'light'
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['system']),
+      refreshInjections: async () => [preference]
+    })
+    await expect(session.readBoot()).resolves.toMatchObject({ injections: ['system'] })
+    for (const theme of ['light', 'dark', 'system']) {
+      preference = theme
+      await expect(session.readBoot()).resolves.toMatchObject({ injections: [theme] })
+    }
+  })
+
+  it('never replays startup colors or a retired Host response after a failed refresh', async () => {
+    const session = new DesktopBootSession()
+    let fail = true
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['dark']),
+      refreshInjections: async () => {
+        if (fail) throw new Error('refresh failed')
+        session.publish(session.suspend(), bootReady('4011', ['light']))
+        return ['dark']
+      }
+    })
+    await session.readBoot()
+    await expect(session.readBoot()).rejects.toThrow('refresh failed')
+    fail = false
+    await expect(session.readBoot()).rejects.toThrow('Desktop Host is unavailable')
+    await expect(session.readBoot()).resolves.toMatchObject({ injections: ['light'] })
+  })
+
   it('returns the ready generation and drops it when that start is no longer ready', async () => {
     const session = new DesktopBootSession()
     const first = session.suspend()

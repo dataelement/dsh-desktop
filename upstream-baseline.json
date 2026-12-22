@@ -48,6 +48,7 @@
       "path": "src/main/shell/backend/host-process.ts",
       "upstream": ["apps/desktop/src/host-process.ts"],
       "divergences": [
+        "Request live boot injections on reload over the bounded Host control channel",
         "启动 Host 时设置 DSH_HOME",
         "Host 入口是本仓库构建的 host.js，启动参数用对象",
         "新壳继续用 ELECTRON_RUN_AS_NODE。旧壳的 macOS UtilityProcess 保留，这次没有做隐私权限实测",
@@ -91,6 +92,7 @@
       "path": "src/main/shell/window/web-document.ts",
       "upstream": ["apps/desktop/src/web-document.ts"],
       "divergences": [
+        "Use the native color scheme until the page theme is ready",
         "静态路径拒绝 ..、反斜杠和编码斜线"
       ]
     },
@@ -113,6 +115,7 @@
       "path": "src/host/index.ts",
       "upstream": ["apps/desktop-host/src/index.ts"],
       "divergences": [
+        "Collect current boot injections for each reload using the authenticated owner peer",
         "profile 名读取 DSH_DESKTOP_PROFILE，缺省 desktop",
         "Host 在首次读取 Profile 前持有进程生命周期 lease，与多 Profile 清理、增量维修及 desktop 启动投影互斥；发现未完成安装标记时拒绝启动",
         "不安装官方更新任务、文件拖放和 Platform 会话发布。Office 引擎解析仍在进入 profile 之前注册；DSH_PRIMARY_RUNTIME 在 profile 求值前写入",
@@ -215,6 +218,7 @@
       "path": "src/preload/app.ts",
       "upstream": ["apps/desktop/src/preload-app.ts"],
       "divergences": [
+        "Mirror the published theme on all platforms without resetting the backdrop during reload",
         "不安装强制更新遮罩，也不挂官方更新渠道桥；应用页挂上现有 desktop storage、快捷键桥和侧边栏浏览器，Safe Mode 时再盖上现有安全模式页；Linux 复用 Windows 命名的 Harness 标题栏接缝，保留真实平台标识",
         "P1 从 alpha.3 841f76d3 选择性移植客人键盘校验和 about: 导航保护，拆到 guest-keyboard/app-navigation，保留上述产品注入"
       ],

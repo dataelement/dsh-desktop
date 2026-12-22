@@ -31,6 +31,11 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly type: 'starting'
   readonly runId: string
 } | { readonly type: 'shutdown-complete' } | {
+  readonly type: 'boot-injections'
+  readonly requestId: number
+  readonly injections?: readonly unknown[]
+  readonly error?: string
+} | {
   readonly type: 'file-drag-resource'
   readonly requestId: number
   readonly resource: { readonly path: string, readonly sha256: string, readonly size: number } | null
@@ -262,6 +267,14 @@ export class DesktopHostProcess {
     return response.active
   }
 
+  async refreshBootInjections(): Promise<readonly unknown[]> {
+    const response = await this.control(
+      { type: 'boot-injections' }, 10_000, 'Desktop boot injection refresh timed out', 'desktop boot'
+    )
+    if (response.type !== 'boot-injections' || !response.injections) throw new Error('Invalid desktop boot response')
+    return response.injections
+  }
+
   async inspectQuit(): Promise<DesktopQuitInspection> {
     const response = await this.control(
       { type: 'quit-inspection' },
@@ -366,6 +379,7 @@ export class DesktopHostProcess {
 
   private async control(
     request: { readonly type: 'update-tasks', readonly action: 'inspect' | 'lock' | 'unlock' }
+      | { readonly type: 'boot-injections' }
       | { readonly type: 'quit-inspection' }
       | { readonly type: 'file-drag-resource', readonly address: string },
     deadlineMs: number,
@@ -448,6 +462,13 @@ export function readDesktopHostEvent(message: unknown): DesktopHostEvent | undef
       return typeof candidate.message === 'string' && (candidate.diagnostic === undefined || typeof candidate.diagnostic === 'string')
         ? { type: 'fatal', message: candidate.message, ...(typeof candidate.diagnostic === 'string' ? { diagnostic: candidate.diagnostic } : {}) }
         : undefined
+    case 'boot-injections': {
+      if (!isSafeInteger(candidate.requestId)) return undefined
+      const requestId = candidate.requestId
+      if (typeof candidate.error === 'string') return { type: 'boot-injections', requestId, error: candidate.error }
+      return Array.isArray(candidate.injections) && candidate.error === undefined
+        ? { type: 'boot-injections', requestId, injections: candidate.injections } : undefined
+    }
     case 'update-tasks':
       return isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
-import { mountMacosWindowTheme } from '../src/preload/macos-window-theme'
+import { mountWindowTheme } from '../src/preload/window-theme'
 
 it('synchronizes fixed themes and system preference changes even when the resolved palette stays dark', async () => {
   const doc = document.implementation.createHTMLDocument()
   const ipc = { invoke: vi.fn().mockResolvedValue({ ok: true }) }
   doc.documentElement.setAttribute('data-ds-theme-source', 'light')
-  const dispose = mountMacosWindowTheme(doc, ipc)
+  const dispose = mountWindowTheme(doc, ipc)
   try {
     expect(ipc.invoke).toHaveBeenLastCalledWith('desktop-titlebar:set-theme', false, 'light')
     doc.documentElement.setAttribute('data-ds-theme-source', 'dark')
@@ -30,10 +30,16 @@ it('synchronizes fixed themes and system preference changes even when the resolv
   expect(ipc.invoke).not.toHaveBeenCalled()
 })
 
-it('keeps the native preference when startup pages have no Harness theme source', () => {
+it('keeps the native backdrop until the reloaded page publishes a theme', async () => {
   const doc = document.implementation.createHTMLDocument()
   const ipc = { invoke: vi.fn().mockResolvedValue({ ok: true }) }
-  const dispose = mountMacosWindowTheme(doc, ipc)
-  expect(ipc.invoke).toHaveBeenCalledWith('desktop-titlebar:set-theme', false, undefined)
+  const dispose = mountWindowTheme(doc, ipc)
+  expect(ipc.invoke).not.toHaveBeenCalled()
+  doc.documentElement.setAttribute('data-ds-theme-source', 'light')
+  await Promise.resolve()
+  expect(ipc.invoke).toHaveBeenCalledWith('desktop-titlebar:set-theme', false, 'light')
+  doc.documentElement.removeAttribute('data-ds-theme-source')
+  await Promise.resolve()
+  expect(ipc.invoke).toHaveBeenCalledTimes(1)
   dispose()
 })

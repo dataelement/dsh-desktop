@@ -29,8 +29,8 @@ export function runHostProfile(
   })
 }
 
-/** Register the private credential with Authentication and collect owner boot data. */
-export async function authenticateDesktopHost(ctx: Context, secret: string): Promise<readonly unknown[]> {
+/** Register the private credential with Authentication and retain the owner peer for each document. */
+export async function authenticateDesktopHost(ctx: Context, secret: string): Promise<() => readonly unknown[]> {
   await ctx.plugin({
     name: 'desktop-parent-authentication',
     inject: ['connection', 'connection.authentication'],
@@ -46,7 +46,7 @@ export async function authenticateDesktopHost(ctx: Context, secret: string): Pro
   }).await()
   const admission = ctx.connection.authentication.authenticate({ headers: { cookie: `dsh-desktop-session=${secret}` } })
   if ('rejection' in admission) throw new Error('Desktop authentication provider did not accept its startup credential')
-  return ctx.webServer.collectIndexInjections(admission.peer)
+  return () => ctx.webServer.collectIndexInjections(admission.peer)
 }
 
 /** The profile context methods this host uses for operation diagnostics. */

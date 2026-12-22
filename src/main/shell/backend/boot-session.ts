@@ -2,6 +2,7 @@
 export interface DesktopBootReady {
   readonly url: string
   readonly injections: readonly unknown[]
+  readonly refreshInjections?: () => Promise<readonly unknown[]>
   readonly cookie: string
 }
 
@@ -21,6 +22,7 @@ export interface DesktopBootDocument {
  * Leaving ready drops both, and a publish from an older start cannot put them back.
  */
 export class DesktopBootSession {
+  private initialDocument = true
   private generation = 0
   private published: DesktopBootReady | undefined
   private attempt: Promise<void> = Promise.resolve()
@@ -39,6 +41,7 @@ export class DesktopBootSession {
 
   publish(generation: number, ready: DesktopBootReady): void {
     if (generation !== this.generation) return
+    this.initialDocument = true
     this.published = ready
   }
 
@@ -55,8 +58,13 @@ export class DesktopBootSession {
     await this.attempt
     const ready = this.published
     if (ready === undefined) throw new Error('Desktop Host is unavailable')
+    // Repair navigation and reload must see settings changed since Host startup.
+    const refresh = this.initialDocument ? undefined : ready.refreshInjections
+    this.initialDocument = false
+    const injections = refresh ? await refresh() : ready.injections
+    if (ready !== this.published) throw new Error('Desktop Host is unavailable')
     return {
-      injections: ready.injections,
+      injections,
       streamBaseUrl: new URL(ready.url).origin
     }
   }

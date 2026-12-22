@@ -62,6 +62,8 @@ export function mountWindowsTitlebarLayout(options: TitlebarLayoutMountOptions):
   trackModals(document)
   mountWindowsMenuBar({ document, ipcRenderer })
 
+  // Harness documents use the shared native theme observer, including source-only changes.
+  if (!standalone) return
   syncTheme(document, ipcRenderer)
   const themeObserver = new MutationObserver(() => syncTheme(document, ipcRenderer))
   themeObserver.observe(document.body, {

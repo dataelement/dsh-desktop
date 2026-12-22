@@ -12,7 +12,8 @@ const MIME: Readonly<Record<string, string>> = {
   '.ico': 'image/x-icon'
 }
 
-const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
+// Use Electron's current theme for Canvas until the Host supplies the page palette.
+const BOOT = '<meta name="color-scheme" content="light dark"><script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
 
 const WITHHELD_RESPONSE_HEADERS = [
   'set-cookie',
