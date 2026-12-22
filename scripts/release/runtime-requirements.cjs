@@ -4,6 +4,18 @@ const { createHash } = require('node:crypto')
 const { runtimePath } = require('./runtime-manifest.cjs')
 const { buildPackageGraph } = require('./runtime-package-graph.cjs')
 
+const wasm = '@deepseek-ai/libreoffice-kit-wasm'
+
+function forbiddenFiles(platform) {
+  const rules = [
+    { rule: 'source-map', pattern: '\\.(?:[cm]?[jt]s|css)\\.map$' },
+    { rule: 'ppt-private-compiler', pattern: '(^|/)dsh-ppt/node_modules/typescript/' }
+  ]
+  if (platform === 'darwin') rules.push({ rule: 'mac-wasm', pattern: '(^|/)(libreoffice-kit-wasm|office-wasm)/' })
+  if (platform !== 'linux') rules.push({ rule: 'raw-wasm', pattern: '(^|/)dsoffice\\.(cjs|wasm|data|data\\.js\\.metadata)$' })
+  return rules
+}
+
 /** Independent acceptance policy: checkout lock versions and explicit installed entry/native files. */
 function runtimeRequirements(projectDir, platform, arch) {
   if (!['darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64'].includes(platform + '-' + arch)) throw new Error('Unsupported runtime target')
@@ -73,13 +85,16 @@ function runtimeRequirements(projectDir, platform, arch) {
   for (const name of platform === 'darwin' ? ['libonnxruntime.dylib', 'libsherpa-onnx-c-api.dylib', 'libsherpa-onnx-cxx-api.dylib']
     : platform === 'linux' ? ['libonnxruntime.so', 'libsherpa-onnx-c-api.so', 'libsherpa-onnx-cxx-api.so']
       : ['onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll']) native(sherpa, name)
+  if (platform !== 'darwin') {
+    native(wasm, 'prebuilds.json')
+    requiredPackagePaths['app.asar/node_modules/' + wasm] = requiredPackages[wasm]
+  }
   if (platform === 'win32') {
-    native('@deepseek-ai/libreoffice-kit-wasm', 'prebuilds.json')
     files.push({ path: 'app.asar/build/office-wasm-cache.cjs' })
     for (const name of require('../../build/office-wasm-cache.cjs').assets) files.push({ path: 'office-wasm/' + name + '.zst' })
   }
   if (platform === 'linux') {
-    for (const name of ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata']) native('@deepseek-ai/libreoffice-kit-wasm', 'assets/' + name)
+    for (const name of require('../../build/office-wasm-cache.cjs').assets) native(wasm, 'assets/' + name)
   }
   if (platform !== 'linux') native('@deepseek-ai/libreoffice-kit-' + target, 'bin/' + (platform === 'win32' ? 'dsoffice.exe' : 'dsoffice'), true)
   for (const name of ['packaged-pnpm-invocation.mjs', 'office-cli.mjs', 'office-engine-resolution.mjs',
@@ -147,7 +162,7 @@ function runtimeRequirements(projectDir, platform, arch) {
   }
   visitBundled(bundled)
   const packageGraph = buildPackageGraph(packageEntries, requiredPackagePaths)
-  return { release: root.version, packageVersions, requiredPackagePaths, requiredPackages, files, allowedLinks, packageAliases, packageGraph }
+  return { release: root.version, packageVersions, requiredPackagePaths, requiredPackages, files, allowedLinks, packageAliases, packageGraph, forbiddenFiles: forbiddenFiles(platform) }
 }
 
-module.exports = { runtimeRequirements }
+module.exports = { runtimeRequirements, forbiddenFiles }

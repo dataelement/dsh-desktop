@@ -13,7 +13,7 @@ const { assets } = require('../build/office-wasm-cache.cjs')
 it.each([
   ['release', require('../package.json').build],
   ['development', require('../electron-builder.dev.cjs')]
-])('keeps Office staging out of the %s ASAR and excludes raw WASM only on Windows', async (_, build) => {
+])('applies target Office and debug map rules in the %s ASAR', async (_, build) => {
   const root = await mkdtemp(join(tmpdir(), 'office-packaging-'))
   try {
     const config = doMergeConfigs([structuredClone(build)])
@@ -22,7 +22,8 @@ it.each([
     const cache = join(root, 'build/office-wasm-cache.cjs')
     const python = join(root, '.build/office-runtime/primary-runtime/dependencies/python/DLLs/_asyncio.pyd')
     const main = join(root, 'out/main/index.js')
-    for (const file of [cache, python, main]) {
+    const ppt = ['dsh-ppt', 'dsh-ppt-composer'].map(name => join(root, '.build/ppt-runtime/packages', name, 'lib/client.js'))
+    for (const file of [cache, python, main, ...ppt, ...ppt.map(file => file + '.map')]) {
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, 'fixture')
     }
@@ -36,11 +37,21 @@ it.each([
       expect(files).not.toContain(python)
       expect(files.filter(file => file === main)).toHaveLength(1)
       expect(files.includes(cache)).toBe(platform === 'win')
+      for (const file of ppt) {
+        expect(files).toContain(file)
+        expect(files).not.toContain(file + '.map')
+      }
 
       const filter = getNodeModuleFileMatcher(root, app, value => value, options, info).createFilter()
-      const includes = file => filter(join(root, 'node_modules/@deepseek-ai/libreoffice-kit-wasm', file), { isDirectory: () => false })
-      expect(includes('prebuilds.json')).toBe(true)
-      for (const name of assets) expect(includes('assets/' + name)).toBe(platform !== 'win')
+      for (const prefix of ['node_modules', 'node_modules/a/node_modules']) {
+        const includes = file => filter(join(root, prefix, file), { isDirectory: () => false })
+        expect(includes('plugin/lib/index.js.map')).toBe(false)
+        expect(includes('plugin/lib/index.js')).toBe(true)
+        const wasm = '@deepseek-ai/libreoffice-kit-wasm/'
+        expect(includes(wasm + 'prebuilds.json')).toBe(platform !== 'mac')
+        expect(includes(wasm + 'package.json')).toBe(platform !== 'mac')
+        for (const name of assets) expect(includes(wasm + 'assets/' + name)).toBe(platform === 'linux')
+      }
     }
   } finally {
     await rm(root, { recursive: true, force: true })
