@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type { PluginActivation } from '../shared/plugin-startup-failure'
+import { isThirdPartyPackageName } from '../shared/plugin-package'
 import { acceptsDesktopCookie } from './authentication-provider'
 import type { QuitInspectionHost } from './quit-inspection'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -46,6 +47,18 @@ export function readFailureBundles(dir: string, names: ReadonlySet<string>): Map
     result.set(name, { installed, enabled: selected.has(name) && !disabled.has(name), version })
   }
   return result
+}
+
+/** Resolve a hand-written bare package row without making Profile I/O fatal. */
+export function installedPluginActivation(dir: string, entryName: string, entryId: string): PluginActivation | undefined {
+  if (!isThirdPartyPackageName(entryName)) return undefined
+  try {
+    const installed = readFailureBundles(dir, new Set([entryName])).get(entryName)
+    return installed?.version === undefined ? undefined : { packageName: entryName, pluginVersion: installed.version, entryId }
+  } catch (error) {
+    console.error('Desktop Host: could not resolve hand-written plugin row', error instanceof Error ? error.name : 'unknown')
+    return undefined
+  }
 }
 
 export function onPluginInventoryChange(ctx: Context, invalidate: (name?: string, pendingVersion?: string) => void): void {

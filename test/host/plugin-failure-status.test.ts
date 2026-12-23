@@ -6,7 +6,7 @@ import { boot, inactiveEntries } from '@deepseek-ai/dsh-app-boot'
 import type { PluginOperation } from '@deepseek-ai/dsh-plugin-manager'
 import { expect, it, vi } from 'vitest'
 import { createPluginFailureStatus, watchPluginFailures } from '../../src/host/plugin-failure-status'
-import { onPluginInventoryChange, readFailureBundles, watchPluginActivations } from '../../src/host/upstream-api'
+import { installedPluginActivation, onPluginInventoryChange, readFailureBundles, watchPluginActivations } from '../../src/host/upstream-api'
 import { inactiveEntryFailures, skippedBundleFailures, skippedLaunchFailures } from '../../src/host/fatal-diagnostic'
 import { readPluginActivations } from '../../src/shared/plugin-startup-failure'
 
@@ -74,6 +74,30 @@ it('delivers activation without a timer, preserving sibling failures, and resend
     expect(publish).toHaveBeenCalledTimes(2)
     expect(publish).toHaveBeenLastCalledWith([sibling])
   } finally { monitor.dispose(); vi.useRealTimers() }
+})
+
+it('clears a hand-written timeout without a recorded version and keeps sibling failures', () => {
+  const status = createPluginFailureStatus([], () => new Map())
+  const publish = vi.fn()
+  const monitor = watchPluginFailures(status, [
+    { stage: 'hang', packageName: 'demo', entryId: 'hand' },
+    { stage: 'hang', packageName: 'demo', entryId: 'sibling', pluginVersion: '1' }
+  ], async () => [], publish)
+  monitor.activated({ packageName: 'demo', pluginVersion: '1', entryId: 'hand' })
+  expect(publish).toHaveBeenLastCalledWith([
+    { stage: 'hang', packageName: 'demo', entryId: 'sibling', pluginVersion: '1' }
+  ], [{ packageName: 'demo', pluginVersion: '1', entryId: 'hand' }])
+  monitor.dispose()
+})
+
+it('does not throw when the Profile manifest is being rewritten or malformed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-broken-profile-'))
+  try {
+    await writeFile(join(dir, 'package.json'), '{')
+    expect(installedPluginActivation(dir, 'demo', 'hand')).toBeUndefined()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 it('uses a verified installed package fallback for a hand-written row without loader ownership', async () => {

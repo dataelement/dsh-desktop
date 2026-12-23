@@ -131,8 +131,11 @@ export function watchPluginFailures(
       // Report now, even if the next scan races an update or the user quits.
       // Do not let an in-flight pre-activation scan put the hang back.
       if (busy) changed = true
-      visible = visible.filter(f => !(f.stage === 'hang' && f.entryId === row.entryId && owner(f) === row.packageName
-        && (f.pluginVersion ?? f.owner?.version) === row.pluginVersion))
+      visible = visible.filter(f => {
+        if (f.stage !== 'hang' || f.entryId !== row.entryId || owner(f) !== row.packageName) return true
+        const version = f.pluginVersion ?? f.owner?.version
+        return version !== undefined && version !== row.pluginVersion
+      })
       last = JSON.stringify(visible)
       publish(visible, [row])
     },

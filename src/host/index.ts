@@ -4,7 +4,7 @@ import { withHostProfileUse } from './profile-use'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { localDragResource } from './file-drag'
 import { installOperationDiagnostics } from './operation-diagnostics'
-import { authenticateDesktopHost, enabledPluginIds, inactiveEntries, loadHostProfile, onPluginInventoryChange, pluginOperationHost, quitInspectionHost, readFailureBundles, runHostProfile, watchPluginActivations } from './upstream-api'
+import { authenticateDesktopHost, enabledPluginIds, inactiveEntries, installedPluginActivation, loadHostProfile, onPluginInventoryChange, pluginOperationHost, quitInspectionHost, readFailureBundles, runHostProfile, watchPluginActivations } from './upstream-api'
 import { createPluginFailureStatus, watchPluginFailures } from './plugin-failure-status'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,8 +18,6 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 
 const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/u
-const isThirdPartyPackageName = (name: string) => /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu.test(name)
-  && !name.startsWith('@deepseek-ai/') && name !== '@deepseek-ai/dsh-base' && name !== '@deepseek-ai/dsh-web-app'
 
 export function packageManagerEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -177,11 +175,7 @@ async function main(): Promise<void> {
   ], names => readFailureBundles(projectDir, names))
   let monitor: ReturnType<typeof watchPluginFailures> | undefined
   const activations = watchPluginActivations(ctx, row => monitor?.activated(row), entryName => {
-    if (!isThirdPartyPackageName(entryName)) return undefined
-    const installed = readFailureBundles(projectDir, new Set([entryName])).get(entryName)
-    return installed?.version === undefined ? undefined : {
-      packageName: entryName, pluginVersion: installed.version, entryId: entryName
-    }
+    return installedPluginActivation(projectDir, entryName, entryName)
   })
   const collectFailures = async () => {
     const inactive = await inactiveEntries(ctx, false)
