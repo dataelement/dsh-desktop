@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { autoRestartPlugin, identifyStartupRecovery, type PluginFailureIdentifyOptions } from '../../src/main/shell/plugin-failure-identify'
 import { createPluginRecoveryController } from '../../src/main/shell/plugin-recovery-controller'
+import { DesktopHostFatalError } from '../../src/main/shell/backend/host-process'
 import { readPluginSkipRecords } from '../../src/main/shell/plugin-skip-record'
 import { PLUGIN_ISOLATION_BEGIN, PLUGIN_ISOLATION_END, PLUGIN_RUNTIME_OWNER_PREFIX } from '../../src/shared/plugin-startup-failure'
 
@@ -206,17 +207,59 @@ describe('plugin failure identification', () => {
     })).resolves.toBeUndefined()
   })
 
-  it.each(['permission', 'approval', 'sandbox-policy', 'settings', 'llm', 'workspace'])(
+  it.each(['permission', 'approval', 'sandbox-policy', 'settings', 'llm', 'workspace', 'agent-loop'])(
     'does not attribute required %s failure to an optional plugin', async entryId => {
       await expect(identifyStartupRecovery({
         installed: ['plugin-b'],
         pluginFailures: [
-          { stage: 'apply', entryId, chain: [] },
-          { stage: 'apply', entryId: 'b', owner: { packageName: 'plugin-b' }, chain: [] }
+          { stage: 'apply', entryId, required: true, chain: [] },
+          { stage: 'apply', entryId: 'b', owner: { packageName: 'plugin-b' }, required: false, chain: [] }
         ]
       })).resolves.toEqual({ plugins: [], certain: false })
     }
   )
+
+  it('honours the Host optional flag even on a row with a familiar id', async () => {
+    await expect(identifyStartupRecovery({
+      installed: ['plugin-b'],
+      pluginFailures: [
+        { stage: 'import', entryId: 'agent-loop', required: true },
+        { stage: 'apply', entryId: 'settings', owner: { packageName: 'plugin-b' }, required: false }
+      ]
+    })).resolves.toEqual({ plugins: [], certain: false })
+  })
+
+  it('does not prefer a plugin when an older Host omits ownership and required on a competing failure', async () => {
+    await expect(identifyStartupRecovery({
+      installed: ['plugin-b'],
+      pluginFailures: [{ entryId: 'other' }, { owner: { packageName: 'plugin-b' } }]
+    })).resolves.toEqual({ plugins: [], certain: false })
+  })
+
+  it('offers an enabled Computer Use switch on direct Host evidence, never on frames alone or for an unrelated core failure', async () => {
+    const { dshHome } = await profileWithPlugin('demo', '[]\n')
+    const controller = createPluginRecoveryController(dshHome, false, '4')
+    const cua = '@deepseek-ai/dsh-cua'
+    const stack = '    at tick (/node_modules/@deepseek-ai/dsh-cua-macos/index.js:10:12)'
+    const message = 'failed to import loader entry cua-macos (@deepseek-ai/dsh-cua-macos): boom'
+    const row = { stage: 'import', packageName: '@deepseek-ai/dsh-cua-windows', owner: { packageName: '@deepseek-ai/dsh-web-app' } }
+    const plugins = process.platform === 'linux' ? [] : [cua]
+    for (const failure of [
+      new DesktopHostFatalError(message, stack),
+      new DesktopHostFatalError('startup failed', message + '\n' + stack),
+      new DesktopHostFatalError('startup failed', stack, [{ ...row, required: true }]),
+      new DesktopHostFatalError('startup failed', stack, [{ ...row, required: false }])
+    ]) {
+      expect(await controller.identify(failure)).toMatchObject({ plugins, restart: undefined })
+    }
+    for (const failure of [
+      new DesktopHostFatalError('unrelated failure', stack),
+      new DesktopHostFatalError('unrelated failure', `${PLUGIN_ISOLATION_BEGIN}${message}${PLUGIN_ISOLATION_END}\n${stack}`),
+      new DesktopHostFatalError('startup failed', stack, [{ ...row, required: false }, { entryId: 'permission', required: true }])
+    ]) expect((await controller.identify(failure)).plugins).toEqual([])
+    await writeFile(join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'), '- id: ui-cua\n  config: { enabled: false }\n')
+    expect((await controller.identify(new DesktopHostFatalError(message, stack, [row]))).plugins).toEqual([])
+  })
 
   it('does not blame an unrelated optional plugin when a core entry failed', async () => {
     await expect(identifyStartupRecoveryPlugins({

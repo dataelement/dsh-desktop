@@ -82,10 +82,11 @@ describe('plugin skip records', () => {
       notePluginHang(dshHome, 'obsolete', '1', '4'),
       notePluginHang(dshHome, 'two', '1', '4'),
       rememberRetriedPlugin(dshHome, 'one', '2', '4', 'row'),
-      notePluginHang(dshHome, 'one', '2', '4', 'row', true),
+      notePluginHang(dshHome, 'one', '2', '4', 'row'),
       activePluginSkips(dshHome, versions, '4')
     ])
-    expect(retry).toMatchObject({ hangCount: 2, wholePackage: true })
+    expect(retry).toMatchObject({ hangCount: 2 })
+    expect(retry).not.toHaveProperty('wholePackage')
     expect(active).toEqual([retry])
     expect(await readPluginSkipRecords(dshHome)).toEqual([expect.objectContaining({ packageName: 'two' }), retry])
   })
@@ -185,9 +186,10 @@ describe('plugin skip records', () => {
     ])
   })
 
-  it('skips the whole package when a hanging plugin replaced a core entry', async () => {
+  it('ignores a stale wholePackage flag without migrating the skip file', async () => {
     const dshHome = await home()
-    await rememberPluginSkip(dshHome, {
+    const path = join(dshHome, 'desktop-plugin-skips.json')
+    const old = JSON.stringify([{
       packageName: 'my-bundle',
       pluginVersion: '1.0.0',
       dshVersion: '0.3.0-rc.4',
@@ -195,10 +197,12 @@ describe('plugin skip records', () => {
       reason: 'hang',
       hangCount: 2,
       wholePackage: true
-    })
+    }])
+    await writeFile(path, old)
     expect(skipEnvironment(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.0']]), '0.3.0-rc.4'))).toBe(
-      JSON.stringify([{ packageName: 'my-bundle', entryId: 'my-webserver', wholePackage: true }])
+      JSON.stringify([{ packageName: 'my-bundle', entryId: 'my-webserver' }])
     )
+    expect(await readFile(path, 'utf8')).toBe(old)
   })
 
   it('marks this-launch skips separately from recorded skips', () => {

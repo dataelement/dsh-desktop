@@ -470,7 +470,40 @@ it('continues startup when a plugin that only changed core config hangs', async 
   }
 }, 15_000)
 
-it('keeps a config-only plugin when only one of its rows is skipped', async () => {
+it('isolates only the installed web-app Computer Use layer when its provider cannot resolve', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'plugin-isolation-installed-'))
+  temporary.push(home)
+  const name = '@deepseek-ai/dsh-web-app'
+  const web = join(home, 'app', 'node_modules', name)
+  const profile = join(home, 'desktop')
+  await mkdir(web, { recursive: true })
+  await mkdir(profile)
+  await writeFile(join(profile, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: [name] } } }))
+  await writeFile(join(web, 'package.json'), JSON.stringify({ name, dsh: { bundle: { patch: ['mandatory.yml', 'cua.patch.yml'] } } }))
+  await writeFile(join(web, 'mandatory.yml'), '- id: required-row\n  config: {}\n')
+  await writeFile(join(web, 'cua.patch.yml'), '- insert:\n    - id: ui-cua\n      name: missing-provider\n')
+  const previous = process.env.DSH_DESKTOP_PATCH_FILE
+  process.env.DSH_DESKTOP_PATCH_FILE = join(home, 'desktop-product.patch.yml')
+  try {
+    const load = () => loadProfileDirectory('test', profile, join(home, 'app', 'package.json'))
+    expect(load()).toMatchObject({
+      layers: [{ packageName: name, patches: [{ id: 'required-row' }] }],
+      skippedBundles: [{ packageName: '@deepseek-ai/dsh-cua', shipped: true, reason: expect.stringContaining('missing-provider') }]
+    })
+    await writeFile(join(web, 'mandatory.yml'), 'malformed')
+    expect(load).toThrow('failed to prepare profile bundle @deepseek-ai/dsh-web-app')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_DESKTOP_PATCH_FILE
+    else process.env.DSH_DESKTOP_PATCH_FILE = previous
+  }
+})
+
+it.each([
+  ['config only', '- id: webserver\n  config:\n    port: 1\n', true],
+  ['separately disabled optional row', '- id: off\n  disabled: true\n', true],
+  ['disabled on insert', '', true],
+  ['disabled core service', '- id: approval\n  disabled: true\n', false]
+] as const)('rechecks old wholePackage hints against the source patch: %s', async (_, override, keep) => {
   const directory = await mkdtemp(join(tmpdir(), 'plugin-isolation-row-skip-'))
   temporary.push(directory)
   const pluginDir = join(directory, 'node_modules', 'cfg-only')
@@ -484,12 +517,20 @@ it('keeps a config-only plugin when only one of its rows is skipped', async () =
     version: '1.0.0',
     dsh: { bundle: { patch: './p.yml' } }
   }))
-  await writeFile(join(pluginDir, 'p.yml'), '- id: webserver\n  config:\n    port: 1\n- insert:\n    - id: side\n      name: ./hang.mjs\n    - id: good\n      name: ./ok.mjs\n')
+  await writeFile(join(pluginDir, 'p.yml'), `- insert:
+    - id: side
+      name: ./hang.mjs
+    - id: good
+      name: ./ok.mjs
+    - id: off
+      name: ./off.mjs
+      disabled: ${override === ''}
+${override}`)
   const previousSkip = process.env.DSH_DESKTOP_SKIP_PLUGINS
-  process.env.DSH_DESKTOP_SKIP_PLUGINS = JSON.stringify([{ packageName: 'cfg-only', entryId: 'side' }])
+  process.env.DSH_DESKTOP_SKIP_PLUGINS = JSON.stringify([{ packageName: 'cfg-only', entryId: 'side', wholePackage: true }])
   try {
     const loaded = loadProfileDirectory('isolation-test', directory, join(directory, 'missing-app', 'package.json'))
-    expect(loaded.layers.map(layer => layer.packageName)).toEqual(['cfg-only'])
+    expect(loaded.layers.map(layer => layer.packageName)).toEqual(keep ? ['cfg-only'] : [])
   } finally {
     if (previousSkip === undefined) delete process.env.DSH_DESKTOP_SKIP_PLUGINS
     else process.env.DSH_DESKTOP_SKIP_PLUGINS = previousSkip

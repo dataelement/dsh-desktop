@@ -58,9 +58,9 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     const records = await activePluginSkips(dshHome, versions, dshVersion, profile)
     if (pending) records.push(pending)
     if (skipAll) records.push(...installed.map(packageName => ({ packageName, thisLaunch: true })))
-    for (const { packageName, entryId, wholePackage, reason } of records) {
+    for (const { packageName, entryId, reason } of records) {
       if (!packageName) continue
-      skipped.add(!entryId || wholePackage || reason === 'crash' ? packageName : `${packageName}\0${entryId}`)
+      skipped.add(!entryId || reason === 'crash' ? packageName : `${packageName}\0${entryId}`)
     }
     return skipEnvironment(records)
   }
@@ -90,7 +90,7 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
       const attempt = `${key}\0${version}`
       if (hangs.has(attempt)) continue
       hangs.add(attempt)
-      await tryPluginSkipWrite(() => notePluginHang(dshHome, name, version, dshVersion, row.entryId, row.modifiedBy?.includes(name)))
+      await tryPluginSkipWrite(() => notePluginHang(dshHome, name, version, dshVersion, row.entryId))
     }
     // An intermediate HMR removal is not a healthy launch or a successful retry.
     if (!initial) return

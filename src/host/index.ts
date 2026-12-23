@@ -11,7 +11,6 @@ import { pathToFileURL } from 'node:url'
 import { registerOfficeEngineResolution } from '../../build/office-engine-resolution.mjs'
 import { HIDE_CONSOLE_BOOTSTRAP_ENV } from 'dsh-desktop-market-installer/windows-hide-console'
 import { collectPluginStartupFailures, formatFatalDiagnostic, inactiveEntryFailures, skippedBundleFailures, skippedLaunchFailures } from './fatal-diagnostic'
-import type { PluginStartupFailure } from '../shared/plugin-startup-failure'
 import { installDesktopQuitInspection, type DesktopQuitInspection } from './quit-inspection'
 export { formatFatalDiagnostic } from './fatal-diagnostic'
 import { loadLayeredEnv, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
@@ -175,7 +174,7 @@ async function main(): Promise<void> {
     ...skippedBundleFailures(profile.skippedBundles)
   ], names => readFailureBundles(projectDir, names))
   const collectFailures = async () => status.collect(
-    inactiveEntryFailures(await inactiveEntries(ctx, false)).map(failure => annotateReplacementHang(ctx, failure))
+    inactiveEntryFailures(await inactiveEntries(ctx, false))
   )
   const pluginFailures = await collectFailures()
   sendIpc({
@@ -191,22 +190,6 @@ async function main(): Promise<void> {
   })
   ctx.effect(() => monitor.dispose)
   onPluginInventoryChange(ctx, monitor.change)
-}
-
-function annotateReplacementHang(ctx: unknown, failure: PluginStartupFailure): PluginStartupFailure {
-  if (failure.stage !== 'hang') return failure
-  const owner = failure.owner?.packageName ?? failure.packageName
-  if (owner === undefined || ctx === null || typeof ctx !== 'object' || !('loader' in ctx)) return failure
-  const loader = (ctx as { loader?: { entries?: () => Iterable<{ options?: unknown }> } }).loader
-  if (loader?.entries === undefined) return failure
-  const replaced = [...loader.entries()].some(entry => {
-    const options = entry.options
-    if (options === null || typeof options !== 'object' || !('__dshPluginModifiedBy' in options)) return false
-    const modified = (options as { __dshPluginModifiedBy?: unknown, disabled?: unknown }).__dshPluginModifiedBy
-    const disabled = (options as { disabled?: unknown }).disabled === true
-    return disabled && Array.isArray(modified) && modified.includes(owner)
-  })
-  return replaced ? { ...failure, modifiedBy: [owner] } : failure
 }
 
 function sendIpc(message: object, callback?: (error: Error | null) => void): void {

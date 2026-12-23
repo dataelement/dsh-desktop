@@ -8,6 +8,7 @@ import {
   parsePluginRuntimeOwner,
   type PluginStartupFailure
 } from '../../shared/plugin-startup-failure'
+import { COMPUTER_USE_PACKAGE_NAMES, COMPUTER_USE_SWITCH, computerUseFailureNamed } from '../profile/computer-use-identity'
 import {
   bundleRecoveryHints,
   isThirdPartyPackageName,
@@ -18,19 +19,6 @@ import { startupRecoveryTargets } from './startup-recovery'
 // A V8 frame ends its location with `:line:column`. Reading up to that suffix
 // keeps spaces and parentheses, as in `Application Support` or `Program Files (x86)`.
 const FRAME_LOCATION = /[\s(]((?:file:\/\/|[\\/]|[A-Za-z]:[\\/]).*?):\d+(?::\d+)?(?=[),]|\s*$)/u
-const REQUIRED_ENTRY_IDS = new Set([
-  'permission',
-  'approval',
-  'sandbox-policy',
-  'settings',
-  'llm',
-  'workspace',
-  'session',
-  'session-persistence-jsonl',
-  'session-controller',
-  'webserver',
-  'connection'
-])
 export const REQUIRED_CLIENT_MODULES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-client-modules',
   '@deepseek-ai/dsh-api-session-controller',
@@ -62,19 +50,6 @@ function unique(names: readonly string[]): string[] {
 
 function installedThirdParty(name: string | undefined, installed: ReadonlySet<string>): name is string {
   return name !== undefined && installed.has(name) && isThirdPartyPackageName(name)
-}
-
-function isCorePackageName(name: string | undefined): boolean {
-  return name !== undefined && (name.startsWith('@deepseek-ai/') || !isThirdPartyPackageName(name))
-}
-
-function isRequiredFailure(failure: PluginStartupFailure): boolean {
-  if (failure.required === true) return true
-  if (failure.entryId !== undefined && REQUIRED_ENTRY_IDS.has(failure.entryId)) return true
-  if (failure.packageName !== undefined && REQUIRED_CLIENT_MODULES.has(failure.packageName)) return true
-  if (failure.entryId !== undefined && REQUIRED_CLIENT_MODULES.has(failure.entryId)) return true
-  if (failure.required === false) return false
-  return isCorePackageName(failure.owner?.packageName) || isCorePackageName(failure.packageName)
 }
 
 function ownersFromFailures(
@@ -218,10 +193,22 @@ function identifyFromFailures(
   installedSet: ReadonlySet<string>
 ): PluginIdentifyResult | undefined {
   if (failures.length === 0) return undefined
-  const required = failures.filter(isRequiredFailure)
+  // The Host owns the required set. Unclassified core packages in legacy
+  // diagnostics must not let an unrelated optional failure win attribution.
+  const required = failures.filter(row => row.required === true)
+  if (!required.length) {
+    const unknown = failures.filter(row => row.required === undefined)
+    if (failures.length > 1 && unknown.some(row => !row.owner && !row.packageName)) return hint()
+    required.push(...unknown.filter(row => [row.packageName, row.owner?.packageName].some(
+      name => name !== undefined && !isThirdPartyPackageName(name)
+    )))
+  }
   const scoped = required.length > 0 ? required : failures
   const owned = ownersFromFailures(scoped, installedSet)
   if (owned.length > 0) return { plugins: owned, certain: true }
+  if (installedSet.has(COMPUTER_USE_SWITCH) && scoped.every(row =>
+    row.packageName && COMPUTER_USE_PACKAGE_NAMES.has(row.packageName) && row.stage !== 'skipped' && row.stage !== 'restart-required'
+  )) return hint([COMPUTER_USE_SWITCH])
   if (required.length > 0) {
     const modifiers = required.flatMap(failure =>
       (failure.modifiedBy ?? []).filter(name => installedThirdParty(name, installedSet)))
@@ -249,11 +236,17 @@ export async function identifyStartupRecovery(
   const failures = options.pluginFailures ?? []
   const diagnostic = options.diagnostic ?? ''
   const message = options.message ?? ''
-  const text = [message, diagnostic].filter(part => part.length > 0).join('\n')
+  const text = [crashHeadline(message), diagnostic].filter(part => part.length > 0).join('\n')
   const crashText = crashRelevantText(text)
 
   const fromFailures = identifyFromFailures(failures, installedSet)
   if (fromFailures !== undefined) return fromFailures
+
+  // An explicit loader failure can have ordinary Node frames. Match the
+  // controlled package in the failure sentence, never a path on the stack.
+  if (!failures.length && installedSet.has(COMPUTER_USE_SWITCH) && computerUseFailureNamed(crashText)) {
+    return hint(startupRecoveryTargets(crashHeadline(message), installed, crashText))
+  }
 
   const runtime = parsePluginRuntimeOwner(crashText)?.packageName
   if (options.dshHome !== undefined && options.profile !== undefined) {

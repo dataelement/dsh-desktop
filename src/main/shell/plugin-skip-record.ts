@@ -11,7 +11,6 @@ export interface PluginSkipRecord {
   entryId?: string
   reason?: 'crash' | 'hang' | 'retry'
   hangCount?: number
-  wholePackage?: boolean
   thisLaunch?: boolean
 }
 
@@ -102,7 +101,6 @@ function readRecord(value: unknown): PluginSkipRecord | undefined {
   if ('entryId' in row && (typeof row.entryId !== 'string' || !row.entryId)) return undefined
   if (row.reason !== 'crash' && row.reason !== 'hang' && row.reason !== 'retry') return undefined
   if ('hangCount' in row && (typeof row.hangCount !== 'number' || !Number.isSafeInteger(row.hangCount) || row.hangCount < 0)) return undefined
-  if ('wholePackage' in row && typeof row.wholePackage !== 'boolean') return undefined
   if ('thisLaunch' in row && typeof row.thisLaunch !== 'boolean') return undefined
   // Keep unknown fields from newer versions across unrelated mutations.
   return row as PluginSkipRecord
@@ -160,10 +158,11 @@ export async function activePluginSkips(
 }
 
 export function skipEnvironment(records: readonly PluginSkipRecord[]): string {
+  // Ignore legacy wholePackage hints. Only App Boot knows whether the current
+  // bundle actually disables a required entry and needs a wider skip.
   return JSON.stringify(records.map(record => ({
     packageName: record.packageName,
     ...(record.entryId === undefined || record.reason === 'crash' ? {} : { entryId: record.entryId }),
-    ...(record.wholePackage === true ? { wholePackage: true } : {}),
     ...(record.thisLaunch === true ? { thisLaunch: true } : {})
   })))
 }
@@ -194,16 +193,14 @@ export async function notePluginHang(
   packageName: string,
   pluginVersion: string,
   dshVersion: string,
-  entryId?: string,
-  wholePackage = false
+  entryId?: string
 ): Promise<PluginSkipRecord> {
   const next: PluginSkipRecord = {
     packageName,
     pluginVersion,
     dshVersion,
     reason: 'hang',
-    ...(entryId === undefined ? {} : { entryId }),
-    ...(wholePackage ? { wholePackage: true } : {})
+    ...(entryId === undefined ? {} : { entryId })
   }
   await updateSkips(dshHome, records => {
     const matches = (record: PluginSkipRecord) => record.packageName === packageName && record.entryId === entryId

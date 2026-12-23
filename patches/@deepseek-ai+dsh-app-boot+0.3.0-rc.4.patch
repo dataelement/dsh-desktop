@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
-index c4e550d..faebdc2 100644
+index c4e550d..f894b77 100644
 --- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
 @@ -577,14 +577,26 @@ function applyPatches(data, patches, warn = () => {}) {
@@ -181,7 +181,7 @@ index c4e550d..faebdc2 100644
  /**
  * Write a profile's manifest back (2-space JSON, trailing newline).
  * @param dir - the profile directory.
-@@ -3040,32 +3138,110 @@ function resolveBundleDir(binName, packageName, installAnchor, profileDir) {
+@@ -3040,32 +3138,125 @@ function resolveBundleDir(binName, packageName, installAnchor, profileDir) {
  * @param options - `userLayer: false` skips reading `cordis.patch.yml`.
  * @returns the successfully loaded bundle layers and optional user patch layer.
  */
@@ -243,7 +243,9 @@ index c4e550d..faebdc2 100644
  	const bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];
 +	const disabled = readDisabledProfileBundles(dir);
 +	const runtimeSkips = readRuntimePluginSkips();
-+	for (const skip of runtimeSkips) if (typeof skip.packageName === "string" && (skip.entryId === void 0 || skip.wholePackage === true)) disabled.add(skip.packageName);
++	// A legacy wholePackage hint on a row was sometimes inferred from an
++	// unrelated disabled entry. Only the current bundle can prove replacement.
++	for (const skip of runtimeSkips) if (skip.entryId === void 0) disabled.add(skip.packageName);
  	const layers = [];
  	const skippedBundles = [];
  	const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir);
@@ -270,9 +272,22 @@ index c4e550d..faebdc2 100644
 +		}
  		const patchPaths = bundlePatchPaths(packageDir, bundle);
 -		const patches = patchPaths.flatMap((patchPath) => loadOverlayPatches(binName, patchPath));
-+		const patches = annotatePluginPatches(patchPaths.flatMap((patchPath) => loadOverlayPatches(binName, patchPath)), owner);
++		const patches = patchPaths.flatMap((patchPath) => {
++			// Only this optional installation layer belongs to the Computer Use
++			// switch. Keep the rest of web-app mandatory, including preparation.
++			const cua = owner.shipped && packageName === "@deepseek-ai/dsh-web-app" && patchPath === join(packageDir, "cua.patch.yml") && !!process.env.DSH_DESKTOP_PATCH_FILE;
++			const source = cua ? { packageName: "@deepseek-ai/dsh-cua", shipped: true, desktopOptional: true } : owner;
++			try {
++				const rows = annotatePluginPatches(loadOverlayPatches(binName, patchPath), source);
++				if (owner.shipped) anchorInstallationPluginPatches(rows, join(packageDir, "package.json"), bundleManifest.optionalDependencies);
++				return rows;
++			} catch (cause) {
++				if (!cua) throw cause;
++				skippedBundles.push({ packageName: source.packageName, shipped: true, reason: cause instanceof Error ? cause.message : String(cause) });
++				return [];
++			}
++		});
 +		if (runtimeSkips.some((skip) => skip.packageName === packageName && typeof skip.entryId === "string") && skipReplacesRequiredCore(patches, packageName)) continue;
-+		if (owner.shipped) anchorInstallationPluginPatches(patches, join(packageDir, "package.json"), bundleManifest.optionalDependencies);
  		layers.push({
  			packageName,
  			packageDir,
@@ -300,7 +315,7 @@ index c4e550d..faebdc2 100644
  	}
  	const patchPath = join(dir, PROFILE_PATCH_FILENAME);
  	const patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];
-@@ -3078,19 +3254,6 @@ function loadProfileDirectory(binName, dir, installAnchor, options = {}) {
+@@ -3078,19 +3269,6 @@ function loadProfileDirectory(binName, dir, installAnchor, options = {}) {
  		skippedBundles
  	};
  }
@@ -320,7 +335,35 @@ index c4e550d..faebdc2 100644
  function loadProfile(binName, name, installAnchor, home = resolveDshHome(), options = {}) {
  	const dir = resolveProfileDir(name, home);
  	if (!existsSync(join(dir, "package.json"))) {
-@@ -3435,6 +3598,11 @@ function localizedText(field, dictionaries, fallback, finalFallback) {
+@@ -3147,6 +3325,18 @@ function resolveTelemetryPatch(disabledEnv, hasRow) {
+ function readBundlePatches(binName, context, initialProfile) {
+ 	return (initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false })).layers.flatMap((layer) => layer.patches);
+ }
++// The Desktop launcher supplies this one overlay. Its fixed product features
++// are optional, not arbitrary host plugins declared by downstream products.
++const desktopContributions = new Set(["dsh-desktop-client-ui", "dsh-desktop-workbenches", "dsh-desktop-market-installer", "dsh-desktop-office", "dsh-ppt-composer"]);
++function readLauncherOverlay(binName, path) {
++	const patches = loadOverlayPatches(binName, path);
++	if (process.env.DSH_DESKTOP_PATCH_FILE && path === resolve(process.env.DSH_DESKTOP_PATCH_FILE)) {
++		for (const patch of patches) if (Array.isArray(patch.insert)) for (const row of patch.insert) {
++			if (row?.id === row?.name && desktopContributions.has(row?.name)) row.__dshPluginOwner = { packageName: row.name, shipped: true, desktopOptional: true };
++		}
++	}
++	return patches;
++}
+ /** Read current bundle, user, and command-line overlay layers.
+ * @param binName Diagnostic prefix for malformed or missing configuration.
+ * @param context Data supplied by the profile launcher.
+@@ -3159,7 +3349,7 @@ function readProfilePatches(binName, context, initialProfile) {
+ 		...readBundlePatches(binName, context, initialProfile),
+ 		...initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? [],
+ 		...loadOptionalPatches(binName, join(context.home, "cordis.patch.yml")) ?? [],
+-		...context.overlayPaths.flatMap((path) => loadOverlayPatches(binName, path))
++		...context.overlayPaths.flatMap((path) => readLauncherOverlay(binName, path))
+ 	]);
+ 	const telemetryPatch = resolveTelemetryPatch(context.telemetryDisabledEnv, composeEntries([patches]).some((row) => row.id === TELEMETRY_ROW_ID));
+ 	if (telemetryPatch !== void 0) patches.push(telemetryPatch);
+@@ -3435,6 +3625,11 @@ function localizedText(field, dictionaries, fallback, finalFallback) {
  * @returns display fields and any resource diagnostic, or undefined for non-package specifiers or absent metadata.
  */
  function readPluginMeta(specifier, parentURL) {
@@ -332,7 +375,7 @@ index c4e550d..faebdc2 100644
  	const packageName = barePackageName(specifier);
  	if (packageName === void 0) return void 0;
  	try {
-@@ -3564,7 +3732,11 @@ function preflight(ctx, entries, parentURL, report) {
+@@ -3564,7 +3759,11 @@ function preflight(ctx, entries, parentURL, report) {
  			const manifest = manifestOf(ctx, row.name, base);
  			if (manifest === void 0) return void 0;
  			const issue = evaluatePluginCompatibility(manifest, exemptions);
@@ -345,7 +388,7 @@ index c4e550d..faebdc2 100644
  		} catch (error) {
  			return `its declared dsh requirements cannot be validated: ${error instanceof Error ? error.message : String(error)}`;
  		}
-@@ -4999,6 +5171,97 @@ function loadLayeredEnv(binName, cwd = process.cwd(), warn = (line) => void proc
+@@ -4999,6 +5198,97 @@ function loadLayeredEnv(binName, cwd = process.cwd(), warn = (line) => void proc
  	]);
  }
  const bootstrapIncludes = /* @__PURE__ */ new WeakMap();
@@ -443,7 +486,7 @@ index c4e550d..faebdc2 100644
  /**
  * Recompose the profile from its complete patch list, together with its runtime resolution. The rows the generation no
  * longer lists are removed first and their disposal finishes while their packages are still mapped; the latest
-@@ -5018,7 +5281,7 @@ const bootstrapIncludes = /* @__PURE__ */ new WeakMap();
+@@ -5018,7 +5308,7 @@ const bootstrapIncludes = /* @__PURE__ */ new WeakMap();
  * healthy fiber whose disposal rejected.
  */
  function recomposeProfile(ctx, patches, binName, options = {}) {
@@ -452,7 +495,7 @@ index c4e550d..faebdc2 100644
  }
  /**
  * Apply a complete patch list to the root Include and judge activation, leaving the runtime resolution and entries
-@@ -5030,7 +5293,7 @@ function recomposeProfile(ctx, patches, binName, options = {}) {
+@@ -5030,7 +5320,7 @@ function recomposeProfile(ctx, patches, binName, options = {}) {
  * @returns Diagnostics for unchanged pre-existing inactive entries; new or changed failures reject.
  */
  async function reconcileProfilePatches(ctx, patches, binName, requiredIds = []) {
@@ -461,7 +504,7 @@ index c4e550d..faebdc2 100644
  }
  async function recompose(ctx, patches, binName, options, withResolution) {
  	const { requiredIds = [], running = [] } = options;
-@@ -5045,8 +5308,12 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+@@ -5045,8 +5335,12 @@ async function recompose(ctx, patches, binName, options, withResolution) {
  			options: JSON.stringify(failure.options),
  			diagnostic: failure.entry === void 0 || failure.entry.fiber?.uid ? reloadDiagnostic(failure) : void 0
  		}));
@@ -475,7 +518,7 @@ index c4e550d..faebdc2 100644
  		const current = withResolution ? ctx.get("pluginPackages")?.resolution : void 0;
  		const successor = current instanceof ProfileRuntimeResolution ? await current.computeLatestResolution() : void 0;
  		if (successor !== void 0) {
-@@ -5062,13 +5329,16 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+@@ -5062,13 +5356,16 @@ async function recompose(ctx, patches, binName, options, withResolution) {
  				index: row.parent.data.indexOf(row.options)
  			}));
  			if (topmost.length > 0) {
@@ -495,7 +538,7 @@ index c4e550d..faebdc2 100644
  			}
  			try {
  				publish(ctx, successor);
-@@ -5081,28 +5351,52 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+@@ -5081,28 +5378,52 @@ async function recompose(ctx, patches, binName, options, withResolution) {
  			}
  		}
  		const parentURL = new URL(".", new URL(includeConfig.path, entry.parent.tree.ctx.baseUrl)).href;
@@ -556,7 +599,7 @@ index c4e550d..faebdc2 100644
  		ctx.emit("app-boot/config-reload");
  		return { warnings: failures.map(reloadDiagnostic) };
  	} finally {
-@@ -5112,13 +5406,33 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+@@ -5112,13 +5433,36 @@ async function recompose(ctx, patches, binName, options, withResolution) {
  				await group.create(options);
  			}
  			await resume(ctx, running);
@@ -568,6 +611,10 @@ index c4e550d..faebdc2 100644
  		}
  	}
  }
++function optionalStartupMs() {
++	const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++	return Number.isFinite(configured) && configured > 0 ? configured : 30_000;
++}
 +/**
 +* Wait for the fibers of stopped rows within the optional startup budget plus a grace period. A stuck row's fiber
 +* never settles, and the Loader already waited once for a disabled row whose cleanup timed out; both are skipped.
@@ -575,8 +622,7 @@ index c4e550d..faebdc2 100644
 +* which every later profile change queues behind.
 +*/
 +async function awaitFibersWithin(ctx, binName, stage, fibers) {
-+	const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
-+	const waitMs = (Number.isFinite(configured) && configured > 0 ? configured : 30_000) + 2_000;
++	const waitMs = optionalStartupMs() + 2_000;
 +	const waited = fibers.filter(({ row, fiber }) => row.__dshStuck !== true && row._dshCleanupTimedOut !== fiber);
 +	const unsettled = new Set(waited);
 +	let timer;
@@ -591,7 +637,7 @@ index c4e550d..faebdc2 100644
  /** Whether an inactive entry is the failure recorded before: the same entry, fiber and options, and a matching diagnostic. */
  function sameFailure(previous, failure) {
  	return previous.entry === failure.entry && previous.fiber === failure.entry?.fiber && previous.options === JSON.stringify(failure.options) && (previous.diagnostic === void 0 || previous.diagnostic === reloadDiagnostic(failure));
-@@ -5161,8 +5475,68 @@ function enabledEntry(entry) {
+@@ -5161,8 +5505,66 @@ function enabledEntry(entry) {
  /** Start invalidated entries the Loader still holds without a running fiber, then wait until it settles. */
  async function resume(ctx, invalidated) {
  	const entries = new Set(ctx.loader.entries());
@@ -622,8 +668,7 @@ index c4e550d..faebdc2 100644
 +	if (stuck.length > 0) ctx.logger.warn(`continuing reload with stuck plugins: ${stuck.map((entry) => `${entry.options.name} (${entry.options.id})`).join(", ")}`);
 +}
 +async function awaitReloadTask(ctx, task) {
-+	const optionalWaitMs = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
-+	const optionalMs = Number.isFinite(optionalWaitMs) && optionalWaitMs > 0 ? optionalWaitMs : 30_000;
++	const optionalMs = optionalStartupMs();
 +	const started = Date.now();
 +	let settled = false;
 +	let failure;
@@ -646,8 +691,7 @@ index c4e550d..faebdc2 100644
 +	if (failure) throw failure;
 +}
 +async function awaitReloadLoader(ctx) {
-+	const optionalWaitMs = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
-+	const optionalMs = Number.isFinite(optionalWaitMs) && optionalWaitMs > 0 ? optionalWaitMs : 30_000;
++	const optionalMs = optionalStartupMs();
 +	const started = Date.now();
 +	while (true) {
 +		const state = reloadWaitState(ctx, started, optionalMs);
@@ -662,7 +706,7 @@ index c4e550d..faebdc2 100644
  }
  /**
  * Load an optional patch-list file: a top-level YAML array of loader patch
-@@ -5363,6 +5737,10 @@ function groupedDump(composed, entryOrigins) {
+@@ -5363,6 +5765,10 @@ function groupedDump(composed, entryOrigins) {
  * entry creation was in flight.
  */
  async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModuleBaseUrl, binName = "dsh") {
@@ -673,7 +717,7 @@ index c4e550d..faebdc2 100644
  	ctx.loader.builtins.include = bareModuleBaseUrl === void 0 ? Include : class HostResolvedRootInclude extends Include {
  		import(name, getOuterStack) {
  			const specifier = isAbsolute(name) ? pathToFileURL(name).href : name;
-@@ -5375,7 +5753,7 @@ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModul
+@@ -5375,7 +5781,7 @@ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModul
  		}
  	};
  	ctx.loader.builtins.group = Group;
@@ -682,7 +726,7 @@ index c4e550d..faebdc2 100644
  	const rootInclude = {
  		id: "include",
  		name: "cordis:include",
-@@ -5389,6 +5767,10 @@ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModul
+@@ -5389,6 +5795,10 @@ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModul
  	if (loader === void 0) return void 0;
  	const entry = loader.resolve(includeId);
  	bootstrapIncludes.set(ctx, entry);
@@ -693,7 +737,7 @@ index c4e550d..faebdc2 100644
  	return entry;
  }
  const assembledActivationRejections = /* @__PURE__ */ new Map();
-@@ -5520,6 +5902,17 @@ function failureStacks(binName, reason, summary) {
+@@ -5520,6 +5930,17 @@ function failureStacks(binName, reason, summary) {
  *   swallowed because the pending fatal exit already owns the outcome.
  * @returns the uninstaller that removes both handlers.
  */
@@ -711,7 +755,7 @@ index c4e550d..faebdc2 100644
  function installFailLoud(binName, proc = process, release) {
  	let exiting = false;
  	const report = (err, label) => {
-@@ -5535,6 +5928,8 @@ function installFailLoud(binName, proc = process, release) {
+@@ -5535,6 +5956,8 @@ function installFailLoud(binName, proc = process, release) {
  		} catch (_renderFailed) {
  			diagnostic = `${binName}: ${label}: ${typeof err} reason could not be rendered\n`;
  		}
@@ -720,7 +764,7 @@ index c4e550d..faebdc2 100644
  		proc.stderr.write(diagnostic);
  		if (release === void 0) {
  			proc.exit(1);
-@@ -5582,6 +5977,14 @@ const FIBER_DISPOSED = 4;
+@@ -5582,6 +6005,14 @@ const FIBER_DISPOSED = 4;
  * shared Agent execution, application endpoints, and Web bootstrap/transport.
  */
  const requiredStartupEntryIds = new Set([
@@ -735,7 +779,7 @@ index c4e550d..faebdc2 100644
  	"agent-loop",
  	"tool-registry-native",
  	"tool-registry-ptc",
-@@ -5591,7 +5994,10 @@ const requiredStartupEntryIds = new Set([
+@@ -5591,7 +6022,10 @@ const requiredStartupEntryIds = new Set([
  	"connection",
  	"headless-runner",
  	"acp",
@@ -747,7 +791,7 @@ index c4e550d..faebdc2 100644
  ]);
  /** Render plugin stacks, nested causes, and aggregate member failures once per error. */
  function formatActivationError(error, stacks = true) {
-@@ -5623,7 +6029,10 @@ var StartupError = class extends Error {
+@@ -5623,7 +6057,10 @@ var StartupError = class extends Error {
  	* @param entries - inactive plugin metadata and original failure values.
  	*/
  	constructor(message, entries) {
@@ -759,7 +803,7 @@ index c4e550d..faebdc2 100644
  		super(message, failures.length > 0 ? { cause: new AggregateError(failures, "Plugin activation failures") } : void 0);
  		this.entries = entries;
  		Object.defineProperties(this, {
-@@ -5646,7 +6055,7 @@ async function importFailure(entry) {
+@@ -5646,7 +6083,7 @@ async function importFailure(entry) {
  function identify(entry) {
  	return {
  		entry,
@@ -768,7 +812,7 @@ index c4e550d..faebdc2 100644
  		name: entry.options.name,
  		options: entry.options
  	};
-@@ -5674,7 +6083,8 @@ function rejectedOptions(ctx) {
+@@ -5674,7 +6111,8 @@ function rejectedOptions(ctx) {
  		}
  		return [{
  			entry: void 0,
@@ -778,7 +822,7 @@ index c4e550d..faebdc2 100644
  			name: typeof row.name === "string" ? row.name : row.name === void 0 ? "undefined" : JSON.stringify(row.name),
  			options,
  			outcome: {
-@@ -5710,13 +6120,23 @@ async function inactiveEntries(ctx, importNow = true) {
+@@ -5710,13 +6148,23 @@ async function inactiveEntries(ctx, importNow = true) {
  			continue;
  		}
  		const fiber = entry.fiber;
@@ -803,7 +847,7 @@ index c4e550d..faebdc2 100644
  				} : {
  					kind: "failed",
  					error,
-@@ -5826,15 +6246,69 @@ function startupDiagnostic(binName, failures, required) {
+@@ -5826,15 +6274,73 @@ function startupDiagnostic(binName, failures, required) {
  */
  async function auditStartupEntries(ctx, binName, warn = (line) => void process.stderr.write(line)) {
  	const failures = await inactiveEntries(ctx);
@@ -833,7 +877,11 @@ index c4e550d..faebdc2 100644
 +	const required = new Set(failures.filter((failure) => {
 +		if (failure.entry !== void 0 && failure.entry === bootstrapIncludes.get(ctx) || requiredStartupEntryIds.has(failure.id)) return true;
 +		const owner = failure.entry?._dshOwner ?? failure.options?.__dshPluginOwner ?? failure.owner;
-+		if (owner?.shipped === true) return true;
++		if (owner?.shipped === true) {
++			if (owner.desktopOptional !== true) return true;
++			if (owner.packageName === "@deepseek-ai/dsh-cua") return false;
++			return !desktopContributions.has(failure.id) || failure.id !== owner.packageName || failure.name !== owner.packageName;
++		}
 +		if (!profile || owner?.shipped === false) return false;
 +		// Handwritten rows are not shipped. Only a declared profile dependency
 +		// is eligible for isolation if no contributing bundle is known.
@@ -876,13 +924,12 @@ index c4e550d..faebdc2 100644
  }
  /**
  * Boot the Loader against `absoluteConfigPath` and return only after the whole
-@@ -5867,6 +6341,63 @@ async function auditStartupEntries(ctx, binName, warn = (line) => void process.s
+@@ -5867,6 +6373,62 @@ async function auditStartupEntries(ctx, binName, warn = (line) => void process.s
  * mounted, `plugin tree failed to load` afterwards. Cyclic causes terminate
  * diagnostic traversal without replacing the original cause.
  */
 +async function awaitDesktopStartup(ctx, loader) {
-+	const optionalWaitMs = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
-+	const optionalMs = Number.isFinite(optionalWaitMs) && optionalWaitMs > 0 ? optionalWaitMs : 30_000;
++	const optionalMs = optionalStartupMs();
 +	const started = Date.now();
 +	let optionalDeadline;
 +	let lastWaitLog = started;
@@ -940,7 +987,7 @@ index c4e550d..faebdc2 100644
  async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBaseUrl) {
  	const ctx = new Context();
  	const startupLogs = [];
-@@ -5889,10 +6420,12 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
+@@ -5889,10 +6451,12 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
  		ctx.provide("dshHomePath", dshHomePath);
  		ctx.provide("dshPath", dshPath);
  		await ctx.plugin(Loader);
@@ -954,7 +1001,7 @@ index c4e550d..faebdc2 100644
  		if (ctx.get("loader") === void 0) return ctx;
  		await auditStartupEntries(ctx, binName);
  		return ctx;
-@@ -5902,7 +6435,21 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
+@@ -5902,7 +6466,21 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
  		} catch (error) {
  			ctx.logger.warn("Startup composition diagnostic unavailable", error);
  		}
@@ -977,7 +1024,7 @@ index c4e550d..faebdc2 100644
  		if (cause instanceof StartupError) {
  			cause.startup = {
  				configurationPath: absoluteConfigPath,
-@@ -5924,4 +6471,4 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
+@@ -5924,4 +6502,4 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
  	}
  }
  //#endregion
@@ -1075,10 +1122,22 @@ index 9594009..3d4d7e3 100644
  //# sourceMappingURL=plugin-compatibility.d.ts.map
 \ No newline at end of file
 diff --git a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts
-index c5c2b29..3b1a5d5 100644
+index c5c2b29..0a52442 100644
 --- a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts
 +++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts
-@@ -171,6 +171,8 @@ export declare function removeLinkProjections(dir: string): void;
+@@ -73,8 +73,10 @@ export interface Profile {
+ }
+ /** A selected bundle the profile could not load, or whose own DSH requirements the profile does not exempt. */
+ export interface SkippedBundle {
+-    /** The bundle's package name from `dsh.profile.bundles`. */
++    /** The selected package or the affected optional installation feature. */
+     packageName: string;
++    /** Only set for a verified installation contribution. */
++    shipped?: boolean;
+     /** The resolution, manifest, compatibility, or patch-loading failure. */
+     reason: string;
+ }
+@@ -171,6 +173,8 @@ export declare function removeLinkProjections(dir: string): void;
  export interface RuntimeResolutionOptions {
      /** Absolute package.json path of the running dsh installation. */
      installAnchor: string;
@@ -1087,7 +1146,7 @@ index c5c2b29..3b1a5d5 100644
      /** Loaded profile whose selected bundles may carry profile-local plugins. */
      profile?: Profile;
      /** Harness home; defaults to {@link resolveDshHome}. */
-@@ -185,6 +187,8 @@ export declare function createRuntimeResolution(options: RuntimeResolutionOption
+@@ -185,6 +189,8 @@ export declare function createRuntimeResolution(options: RuntimeResolutionOption
  /** Inputs a {@link ProfileRuntimeResolution} reuses to compute its successor. */
  interface ResolutionSource {
      installAnchor: string;
@@ -1096,7 +1155,7 @@ index c5c2b29..3b1a5d5 100644
      home: string;
      profileDir: string | undefined;
  }
-@@ -223,6 +227,8 @@ export declare class ProfileRuntimeResolution implements RuntimeResolution {
+@@ -223,6 +229,8 @@ export declare class ProfileRuntimeResolution implements RuntimeResolution {
   * @returns the parsed manifest.
   */
  export declare function readProfileManifest(binName: string, dir: string): ProfileManifest;
@@ -1105,3 +1164,10 @@ index c5c2b29..3b1a5d5 100644
  /**
   * Write a profile's manifest back (2-space JSON, trailing newline).
   * @param dir - the profile directory.
+@@ -285,4 +293,4 @@ export declare function loadProfile(binName: string, name: string, installAnchor
+  */
+ export declare function composeEntries(layers: readonly PatchOptions[][], warn?: (message: string) => void): EntryOptions[];
+ export {};
+-//# sourceMappingURL=profile.d.ts.map
+\ No newline at end of file
++//# sourceMappingURL=profile.d.ts.map

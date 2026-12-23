@@ -270,7 +270,7 @@ export function inactiveEntryFailures(
 }
 
 export function skippedBundleFailures(
-  skipped: readonly { packageName?: string; reason?: string }[]
+  skipped: readonly { packageName?: string; reason?: string; shipped?: boolean }[]
 ): PluginStartupFailure[] {
   return skipped.flatMap(item => {
     if (typeof item.packageName !== 'string' || item.packageName.length === 0) return []
@@ -279,6 +279,7 @@ export function skippedBundleFailures(
     return [{
       stage: 'prepare',
       packageName: item.packageName,
+      ...(item.shipped === true ? { shipped: true } : {}),
       chain: [],
       message: reason,
       owner: { packageName: item.packageName }

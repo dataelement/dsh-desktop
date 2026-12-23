@@ -217,6 +217,8 @@ it('reports a stuck row that later fails as an apply failure', () => {
 
 it('does not publish a platform-unsupported bundle as a startup failure', async () => {
   const { skippedBundleFailures } = await import('../../src/host/fatal-diagnostic')
+  expect(skippedBundleFailures([{ packageName: '@deepseek-ai/dsh-cua', shipped: true, reason: 'missing patch' }]))
+    .toMatchObject([{ shipped: true, stage: 'prepare', packageName: '@deepseek-ai/dsh-cua' }])
   expect(skippedBundleFailures([
     { packageName: 'win-only', reason: 'UnsupportedBundlePlatformError: Bundle supports Host platforms win32; the DSH Host is running darwin' }
   ])).toEqual([])
