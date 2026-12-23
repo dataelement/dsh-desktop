@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { isMap, isScalar, isSeq, parseDocument, type YAMLMap } from 'yaml'
+import { isAlias, isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap } from 'yaml'
 import { profileCordisPatchPath } from '../recovery/plugin-recovery'
 import { COMPUTER_USE_SWITCH } from './computer-use-identity'
 import { appendPatchEntry } from './patch-layer'
@@ -23,14 +23,34 @@ function switchRow(enabled: boolean): string {
  * The `ui-cua` config that takes effect in one patch file. The loader replaces
  * `config` as a whole, so the last row that has one decides every key.
  */
-function effectiveSwitchConfig(rows: readonly unknown[]): YAMLMap | undefined {
-  let effective: YAMLMap | undefined
-  for (const item of rows) {
-    if (!isUiCua(item)) continue
-    const config = item.get('config', true)
-    if (isMap(config)) effective = config
+function effectiveSwitchConfig(document: Document) {
+  if (!isSeq(document.contents)) return undefined
+  const resolve = (node: unknown) => isAlias(node) ? node.resolve(document) : node
+  const scalar = (node: unknown) => {
+    const resolved = resolve(node)
+    return isScalar(resolved) ? resolved.value : undefined
   }
-  return effective
+  for (let i = document.contents.items.length - 1; i >= 0; i--) {
+    const raw = document.contents.items[i]
+    const row = resolve(raw)
+    if (!isMap(row) || row.has('insert') || !row.has('config')) continue
+    const id = row.get('id', true)
+    const name = row.get('name', true)
+    if (scalar(id) !== SWITCH_ROW || (name !== undefined && scalar(name) !== COMPUTER_USE_SWITCH)) continue
+    const original = row.get('config', true)
+    const config = resolve(original)
+    const flag = isMap(config) ? config.get('enabled', true) : undefined
+    const value = scalar(flag)
+    // Resolve aliases for display only. Editing a source anchor could change another plugin.
+    const shared = [raw, id, name, original, flag].some(node => isAlias(node) || ((isMap(node) || isScalar(node)) && node.anchor))
+    return {
+      config,
+      shared,
+      enabled: typeof value === 'boolean' ? value : undefined,
+      valid: isMap(config) && (flag === undefined || typeof value === 'boolean')
+    }
+  }
+  return undefined
 }
 
 /**
@@ -40,8 +60,7 @@ function effectiveSwitchConfig(rows: readonly unknown[]): YAMLMap | undefined {
 export function computerUseSwitchValue(patchText: string): boolean | undefined {
   const document = parseDocument(patchText)
   if (document.errors.length > 0 || !isSeq(document.contents)) return undefined
-  const enabled = effectiveSwitchConfig(document.contents.items)?.get('enabled')
-  return typeof enabled === 'boolean' ? enabled : undefined
+  return effectiveSwitchConfig(document)?.enabled
 }
 
 /**
@@ -68,9 +87,11 @@ export function setComputerUseEnabled(
   if (document.contents !== null && !isSeq(document.contents)) {
     return { error: 'cordis.patch.yml is not an entry list' }
   }
-  if (computerUseSwitchValue(patchText) === enabled) return { text: patchText, changed: false }
-  const config = document.contents === null ? undefined : effectiveSwitchConfig(document.contents.items)
-  const edited = (config === undefined ? undefined : editSwitchConfig(patchText, config, enabled))
+  const current = effectiveSwitchConfig(document)
+  if (current?.shared) return { error: 'ui-cua uses a YAML alias or anchor. Check the shared configuration in cordis.patch.yml. No files were changed.' }
+  if (current && !current.valid) return { error: 'Cannot verify ui-cua.config in cordis.patch.yml. No files were changed.' }
+  if ((current?.enabled ?? true) === enabled) return { text: patchText, changed: false }
+  const edited = (isMap(current?.config) ? editSwitchConfig(patchText, current.config, enabled) : undefined)
     ?? appendPatchEntry(patchText, switchRow(enabled))
   if ('error' in edited) return { error: `cordis.patch.yml was left unchanged: ${edited.error}` }
   if (computerUseSwitchValue(edited.text) !== enabled) {
@@ -137,7 +158,6 @@ export async function writeComputerUseEnabled(
     if (!isMissing(error)) return { ok: false, detail: message(error) }
     original = ''
   }
-  if (enabled && computerUseSwitchValue(original) === undefined) return { ok: true, changed: false }
   const result = setComputerUseEnabled(original, enabled)
   if ('error' in result) return { ok: false, detail: result.error }
   return await persist(path, result)
@@ -165,29 +185,16 @@ async function readHomeOverride(dshHome: string, forWrite = false): Promise<bool
       if (forWrite) throw new Error('Cannot verify $DSH_HOME/cordis.patch.yml. No files were changed.')
       return undefined
     }
-    if (document.contents === null) return undefined
-    let enabled: boolean | undefined
-    for (const row of document.contents.items) {
-      if (!isUiCua(row) || row.has('insert') || !row.has('config')) continue
-      const config = row.get('config', true)
-      const value = isMap(config) ? config.get('enabled') : undefined
-      if (forWrite && (!isMap(config) || (value !== undefined && typeof value !== 'boolean'))) {
-        throw new Error('Cannot verify ui-cua.config in $DSH_HOME/cordis.patch.yml. No files were changed.')
-      }
-      enabled = value !== false
+    const current = effectiveSwitchConfig(document)
+    if (!current) return undefined
+    if (forWrite && (current.shared || !current.valid)) {
+      throw new Error('Cannot verify ui-cua.config in $DSH_HOME/cordis.patch.yml. No files were changed.')
     }
-    return enabled
+    return current.enabled ?? true
   } catch (error: unknown) {
     if (isMissing(error)) return undefined
     throw error
   }
-}
-
-function isUiCua(item: unknown): item is YAMLMap {
-  if (!isMap(item)) return false
-  if (item.get('id') !== SWITCH_ROW) return false
-  const name = item.get('name')
-  return name === undefined || name === COMPUTER_USE_SWITCH
 }
 
 function isMissing(error: unknown): boolean {

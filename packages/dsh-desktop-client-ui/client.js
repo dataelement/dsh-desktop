@@ -402,38 +402,30 @@ window.__ModuleLoader__.load({
     const FAILURE_NS = 'desktopPluginFailures'
     const failureMessages = {
       zh: {
-        skipped: '已跳过，修复后请点重试', once: '本次未加载', timeout: '启动超时', failed: '未能启动', chat: '暂时无法登录或对话。',
-        retry: '重试', update: '更新', disable: '停用', details: '插件详情', dismiss: '关闭', restart: '重启', logs: '查看日志', busy: '处理中…',
+        skipped: '已跳过，修复后请点重试', once: '本次未加载', timeout: '启动超时', failed: '未能启动',
+        market: '暂时无法安装、更新和卸载插件。', client: '页面加载失败', retryPage: '重试本页面同步',
+        retry: '重试', update: '详情与更新', disable: '停用', details: '插件详情', dismiss: '关闭', restart: '重启', logs: '查看日志', busy: '处理中…',
         confirmDisable: '确认在当前配置中停用 {name}？插件文件和数据会保留。',
-        confirmUpdate: '将 {name} 从 {from} 更新至 {to}？此次更新会影响当前配置中的所有会话。',
         confirmRestart: '立即重启 Harness？正在运行的任务可能会中断。',
-        restartRequired: '插件已更新，重启 Harness 后才能加载新版本。',
-        updateLater: '已安装更新，重启后生效。', skippedUpdate: '已安装更新。本次启动已跳过该插件，请重启后检查加载状态。',
-        restored: '更新未完成，已回滚到原版本。', restoreLater: '更新未完成，已回滚到原版本，重启后生效。',
-        restoreFailed: '更新和回滚均失败，请查看插件详情和日志，必要时重新安装。',
-        restoreOverridden: '更新未完成，原版本的恢复被其他配置覆盖。请检查插件详情。',
-        noUpdate: '未找到兼容的正式更新版本。', stale: '插件状态已变化，请查看插件详情。',
-        updated: '已安装更新，请在插件详情确认加载状态。', disabled: '已停用。', later: '操作已保存，重启后生效。',
-        unavailable: '操作未完成，请查看插件详情或日志。', refused: '无法查询版本，请在插件详情检查来源和网络。'
+        restartRequired: '插件已安装，重启 Harness 后生效。',
+        stale: '插件状态已变化，请查看插件详情。',
+        disabled: '已停用。', later: '操作已保存，重启后生效。',
+        unavailable: '操作未完成，请查看插件详情或日志。'
       },
       en: {
-        skipped: 'Skipped. Retry after fixing', once: 'Not loaded this time', timeout: 'Startup timed out', failed: 'Failed to start', chat: 'Sign-in or chat is temporarily unavailable.',
-        retry: 'Retry', update: 'Update', disable: 'Disable', details: 'Plugin details', dismiss: 'Dismiss', restart: 'Restart', logs: 'View logs', busy: 'Working…',
+        skipped: 'Skipped. Retry after fixing', once: 'Not loaded this time', timeout: 'Startup timed out', failed: 'Failed to start',
+        market: 'Plugin installation, updates and removal are temporarily unavailable.', client: 'Page module failed to load', retryPage: 'Retry page sync',
+        retry: 'Retry', update: 'Details and updates', disable: 'Disable', details: 'Plugin details', dismiss: 'Dismiss', restart: 'Restart', logs: 'View logs', busy: 'Working…',
         confirmDisable: 'Disable {name} in this profile? Its files and data will be kept.',
-        confirmUpdate: 'Update {name} from {from} to {to}? This affects all sessions in this profile.',
         confirmRestart: 'Restart Harness now? This may interrupt running tasks.',
-        restartRequired: 'Plugin updated. Restart Harness to load the new version.',
-        updateLater: 'Update installed. Restart to apply it.', skippedUpdate: 'Update installed. This plugin was skipped this launch. Restart to check its activation.',
-        restored: 'Update not completed. The previous version was restored.', restoreLater: 'Update not completed. Restart to apply the restored version.',
-        restoreFailed: 'Update and rollback failed. Check plugin details and logs; you may need to reinstall.',
-        restoreOverridden: 'Update not completed. Another setting overrides the restored version. Check plugin details.',
-        noUpdate: 'No compatible stable update found.', stale: 'The plugin changed. Check its details.',
-        updated: 'Update installed. Check plugin details for activation status.', disabled: 'Disabled.', later: 'Saved. Restart to apply the change.',
-        unavailable: 'Action not completed. Check plugin details or logs.', refused: 'Could not check versions. Check the source and network in plugin details.'
+        restartRequired: 'Plugin installed. Restart Harness to apply the change.',
+        stale: 'The plugin changed. Check its details.',
+        disabled: 'Disabled.', later: 'Saved. Restart to apply the change.',
+        unavailable: 'Action not completed. Check plugin details or logs.'
       }
     }
 
-    // Only use Host-listed registry releases. Never install by guessed spec, approve builds or grant exemptions here.
+    // Official package details own version selection, confirmation, update and rollback.
     function pluginFailureActions(ctx, bridge) {
       const unwrap = answer => {
         if (!answer?.ok) throw new Error('Remote unavailable')
@@ -441,8 +433,14 @@ window.__ModuleLoader__.load({
       }
       return async (action, row, t, current, retain) => {
         const { name, version } = row
-        if (action === 'details') {
-          ctx.get('pluginNavigation').openBundle(name)
+        if (action === 'retryPage') {
+          const entries = ctx.get('modules').entries
+          if (entries.state.getSnapshot().syncing) return
+          await entries.retry()
+          return
+        }
+        if (action === 'details' || action === 'update') {
+          if (ctx.get('pluginNavigation').openBundle(name) === false) return 'unavailable'
           return
         }
         if (action === 'retry' || action === 'logs' || action === 'restart') {
@@ -455,42 +453,18 @@ window.__ModuleLoader__.load({
         const inventory = unwrap(await manager.listBundles({ names: [name] }))
         const item = inventory.find(bundle => bundle.name === name)
         if (!current() || !item?.installed || item.readOnlyReason || item.official || (version && version !== item.version)) return 'stale'
-        let change
-        if (action === 'disable') {
-          if (!item.enabled) return 'disabled'
-          if (!window.confirm(t('confirmDisable', { name }))) return
-          retain()
-          change = unwrap(await manager.setBundleEnabled(name, false))
-        } else if (action === 'update') {
-          const list = unwrap(await manager.listVersions(name, {}))
-          if (list.status !== 'listed') return 'refused'
-          if (!current() || list.installed !== item.version) return 'stale'
-          const candidate = list.versions.find(v => v.bundle && !v.prerelease && v.incompatible === undefined && v.deprecated === undefined)
-          if (!candidate) return 'noUpdate'
-          if (!window.confirm(t('confirmUpdate', { name, from: list.installed, to: candidate.version }))) return
-          retain()
-          const result = unwrap(await manager.updateBundle(name, candidate.version, { registry: list.registry }))
-          if (result.step !== 'install') return 'unavailable'
-          if (result.restore) {
-            switch (result.restore.application) {
-              case 'applied': return 'restored'
-              case 'restart-required': return 'restoreLater'
-              case 'overridden': return 'restoreOverridden'
-              default: return 'restoreFailed'
-            }
-          }
-          change = result.result
-          if (change?.application === 'restart-required') return 'updateLater'
-          // Updating the package does not rewrite this running Host's launch-time skip list.
-          if (change?.application === 'applied' && row.status === 'skipped') return 'skippedUpdate'
-        }
+        if (action !== 'disable') return 'unavailable'
+        if (!item.enabled) return 'disabled'
+        if (!window.confirm(t('confirmDisable', { name }))) return
+        retain()
+        const change = unwrap(await manager.setBundleEnabled(name, false))
         if (change?.application === 'restart-required') return 'later'
         if (change?.application !== 'applied') return 'unavailable'
-        return action === 'update' ? 'updated' : 'disabled'
+        return 'disabled'
       }
     }
 
-    function FailureRow({ row, t, execute, dismiss, compact, retain, restartRequired }) {
+    function FailureRow({ row, t, execute, dismiss, compact, retain, restartRequired, clientFailure, syncing }) {
       const { detached, recurring } = row
       const [feedback, setFeedback] = React.useState('')
       const [secondary, setSecondary] = React.useState('')
@@ -502,11 +476,11 @@ window.__ModuleLoader__.load({
       }, [])
       const label = row.entryId ? `${row.name} (${row.entryId})` : row.name
       const button = action => React.createElement('button', {
-        key: action, type: 'button', disabled: busy || (action === 'retry' && !row.version), 'aria-label': `${t(action)} ${label}`,
+        key: action, type: 'button', disabled: busy || (action === 'retry' && !row.version) || (action === 'retryPage' && syncing), 'aria-label': `${t(action)} ${label}`,
         onClick: async () => {
           if (action === 'dismiss') return dismiss(done || detached)
-          // A failed restart or details navigation must not erase the update/rollback result.
-          const report = ['details', 'logs', 'restart'].includes(action) ? setSecondary : setFeedback
+          // Failed navigation must not erase a completed action.
+          const report = ['details', 'update', 'logs', 'restart', 'retryPage'].includes(action) ? setSecondary : setFeedback
           setSecondary('')
           setBusy(true)
           try {
@@ -521,19 +495,22 @@ window.__ModuleLoader__.load({
       }, t(action))
       // A receipt describes an earlier occurrence. On reactivation the Host
       // owns the current state, even if the old disable completes late.
-      const stale = recurring && ['disabled', 'updated', 'later', 'updateLater', 'skippedUpdate'].includes(feedback)
+      const stale = recurring && ['disabled', 'later'].includes(feedback)
       React.useEffect(() => {
         if (stale) { setFeedback(''); retain(false) }
       }, [stale, retain])
       const receipt = stale ? '' : feedback
-      const restart = restartRequired || ['later', 'updateLater', 'skippedUpdate', 'restoreLater'].includes(receipt)
-      const done = restart || ['disabled', 'updated', 'restoreFailed', 'restoreOverridden'].includes(receipt)
-      const actions = row.status === 'once' ? [] : restart ? ['restart', 'details'] : !row.thirdParty ? ['restart', 'logs']
+      const restart = restartRequired || receipt === 'later'
+      const done = restart || receipt === 'disabled'
+      const actions = row.status === 'client' ? ['retryPage', 'logs'] : row.status === 'once' ? [] : restart ? ['restart', 'details'] : !row.thirdParty ? ['restart', 'logs']
         : done || detached ? ['details', 'logs']
-          : compact ? ['retry', 'details'] : ['retry', 'update', 'disable', 'details', 'logs']
+          : compact ? ['retry', 'details'] : ['retry', 'update', 'disable', 'logs']
       const result = done || detached
       return React.createElement('div', { className: 'dsh-plugin-failure-row' },
-        React.createElement('span', null, `${label} · ${t(result ? receipt || (restartRequired ? 'restartRequired' : 'busy') : row.status)} ${!result && row.affectsChat ? t('chat') : ''}`),
+        React.createElement('span', null, `${label} · ${t(result ? receipt || (restartRequired ? 'restartRequired' : 'busy') : row.status)}`),
+        !result && row.name === 'dsh-desktop-market-installer' && React.createElement('span', null, t('market')),
+        clientFailure && React.createElement('span', null, t('client')),
+        clientFailure && button('retryPage'),
         ...actions.map(button), (!compact || result) && button('dismiss'),
         receipt && !result && React.createElement('span', null, t(receipt)),
         busy && (!result || receipt) && React.createElement('span', null, t('busy')),
@@ -543,7 +520,8 @@ window.__ModuleLoader__.load({
     const failureKey = row => row.status === 'restartRequired' ? JSON.stringify([row.name, row.version, row.status])
       : JSON.stringify([row.name, row.version, row.entryId, row.status, row.thirdParty])
 
-    function PluginFailureNotice({ bridge, execute, t }) {
+    function PluginFailureNotice({ bridge, execute, t, clientState }) {
+      const page = React.useSyncExternalStore(clientState.subscribe, clientState.getSnapshot)
       const [rows, setRows] = React.useState(new Map())
       const [collapsed, setCollapsed] = React.useState(new Set())
       const storageKey = 'dsh-desktop-plugin-notice-dismissed'
@@ -553,11 +531,11 @@ window.__ModuleLoader__.load({
       })
       React.useEffect(() => bridge.subscribe(next => setRows(previous => {
         // Only confirmed operations survive removal. If a removed failure
-        // recurs, keep rollback diagnostics but not an old success receipt.
+        // recurs, do not reuse an old success receipt.
         const current = new Map()
         for (const row of next) {
           const key = failureKey(row)
-          if (current.has(key) && !row.affectsChat) continue
+          if (current.has(key)) continue
           const old = previous.get(key)
           current.set(key, { ...row, retained: old?.retained, recurring: old?.detached || old?.recurring })
         }
@@ -568,14 +546,15 @@ window.__ModuleLoader__.load({
       })), [bridge])
       const visible = [], compact = []
       // A skipped bundle can have several failed entries, but its update and restart are package-wide.
-      const restarts = new Map(), receipts = new Map()
+      const restarts = new Map()
+      // Only the official page store owns client failures. Never copy them into Host skip records.
+      const pageFailures = new Set(page.failures.map(failure => failure.id))
       for (const [key, row] of rows) {
         if (row.status === 'restartRequired') restarts.set(row.name, key)
-        if (row.retained) receipts.set(row.name, key)
       }
       for (const [key, row] of rows) {
         const restartKey = restarts.get(row.name)
-        if (restartKey && ((receipts.get(row.name) ?? restartKey) !== key || collapsed.has(restartKey))) continue
+        if (restartKey && (restartKey !== key || collapsed.has(restartKey))) continue
         const retain = (value = true) => setRows(previous => {
           const next = new Map(previous)
           const item = previous.get(key)
@@ -599,7 +578,15 @@ window.__ModuleLoader__.load({
         }
         const group = minimized ? compact : visible
         group.push(React.createElement(FailureRow, {
+          clientFailure: pageFailures.delete(row.name), syncing: page.syncing,
           key, row, t, execute, dismiss, retain, restartRequired: Boolean(restartKey), compact: minimized
+        }))
+      }
+      for (const name of pageFailures) {
+        const key = `client:${name}`
+        if (!collapsed.has(key)) visible.push(React.createElement(FailureRow, {
+          key, row: { name, status: 'client' }, t, execute, syncing: page.syncing,
+          dismiss: () => setCollapsed(old => new Set(old).add(key))
         }))
       }
       const panel = (id, group) => group.length ? React.createElement('div', { id, role: 'status', className: 'dsh-plugin-failure' }, ...group) : null
@@ -613,7 +600,7 @@ window.__ModuleLoader__.load({
       const execute = pluginFailureActions(ctx, bridge)
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({
         name: 'shell.overlay', id: 'desktop-plugin-failures', locale: FAILURE_NS,
-        inject: () => ({ bridge, execute, t: ctx.locale.bind(FAILURE_NS) })
+        inject: () => ({ bridge, execute, t: ctx.locale.bind(FAILURE_NS), clientState: ctx.get('modules').entries.state })
       }, PluginFailureNotice))
     }
 

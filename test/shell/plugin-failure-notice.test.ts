@@ -15,11 +15,11 @@ describe('desktop plugin notice bridge', () => {
       { stage: 'hang', packageName: 'e', shipped: true, entryId: 'llm', message: 'fiber state 1' },
       { stage: 'prepare', packageName: 'f', message: 'supports Host platforms' }, null
     ])).toEqual([
-      { name: 'a', version: '1', status: 'skipped', thirdParty: true, affectsChat: false },
-      { name: 'b', status: 'once', thirdParty: true, affectsChat: false },
-      { name: 'updated', version: '2', status: 'restartRequired', thirdParty: true, affectsChat: false },
-      { name: 'c', status: 'failed', thirdParty: true, affectsChat: false },
-      { name: 'e', status: 'timeout', thirdParty: false, affectsChat: true }
+      { name: 'a', version: '1', status: 'skipped', thirdParty: true },
+      { name: 'b', status: 'once', thirdParty: true },
+      { name: 'updated', version: '2', status: 'restartRequired', thirdParty: true },
+      { name: 'c', status: 'failed', thirdParty: true },
+      { name: 'e', status: 'timeout', thirdParty: false }
     ])
   })
 

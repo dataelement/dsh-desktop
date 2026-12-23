@@ -13,8 +13,7 @@ export function pluginFailureNotices(value: unknown) {
     return [{
       name, status, version: failure.pluginVersion ?? failure.owner?.version,
       ...(failure.shipped || !failure.entryId ? {} : { entryId: failure.entryId }),
-      thirdParty: !failure.shipped && !name.startsWith('@deepseek-ai/'),
-      affectsChat: /(?:^|[:/])(?:llm|credentials|authorization)$/u.test(failure.entryId ?? name)
+      thirdParty: !failure.shipped && !name.startsWith('@deepseek-ai/')
     }]
   })
 }

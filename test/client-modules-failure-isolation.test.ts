@@ -22,7 +22,7 @@ interface FakeEntry {
   id: string
   options: { id?: string; name: string }
   failure?: Error
-  fiber?: { state: number }
+  fiber?: { state: number; ctx?: { fiber: unknown } }
 }
 
 interface FakeLoader {
@@ -94,6 +94,28 @@ function failingLoader(id = 'broken-plugin'): FakeLoader {
 }
 
 describe('client workbench failure isolation', () => {
+  it('does not let an unrelated or superseded fiber clear the current page failure', async () => {
+    const api = await loadClientModules()
+    const modules = api.createClientModuleSystem({ mode: 'queue', pendingQueue: [] },
+      { id: '@deepseek-ai/dsh-client-modules', exports: api }, { boot: boot([]), staticModules: [] })
+    const loader = failingLoader()
+    let status: ((fiber: unknown) => unknown) | undefined
+    loader.ctx.on = (event, listener) => { if (event === 'internal/status') status = listener }
+    const create = loader.create
+    loader.create = async (...args) => {
+      const id = await create(...args)
+      const entry = loader.resolve(id)
+      entry.fiber = { state: 0, ctx: { fiber: { entry, state: 0 } } }
+      return id
+    }
+    await modules.entries.start(loader, modules.manifest)
+    const entry = loader.resolve('broken-plugin')
+    expect(status).toBeTypeOf('function')
+    status?.({ entry: { ...entry }, state: 2 })
+    status?.({ entry, state: 2 })
+    expect(modules.entries.state.getSnapshot().failures).toHaveLength(1)
+  })
+
   it('keeps client boot alive and records a failed optional plugin', async () => {
     const api = await loadClientModules()
     const wire = boot(['dsh-desktop-workbenches'])

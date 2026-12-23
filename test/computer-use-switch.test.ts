@@ -40,6 +40,34 @@ it('changes only the Computer Use enabled flag', () => {
   expect(setComputerUseEnabled(turnedOff.text, false)).toEqual({ text: turnedOff.text, changed: false })
 })
 
+it.each([
+  ['map alias wins', '- id: ui-cua\n  config: &on { enabled: true }\n- id: ui-cua\n  config: { enabled: false }\n- id: ui-cua\n  config: *on\n', true],
+  ['boolean alias', '- id: ui-cua\n  config: { enabled: &off false }\n- id: ui-cua\n  config: { enabled: *off }\n', false],
+  ['row alias', '- &off { id: ui-cua, config: { enabled: false } }\n- id: ui-cua\n  config: { enabled: true }\n- *off\n', false],
+  ['shared anchor', '- id: ui-cua\n  config: &config { enabled: false }\n- id: other\n  config: *config\n', false],
+  ['empty config alias', '- id: ui-cua\n  config: &defaults {}\n- id: ui-cua\n  config: *defaults\n', true]
+] as const)('matches Harness and refuses unsafe Profile writes (%s)', async (_label, text, expected) => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-cua-alias-'))
+  const directory = join(home, 'profiles', 'desktop')
+  const path = join(directory, 'cordis.patch.yml')
+  await mkdir(directory, { recursive: true })
+  await writeFile(path, text)
+  const entries = composeEntries([[{ insert: [{ id: 'ui-cua', name: COMPUTER_USE_SWITCH }, { id: 'other', name: 'other' }] }], loadOverlayPatches('dsh', path)])
+  const config = entries.find(row => row.id === 'ui-cua')?.config as { enabled?: boolean }
+  expect(config.enabled ?? true).toBe(expected)
+  expect(await readComputerUseEnabled(home, 'desktop', 'darwin')).toBe(expected)
+  for (const enabled of [false, true]) {
+    expect(setComputerUseEnabled(text, enabled)).toMatchObject({ error: expect.stringContaining('YAML') })
+    expect(await writeComputerUseEnabled(home, 'desktop', enabled)).toMatchObject({ ok: false, detail: expect.stringContaining('YAML') })
+  }
+  expect(await readFile(path, 'utf8')).toBe(text)
+})
+
+it('does not reject an unrelated alias while editing a plain ui-cua config', () => {
+  const text = '- id: other\n  config: &saved {}\n- id: unrelated\n  config: *saved\n- id: ui-cua\n  config: { enabled: true }\n'
+  expect(setComputerUseEnabled(text, false)).toEqual({ changed: true, text: text.replace('enabled: true', 'enabled: false') })
+})
+
 it('writes the switch atomically and leaves the rest of the profile patch', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-cua-switch-'))
   const directory = join(home, 'profiles', 'desktop')

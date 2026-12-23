@@ -177,7 +177,7 @@ async function fixture(failure: Failure, optional = true, requiredConsumer = fal
   ]
   if (requiredConsumer) registrations.push({
     id: 'required-consumer',
-    factory: () => ({ inject: ['missingWorkbenchAPI'], apply() {} })
+    factory: () => ({ inject: ['missingConsumerAPI'], apply() {} })
   })
   const entries = registrations.map(({ id }) => ({
     id, url: `/??${id}/client.js&rev=1`, rev: '1',
@@ -208,6 +208,27 @@ async function settleWithin(task: Promise<void>, ms: number) {
 }
 
 describe('real web shell workbench failure isolation', () => {
+  it('drops a late active entry from page failures without syncing the whole graph or clearing an unrelated failure', async () => {
+    const test = await fixture('pending', true, true)
+    const update = vi.fn()
+    const dispose = test.modules.entries.state.subscribe(update)
+    try {
+      await test.bootAndMount()
+      const failures = () => test.modules.entries.state.getSnapshot().failures.map(row => row.id)
+      expect(failures()).toEqual(['broken-plugin', 'required-consumer'])
+      update.mockClear()
+      test.ctx.reflect.provide('missingWorkbenchAPI', true)
+      await vi.waitFor(() => expect(failures()).toEqual(['required-consumer']))
+      expect(update).toHaveBeenCalled()
+      test.ctx.reflect.provide('missingConsumerAPI', true)
+      await vi.waitFor(() => expect(failures()).toEqual([]))
+      expect(test.ctx.get('marketActive')).toBe(true)
+    } finally {
+      dispose()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
   it('rejects a late script at registration instead of labeling its factory with the new revision', async () => {
     vi.useFakeTimers()
     const test = await fixture('script', true, false, 'broken-plugin', true, true)
