@@ -76,6 +76,32 @@ it('delivers activation without a timer, preserving sibling failures, and resend
   } finally { monitor.dispose(); vi.useRealTimers() }
 })
 
+it('uses a verified installed package fallback for a hand-written row without loader ownership', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-hand-row-'))
+  const release = vi.fn()
+  let ctx: Awaited<ReturnType<typeof boot>> | undefined
+  try {
+    await writeFile(join(dir, 'cordis.yml'), '[]\n')
+    await mkdir(join(dir, 'node_modules', 'demo'), { recursive: true })
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { demo: '1.0.0' } }))
+    await writeFile(join(dir, 'node_modules', 'demo', 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0', exports: './index.mjs' }))
+    await writeFile(join(dir, 'node_modules', 'demo', 'index.mjs'), 'export function apply() {}\n')
+    ctx = await boot('test', join(dir, 'cordis.yml'), [{ insert: [{ id: 'hand', name: 'demo' }] }])
+    const row = [...ctx.loader.entries()].find(entry => entry.options.id === 'hand')
+    expect(row).toBeDefined()
+    const evidence = watchPluginActivations(ctx, release, name => name === 'demo'
+      ? { packageName: 'demo', pluginVersion: '1.0.0', entryId: 'hand' } : undefined)
+    evidence.observe([{ entry: row as never }])
+    // The fallback is consulted only for a bare package name on an ACTIVE
+    // current instance; a file path cannot be inferred as a package.
+    expect(evidence.initial()).toEqual([{ packageName: 'demo', pluginVersion: '1.0.0', entryId: 'hand' }])
+    expect(release).not.toHaveBeenCalled()
+  } finally {
+    await ctx?.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('coalesces real events, retries a failed read, falls back when quiet and stops on disposal', async () => {
   vi.useFakeTimers()
   const ctx = new Context()

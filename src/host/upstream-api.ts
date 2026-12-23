@@ -68,16 +68,22 @@ interface DesktopEntry extends Entry {
   _dshLoadCurrent?(generation: number): boolean
 }
 
-function activeRow(entry: DesktopEntry): PluginActivation | undefined {
+type ActivationFallback = (entryName: string) => PluginActivation | undefined
+
+function activeRow(entry: DesktopEntry, fallback?: ActivationFallback): PluginActivation | undefined {
   const { _dshOwner: owner, _dshEntryId: entryId, _dshInitGeneration: generation } = entry
-  if (entry.fiber?.state !== 2 || !owner?.packageName || owner.shipped !== false || !owner.version || !entryId
-    || generation === undefined || !entry._dshLoadCurrent?.(generation)) return undefined
-  return { packageName: owner.packageName, pluginVersion: owner.version, entryId }
+  if (entry.fiber?.state !== 2 || !entryId || generation === undefined || !entry._dshLoadCurrent?.(generation)) return undefined
+  const name = entry.options.name
+  const resolved = owner?.packageName && owner.shipped === false && owner.version
+    ? { packageName: owner.packageName, pluginVersion: owner.version }
+    : fallback?.(name)
+  if (!resolved) return undefined
+  return { ...resolved, entryId }
 }
 
 /** Only a current, successfully activated instance can resolve a timeout.
  * A timed-out import has no fiber yet, so pin its Loader generation as well. */
-export function watchPluginActivations(ctx: Context, recovered: (row: PluginActivation) => void) {
+export function watchPluginActivations(ctx: Context, recovered: (row: PluginActivation) => void, fallback?: ActivationFallback) {
   const pending = new WeakMap<Entry, number>()
   ctx.on('internal/status', fiber => {
     const entry: DesktopEntry | undefined = fiber.entry
@@ -85,7 +91,7 @@ export function watchPluginActivations(ctx: Context, recovered: (row: PluginActi
     // A synchronous apply can emit ACTIVE before registry.plugin returns the fiber to the Loader.
     queueMicrotask(() => {
       if (entry.fiber?.ctx.fiber !== fiber || pending.get(entry) !== entry._dshInitGeneration) return
-      const row = activeRow(entry)
+      const row = activeRow(entry, fallback)
       if (!row) return
       pending.delete(entry)
       recovered(row)
@@ -98,7 +104,7 @@ export function watchPluginActivations(ctx: Context, recovered: (row: PluginActi
       }
     },
     initial() {
-      return [...ctx.loader.entries()].flatMap(entry => activeRow(entry) ?? [])
+      return [...ctx.loader.entries()].flatMap(entry => activeRow(entry, fallback) ?? [])
     }
   }
 }

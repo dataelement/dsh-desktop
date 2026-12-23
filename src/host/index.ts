@@ -18,6 +18,8 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 
 const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/u
+const isThirdPartyPackageName = (name: string) => /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu.test(name)
+  && !name.startsWith('@deepseek-ai/') && name !== '@deepseek-ai/dsh-base' && name !== '@deepseek-ai/dsh-web-app'
 
 export function packageManagerEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -174,7 +176,13 @@ async function main(): Promise<void> {
     ...skippedBundleFailures(profile.skippedBundles)
   ], names => readFailureBundles(projectDir, names))
   let monitor: ReturnType<typeof watchPluginFailures> | undefined
-  const activations = watchPluginActivations(ctx, row => monitor?.activated(row))
+  const activations = watchPluginActivations(ctx, row => monitor?.activated(row), entryName => {
+    if (!isThirdPartyPackageName(entryName)) return undefined
+    const installed = readFailureBundles(projectDir, new Set([entryName])).get(entryName)
+    return installed?.version === undefined ? undefined : {
+      packageName: entryName, pluginVersion: installed.version, entryId: entryName
+    }
+  })
   const collectFailures = async () => {
     const inactive = await inactiveEntries(ctx, false)
     activations.observe(inactive)
