@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -77,6 +78,61 @@ it('observes an initialization once even if two callers share it', async () => {
   await Promise.all([entry.init(), entry.init()])
   expect(fiber.await).toHaveBeenCalledOnce()
   expect(notify).toHaveBeenCalledExactlyOnceWith(['loader'])
+})
+
+it.each([1, 2])('bounds the entire file-watch import phase when module %i stalls', async stalled => {
+  // Two namespaces exporting the same plugin exercise both primary import and importRemaining.
+  vi.useFakeTimers()
+  vi.stubEnv('DSH_OPTIONAL_STARTUP_MS', '300')
+  try {
+    const plugin = { apply() {} }
+    const rows = [1, 2].map(i => ({
+      parent: { tree: { ctx: { baseUrl: 'file:///fixture/' } } },
+      moduleNamespace: { default: plugin }, options: { name: `file:///fixture/mod-${i}.mjs` }
+    }))
+    const loadCache = new Map(rows.map(row => [row.options.name, {
+      url: row.options.name, linked: [], module: { getNamespace: () => row.moduleNamespace }
+    }]))
+    let finish: (value: object) => void = () => { throw new Error('missing deferred import') }
+    const late = new Promise<object>(resolve => { finish = resolve })
+    const importer = vi.fn(async (url: string) => {
+      if (url.endsWith(`${stalled}.mjs`)) return late
+      await new Promise(resolve => setTimeout(resolve, 200))
+      return { default: plugin }
+    })
+    const rollback = vi.fn(), remove = vi.fn()
+    const runtime = { fibers: [] }
+    const hmr = Object.create(Hmr.prototype) as {
+      runExclusive(operation: () => Promise<void>): Promise<void>; partialReload(): Promise<void>
+    }
+    Object.assign(hmr, {
+      executing: new AsyncLocalStorage(), operations: Promise.resolve(),
+      internal: { loadCache }, accepted: new Set(loadCache.keys()), declined: new Set(),
+      analyzeChanges: async () => {}, evict: () => rollback,
+      ctx: {
+        loader: { entries: () => rows, import: importer, unwrapExports: (ns: { default: object }) => ns.default },
+        registry: { get: () => runtime, delete: remove }, logger: { warn() {} }
+      }
+    })
+    const result = hmr.runExclusive(() => hmr.partialReload()).catch((err: Error) => err.message)
+    const next = vi.fn(async () => {})
+    const queued = hmr.runExclusive(next)
+    await vi.advanceTimersByTimeAsync(299)
+    expect(importer).toHaveBeenCalledTimes(stalled)
+    expect(next).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(next).toHaveBeenCalledOnce()
+    expect(await result).toMatch(/import.*restart required/)
+    await queued
+    finish({ default: plugin })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(rollback).toHaveBeenCalledOnce()
+    expect(remove).not.toHaveBeenCalled()
+    expect(importer).toHaveBeenCalledTimes(stalled)
+  } finally {
+    vi.unstubAllEnvs()
+    vi.useRealTimers()
+  }
 })
 
 it('reports only the still-live task when a loader wait expires', async () => {
