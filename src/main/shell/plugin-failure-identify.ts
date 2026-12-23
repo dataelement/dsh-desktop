@@ -225,8 +225,13 @@ function identifyFromFailures(
   const scoped = required.length > 0 ? required : failures
   const owned = ownersFromFailures(scoped, installedSet)
   if (owned.length > 0) return { plugins: owned, certain: true }
+  // Anchored installation entries may carry a resolved URL instead of a bare
+  // child package name. Trust the audited layer owner, not a pathname match.
   if (installedSet.has(COMPUTER_USE_SWITCH) && scoped.every(row =>
-    row.packageName && COMPUTER_USE_PACKAGE_NAMES.has(row.packageName) && row.stage !== 'skipped' && row.stage !== 'restart-required'
+    row.stage !== 'skipped' && row.stage !== 'restart-required' && (
+      (row.shipped === true && row.owner?.packageName === COMPUTER_USE_SWITCH) ||
+      (row.packageName && COMPUTER_USE_PACKAGE_NAMES.has(row.packageName))
+    )
   )) return hint([COMPUTER_USE_SWITCH])
   if (required.length > 0) {
     const modifiers = required.flatMap(failure =>

@@ -291,6 +291,8 @@ describe('plugin failure identification', () => {
     for (const failure of [
       new DesktopHostFatalError(message, stack),
       new DesktopHostFatalError('startup failed', message + '\n' + stack),
+      new DesktopHostFatalError('startup failed', stack, [{ stage: 'import', shipped: true,
+        packageName: 'file:///app/runtime-group.js', owner: { packageName: cua } }]),
       new DesktopHostFatalError('startup failed', stack, [{ ...row, required: true }]),
       new DesktopHostFatalError('startup failed', stack, [{ ...row, required: false }])
     ]) {
