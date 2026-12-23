@@ -81,7 +81,7 @@ interface DesktopEntry extends Entry {
   _dshLoadCurrent?(generation: number): boolean
 }
 
-type ActivationFallback = (entryName: string) => PluginActivation | undefined
+type ActivationFallback = (entryName: string, entryId: string) => PluginActivation | undefined
 
 function activeRow(entry: DesktopEntry, fallback?: ActivationFallback): PluginActivation | undefined {
   const { _dshOwner: owner, _dshEntryId: entryId, _dshInitGeneration: generation } = entry
@@ -89,7 +89,7 @@ function activeRow(entry: DesktopEntry, fallback?: ActivationFallback): PluginAc
   const name = entry.options.name
   const resolved = owner?.packageName && owner.shipped === false && owner.version
     ? { packageName: owner.packageName, pluginVersion: owner.version }
-    : fallback?.(name)
+    : fallback?.(name, entryId)
   if (!resolved) return undefined
   return { ...resolved, entryId }
 }

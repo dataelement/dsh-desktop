@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path'
 import { beforeAll, expect, it } from 'vitest'
 import { DesktopHostProcess } from '../../src/main/shell/backend/host-process'
 import { writeDesktopProductPatch } from '../../src/main/shell/product-patch'
+import { createPluginRecoveryController } from '../../src/main/shell/plugin-recovery-controller'
+import { readPluginSkipRecords } from '../../src/main/shell/plugin-skip-record'
 import { SAFE_MODE_PROFILE } from '../../src/shared/safe-mode-profile'
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
 import { COMPUTER_USE_OFF_PATCH } from './pin-computer-use-off'
@@ -87,3 +89,61 @@ it('isolates a Computer Use runtime group import without losing the web-app bund
   }))
   expect(ready.enabledPlugins).toContain('include:session-controller')
 }, 45_000)
+
+it('clears a hand-written row after a real Host timeout and late activation', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
+  const directory = join(home, 'profiles', 'desktop')
+  const plugin = join(directory, 'node_modules', 'hand-plugin')
+  const controller = createPluginRecoveryController(home, false, '4')
+  try {
+    await mkdir(plugin, { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop', private: true, dependencies: { 'hand-plugin': '1.0.0' },
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
+    }))
+    await writeFile(join(directory, 'cordis.yml'), '[]\n')
+    await writeFile(join(directory, 'cordis.patch.yml'), [
+      '- insert:',
+      '    - id: hand-plugin-row',
+      '      name: hand-plugin',
+      ''
+    ].join('\n'))
+    await writeFile(join(plugin, 'package.json'), JSON.stringify({
+      name: 'hand-plugin', version: '1.0.0', type: 'module', exports: './index.mjs'
+    }))
+    await writeFile(join(plugin, 'index.mjs'), 'await new Promise(resolve => setTimeout(resolve, 1_200)); export function apply() {}\n')
+    const patch = await writeDesktopProductPatch(home)
+    let recovered: Promise<void> | undefined
+    let releaseRecovered: (() => void) | undefined
+    recovered = new Promise(resolve => { releaseRecovered = resolve })
+    const host = new DesktopHostProcess({
+      node: createRequire(import.meta.url)('electron') as string,
+      entry: hostBundle,
+      runtimeDir: resolve(import.meta.dirname, '../..'),
+      projectDir: directory,
+      dshHome: home,
+      profile: 'desktop',
+      environment: {
+        DSH_DESKTOP_PATCH_FILE: patch,
+        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(false),
+        DSH_OPTIONAL_STARTUP_MS: '100'
+      },
+      onPluginStatus: (rows, active) => {
+        void controller.publish(rows, active, () => {})
+          .then(() => releaseRecovered?.())
+      }
+    })
+    try {
+      const ready = await host.start()
+      await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
+      expect(ready.pluginFailures).toEqual(expect.arrayContaining([expect.objectContaining({ entryId: 'hand-plugin-row', stage: 'hang' })]))
+      await controller.enterWorkspace()
+      await Promise.race([recovered, new Promise((_, reject) => setTimeout(() => reject(new Error('late activation not reported')), 3_000))])
+      expect(await readPluginSkipRecords(home)).toEqual([])
+    } finally {
+      await host.stop()
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+}, 30_000)

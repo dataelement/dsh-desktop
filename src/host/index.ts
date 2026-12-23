@@ -174,8 +174,8 @@ async function main(): Promise<void> {
     ...skippedBundleFailures(profile.skippedBundles)
   ], names => readFailureBundles(projectDir, names))
   let monitor: ReturnType<typeof watchPluginFailures> | undefined
-  const activations = watchPluginActivations(ctx, row => monitor?.activated(row), entryName => {
-    return installedPluginActivation(projectDir, entryName, entryName)
+  const activations = watchPluginActivations(ctx, row => monitor?.activated(row), (entryName, entryId) => {
+    return installedPluginActivation(projectDir, entryName, entryId)
   })
   const collectFailures = async () => {
     const inactive = await inactiveEntries(ctx, false)

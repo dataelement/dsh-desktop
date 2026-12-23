@@ -5,7 +5,7 @@ import { parse } from 'yaml'
 import { removeTree } from '../profile/remove-tree'
 import { COMPUTER_USE_SWITCH, readComputerUseEnabled } from '../profile/computer-use-switch'
 import { bundleEntryIds, prunePatchLayer } from '../profile/patch-layer'
-import { isThirdPartyPackageName } from '../../shared/plugin-package'
+import { isPackageName, isThirdPartyPackageName } from '../../shared/plugin-package'
 
 /**
  * Directories under the profile's node_modules that no longer belong to any
@@ -68,7 +68,6 @@ interface ProfileLockfile {
 
 export type ProfilePluginRemovalRunner = (pluginName: string) => Promise<boolean>
 
-const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
 
 function yamlPackageNamePattern(packageName: string): RegExp {
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -224,7 +223,7 @@ export async function bundleRecoveryHints(
   packageNames: readonly string[],
   entryIds: readonly string[]
 ): Promise<string[]> {
-  const names = [...new Set(packageNames.filter(name => PACKAGE_NAME_PATTERN.test(name)))]
+    const names = [...new Set(packageNames.filter(isPackageName))]
   const ids = new Set(entryIds)
   if (!names.length && !ids.size) return []
   const matches: string[] = []
