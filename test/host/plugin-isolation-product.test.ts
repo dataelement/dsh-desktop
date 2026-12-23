@@ -111,7 +111,7 @@ it('clears a hand-written row after a real Host timeout and late activation', as
     await writeFile(join(plugin, 'package.json'), JSON.stringify({
       name: 'hand-plugin', version: '1.0.0', type: 'module', exports: './index.mjs'
     }))
-    await writeFile(join(plugin, 'index.mjs'), 'await new Promise(resolve => setTimeout(resolve, 1_200)); export function apply() {}\n')
+    await writeFile(join(plugin, 'index.mjs'), 'await new Promise(resolve => setTimeout(resolve, 2_500)); export function apply() {}\n')
     const patch = await writeDesktopProductPatch(home)
     let recovered: Promise<void> | undefined
     let releaseRecovered: (() => void) | undefined
