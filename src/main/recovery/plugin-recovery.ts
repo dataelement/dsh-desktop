@@ -223,7 +223,7 @@ export async function bundleRecoveryHints(
   packageNames: readonly string[],
   entryIds: readonly string[]
 ): Promise<string[]> {
-    const names = [...new Set(packageNames.filter(isPackageName))]
+  const names = [...new Set(packageNames.filter(isPackageName))]
   const ids = new Set(entryIds)
   if (!names.length && !ids.size) return []
   const matches: string[] = []
