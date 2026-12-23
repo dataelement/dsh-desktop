@@ -189,8 +189,11 @@ it.each([...(process.platform === 'darwin' ? [['darwin', 'arm64'], ['darwin', 'x
       expect(requirements.files).toContainEqual({ path: 'office-wasm/' + asset + '.zst' })
     }
     expect(Object.keys(requirements.requiredPackages).some(name => name.includes('node-addon-system-win32'))).toBe(false)
-    const { officialWindowsPayloadFiles } = require('../scripts/cua-windows/official-payload.cjs')
-    for (const name of officialWindowsPayloadFiles) {
+    const { officialWindowsPayloadFiles, runtimeWindowsPayloadFiles } = require('../scripts/cua-windows/official-payload.cjs')
+    expect(officialWindowsPayloadFiles).toContain('CuaProtocol.pdb')
+    expect(runtimeWindowsPayloadFiles).toEqual(officialWindowsPayloadFiles.filter(name => name !== 'CuaProtocol.pdb'))
+    expect(requirements.files.some(file => file.path.endsWith('/CuaProtocol.pdb'))).toBe(false)
+    for (const name of runtimeWindowsPayloadFiles) {
       expect(requirements.files).toContainEqual({
         path: 'app.asar/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/' + name,
         unpacked: true, executable: name.endsWith('.exe')

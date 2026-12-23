@@ -4,15 +4,16 @@ import { withHostProfileUse } from './profile-use'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { localDragResource } from './file-drag'
 import { installOperationDiagnostics } from './operation-diagnostics'
-import { authenticateDesktopHost, enabledPluginIds, pluginOperationHost, quitInspectionHost, runHostProfile } from './upstream-api'
+import { authenticateDesktopHost, enabledPluginIds, inactiveEntries, installedPluginActivation, loadHostProfile, onPluginInventoryChange, pluginOperationHost, quitInspectionHost, readFailureBundles, runHostProfile, watchPluginActivations } from './upstream-api'
+import { createPluginFailureStatus, watchPluginFailures } from './plugin-failure-status'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerOfficeEngineResolution } from '../../build/office-engine-resolution.mjs'
 import { HIDE_CONSOLE_BOOTSTRAP_ENV } from 'dsh-desktop-market-installer/windows-hide-console'
-import { formatFatalDiagnostic } from './fatal-diagnostic'
+import { collectPluginStartupFailures, formatFatalDiagnostic, inactiveEntryFailures, skippedBundleFailures, skippedLaunchFailures } from './fatal-diagnostic'
 import { installDesktopQuitInspection, type DesktopQuitInspection } from './quit-inspection'
 export { formatFatalDiagnostic } from './fatal-diagnostic'
-import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
+import { loadLayeredEnv, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 
@@ -62,7 +63,8 @@ async function main(): Promise<void> {
   // not executed. Outside a package the registration does nothing.
   registerOfficeEngineResolution(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'))
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
-  const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
+  const name = profileName()
+  const profile = loadHostProfile(name, projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
   const packageManager = process.argv[5] === undefined ? undefined : {
     command: process.execPath,
@@ -71,7 +73,7 @@ async function main(): Promise<void> {
   }
   const application = runHostProfile(runtimeDir, {
     environment: loadLayeredEnv('dsh'),
-    profile: profileName(),
+    profile: name,
     patchFiles: productPatchFiles(),
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(packageManager === undefined ? {} : { packageManager })
@@ -167,13 +169,34 @@ async function main(): Promise<void> {
   const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
   const enabledPlugins = await enabledPluginIds(ctx)
   if (!canPublish()) return
+  const status = createPluginFailureStatus([
+    ...skippedLaunchFailures(process.env.DSH_DESKTOP_SKIP_PLUGINS),
+    ...skippedBundleFailures(profile.skippedBundles)
+  ], names => readFailureBundles(projectDir, names))
+  let monitor: ReturnType<typeof watchPluginFailures> | undefined
+  const activations = watchPluginActivations(ctx, row => monitor?.activated(row), (entryName, entryId) => {
+    return installedPluginActivation(projectDir, entryName, entryId)
+  })
+  const collectFailures = async () => {
+    const inactive = await inactiveEntries(ctx, false)
+    activations.observe(inactive)
+    return status.collect(inactiveEntryFailures(inactive))
+  }
+  const pluginFailures = await collectFailures()
   sendIpc({
     type: 'ready',
     url,
     injections,
     // Named Loader ids, with anonymous ids replaced by their module name.
-    enabledPlugins
+    enabledPlugins,
+    pluginActivations: activations.initial(),
+    ...(pluginFailures.length === 0 ? {} : { pluginFailures })
   })
+  monitor = watchPluginFailures(status, pluginFailures, collectFailures, (next, pluginActivations) => {
+    if (canPublish()) sendIpc({ type: 'plugin-status', pluginActivations, ...(next.length === 0 ? {} : { pluginFailures: next }) })
+  })
+  ctx.effect(() => monitor?.dispose)
+  onPluginInventoryChange(ctx, monitor.change)
 }
 
 function sendIpc(message: object, callback?: (error: Error | null) => void): void {
@@ -214,7 +237,13 @@ if (isDirectRun()) {
   startup.catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
     const diagnostic = formatFatalDiagnostic(error)
-    sendIpc({ type: 'fatal', message, diagnostic })
+    const pluginFailures = collectPluginStartupFailures(error)
+    sendIpc({
+      type: 'fatal',
+      message,
+      diagnostic,
+      ...(pluginFailures.length === 0 ? {} : { pluginFailures })
+    })
     console.error(error)
     process.exitCode = 1
     if (process.connected) process.disconnect()

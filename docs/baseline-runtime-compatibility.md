@@ -47,19 +47,23 @@ events, request validation) and `test/windows-menu-bar.test.ts` (seat,
 labels, popup request). Visual checks on Windows (DPI, zoom, maximize,
 collapsed sidebar, caption buttons) are still required.
 
-## 插件 Harness 版本声明采用告警策略
+## 桌面普通 Profile 的插件兼容策略
 
-目标：`dsh-app-boot` 和 `dsh-plugin-manager` 的 `0.1.7-rc.2` 补丁。
-适用于所有插件的 Harness peer 版本范围声明，不设包名白名单，也不限于 rc.1 → rc.2。
-版本范围不包含当前 Harness 时，安装检查、Profile 组合预检、运行时行预检及 manager 启用检查输出告警并继续尝试。
+目标：`dsh-app-boot` 和 `dsh-plugin-manager` 的 `0.3.0-rc.4` 补丁。
+桌面普通 Host 为自己的 Profile 选择试运行策略，独立 CLI、配置编辑器和安全模式不继承该策略。已装插件版本声明不匹配时允许尝试加载和重新启用，列表保留真实行及运行状态，不以声明告警替代实际运行错误。
+本次不改桌面新装时的告警策略，也不引入自动豁免；更新仍要求兼容版本。提示中的更新、停用和详情由桌面自有插件调用官方管理接口，重试仅清除跳过状态。
 告警表示兼容性未经确认，不能当作实际加载成功；不修改第三方 manifest 或自动写入版本豁免。
 
 Profile 组合仍从当前 Profile 和安装 anchor 解析；普通 Profile 与 Safe Mode 的依赖解析范围不变。
-缺包、损坏的 manifest/YAML、非字符串 peer 字段及实际 import/apply/activation 错误仍保留原始诊断和恢复入口。
+非字符串 peer 字段仍保留原始诊断。第三方组合包缺包或清单/patch 损坏时跳过该包并继续启动；`dsh-base`、`dsh-web-app`、用户 `cordis.patch.yml` 和 Profile 清单损坏仍抛错。非核心插件 import/apply/activation 失败或启动超时只停自己，进入应用后提示原因；核心项失败仍进入恢复入口。Host 的 `ready.pluginFailures` 带上行 id、包名、归属和加载链。弄崩 Host 或连续两次卡住的第三方插件写入跳过记录，并在下次启动的插件初始化前生效。核心项失败不误指第三方插件；替换核心项的插件被跳过时跳过整包并恢复原来的核心项。崩溃归因只看崩溃输出；没有归属时不把先前隔离插件的堆栈当成原因。堆栈顶部是核心包时只把第三方列为可能原因。核心项自己报错时不怪无关卡住插件。停用、改配置、重新启用或更换卡住的插件不得堵住后续安装或启停。HMR 无法确认旧实例已停止时，返回待重启，不再强行热替换；安装成功不等于新模块已激活。只改核心配置的插件按行跳过时保留其余行。可选插件导入卡住按启动超时放行。卡住的行只在配置变化、强制恢复或同名更新时重启；导入放行后完成、失败、停用或移除时，后续重载不得卡住，迟到导入不得重新启动已停用或已移除的行。把失败行换成仍在导入的模块时，重载也要在可选超时后放行。隔离标记不出现在返回给用户的更新失败文本里。Host 退出附带的日志噪声不作为崩溃原因。跳过记录写失败不影响已经成功的启动；重试清除失败时要如实说明。桌面 `profileBundlePackageBackend` 未启动时，插件安装、更新和卸载直接失败，不退回官方 pnpm 流程。
 仅放宽版本声明门禁，不放宽 generation 依赖闭包与宿主单例校验。
+
+超时后转为普通错误时仍保留本轮超时计数；只有同一插件、版本和行的当前实例确实激活时才清零。状态列表暂时为空、停用、更新中的移除都不是激活证据。旧记录里的 `wholePackage` 不用于扩大行级跳过，是否需要恢复原核心项只按当前组合包的实际补丁判断。
 安装告警进入安装输出和日志，启动告警按同一声明及运行时版本在每个进程中去重。
 
-回归：`profile-boot-preflight.test.ts`、`plugin-startup-failure.test.ts`、`plugin-version-policy.test.mjs`。
+自动重启只在工作区挂载前、有可核实且唯一的第三方崩溃栈证据时执行一次。异步上下文、日志提到包名或多个互相冲突的归属都不足以自动停用。首次启动与恢复重试共用工作区加载流程；只有当前 Host 对应的网页完成挂载才持久化该次崩溃跳过。无法确定原因时用户可以手动选择本次不加载第三方插件，或进入安全模式。
+
+回归：`profile-boot-preflight.test.ts`、`shell/plugin-failure-identify.test.ts`、`shell/host-failure-intake.test.ts`、`shell/plugin-skip-record.test.ts`、`desktop-plugin-failure-actions.test.mjs`、`plugin-version-policy.test.mjs`。
 覆盖旧声明正常运行、实际 API 失败、损坏输入、manager 安装不回滚及 manifest 不变。
 当上游支持宿主选择同等告警策略时，改用公开配置并移除此策略补丁。
 

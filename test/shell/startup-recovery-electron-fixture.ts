@@ -32,6 +32,10 @@ const watchdog = setTimeout(() => {
 app.whenReady().then(async () => {
   installDesktopProtocol(name => join(pageBuild, name))
   await acceptEarlyClick()
+  await acceptUnknownFailure('primary')
+  await acceptUnknownFailure('safe-mode')
+  await acceptUnknownFailure('empty')
+  await acceptUnknownFailure('already-skipped')
   await acceptDuplicateClick()
   await acceptLoadFailure()
   await acceptWindowClose()
@@ -66,6 +70,39 @@ async function acceptEarlyClick(): Promise<void> {
   const state = readFileSync(join(home, 'profiles', 'desktop', '.dsh-market', 'state.json'), 'utf8')
   if (!state.includes('dsh-better-sidebar')) throw new Error('desktop plugin was not disabled')
   console.log('PASS early-click')
+}
+
+async function acceptUnknownFailure(button: 'primary' | 'safe-mode' | 'empty' | 'already-skipped'): Promise<void> {
+  const home = join(fixtureRoot, `unknown-${button}`)
+  if (button !== 'empty') writeProfile(home, 'example-plugin')
+  const window = openWindow()
+  const actions: string[] = []
+  const script = button === 'empty' || button === 'already-skipped' ? `
+    const main = document.getElementById('primary')
+    if (!main.checkVisibility() || main.disabled || main.textContent !== '进入安全模式') throw new Error('Missing primary Safe Mode')
+    if (document.getElementById('safe-mode').checkVisibility()) throw new Error('Duplicate Safe Mode')
+    main.click()` : `
+    for (const [id, text] of [['primary', '本次不加载第三方插件启动'], ['safe-mode', '进入安全模式']]) {
+      const button = document.getElementById(id)
+      if (!button.checkVisibility() || button.disabled || button.textContent !== text) throw new Error('Missing recovery action: ' + id)
+    }
+    document.getElementById(${JSON.stringify(button)}).click()`
+  try {
+    await runStartupRecovery(session(home, window, { value: false }, {
+      plugins: [], message: 'unknown failure',
+      skippedAllThirdParty: button === 'already-skipped',
+      show: url => clickBeforeLoad(window, url, script),
+      skipThirdPartyThisLaunch: () => { actions.push('skip') },
+      enterSafeMode: () => { actions.push('safe-mode') },
+      relaunch: () => { actions.push('relaunch') },
+      quit: () => { actions.push('quit') }
+    }))
+  } finally {
+    destroy(window)
+  }
+  const expected = button === 'primary' ? 'skip,relaunch' : 'safe-mode'
+  if (actions.join(',') !== expected) throw new Error(`unexpected recovery actions: ${actions.join(',')}`)
+  console.log(`PASS unknown-${button}`)
 }
 
 async function acceptDuplicateClick(): Promise<void> {
@@ -169,7 +206,7 @@ function session(
   home: string,
   window: BrowserWindow,
   quitting: { value: boolean },
-  overrides: Pick<StartupRecoverySessionOptions, 'plugins' | 'message' | 'show' | 'relaunch' | 'quit'>
+  overrides: Pick<StartupRecoverySessionOptions, 'plugins' | 'message' | 'show' | 'relaunch' | 'quit' | 'skipThirdPartyThisLaunch' | 'enterSafeMode' | 'skippedAllThirdParty'>
 ): StartupRecoverySessionOptions {
   return {
     dshHome: home,

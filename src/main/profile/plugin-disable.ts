@@ -1,13 +1,13 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { isSeq, parse, parseDocument } from 'yaml'
+import { parse } from 'yaml'
 import {
   forgetPlugin,
   readMarketState,
   removePatchRowOverrides,
   setPluginDisabled
 } from 'dsh-desktop-market-installer/plugin-state'
-import { bundleEntryIds } from './patch-layer'
+import { appendPatchEntry, bundleEntryIds } from './patch-layer'
 import { COMPUTER_USE_SWITCH, writeComputerUseEnabled } from './computer-use-switch'
 import { profileCordisPatchPath, profilePackageJsonPath } from '../recovery/plugin-recovery'
 
@@ -56,38 +56,6 @@ function rowBlockPattern(rowId: string, disabled: boolean): RegExp {
 
 function rowBlock(rowId: string, disabled: boolean): string {
   return `- id: ${rowId}\n  disabled: ${disabled ? 'true' : 'false'}\n`
-}
-
-function withoutComments(text: string): string {
-  return text.replace(/^[ \t]*#.*$/gm, '').trim()
-}
-
-/**
- * Append one top-level entry to a patch layer, as dsh-market's appendPatchEntry
- * does: an empty or comment-only file takes the entry as is, the template's
- * `[]` placeholder is commented out first, and anything that is not a block
- * entry list is refused rather than made worse.
- */
-function appendPatchEntry(text: string, block: string): { text: string } | { error: string } {
-  if (text.trim() === '') return { text: block }
-  const content = withoutComments(text)
-  const terminated = (value: string): string => (value.endsWith('\n') ? value : `${value}\n`)
-  if (content === '') return { text: `${terminated(text)}${block}` }
-  if (content === '[]' || content === '[ ]') {
-    return { text: `${terminated(text.replace(/^[ \t]*\[[ \t]*\][ \t]*(?:#.*)?(?:\r?\n|$)/m, '# []\n'))}${block}` }
-  }
-  const lastLine = text.split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'))
-    .pop() ?? ''
-  if (/^[[{]/.test(lastLine)) {
-    return { error: 'the patch layer ends in a top-level flow structure; tidy it into an entry list first' }
-  }
-  const document = parseDocument(text)
-  if (document.errors.length > 0 || !isSeq(document.contents)) {
-    return { error: 'the patch layer is not a valid entry list; fix the YAML first' }
-  }
-  return { text: `${terminated(text)}${block}` }
 }
 
 /**

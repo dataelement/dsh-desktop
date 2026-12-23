@@ -13,7 +13,7 @@ const releaseAssets = [
 ]
 
 /** The exact Harness build every `@deepseek-ai/dsh-*` production dep is pinned to. */
-const HARNESS_VERSION = '0.3.0-rc.2'
+const HARNESS_VERSION = '0.3.0-rc.4'
 
 describe('GitHub release contract', () => {
   it('keeps the package and lockfile versions aligned', async () => {
@@ -470,6 +470,15 @@ describe('GitHub release contract', () => {
       const testIndex = steps.findIndex(step => step.run?.startsWith('npx --no-install vitest run'))
       expect(buildIndex).toBeGreaterThanOrEqual(0)
       expect(testIndex).toBeGreaterThan(buildIndex)
+      if (name === 'windows-x64') {
+        const install = steps.findIndex(step => step.run?.startsWith('npm ci '))
+        const verify = steps.findIndex(step => step.run === 'npm run cua:windows:verify')
+        expect(install).toBeGreaterThanOrEqual(0)
+        expect(verify).toBeGreaterThan(install)
+        expect(verify).toBeLessThan(buildIndex)
+        expect(steps[verify]).not.toHaveProperty('if')
+        expect(steps[verify]).not.toHaveProperty('continue-on-error')
+      }
       expect(steps.filter(step => step.run === 'npm run build')).toHaveLength(1)
       const packages = steps.filter(step => step.run?.includes('--publish never'))
       expect(packages).toHaveLength(2)

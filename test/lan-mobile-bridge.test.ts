@@ -961,6 +961,57 @@ describe('LAN mobile bridge pairing surface', () => {
     expect(seen).toEqual([{ url: '/api/models/catalog', args: {} }])
   })
 
+  it('forwards session.state and returns pendingInput', async () => {
+    const seen: { url: string | undefined; args: unknown }[] = []
+    const harness = createServer(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      const body = Buffer.concat(chunks).toString('utf8')
+      if (body.length === 0) {
+        response.statusCode = 204
+        response.end()
+        return
+      }
+      const envelope = JSON.parse(body) as {
+        rpcId?: unknown
+        payload?: { args?: unknown }
+      }
+      seen.push({ url: request.url, args: envelope.payload?.args })
+      if (request.url !== '/api/session/state') {
+        response.statusCode = 404
+        response.end()
+        return
+      }
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({
+        type: 'server-response',
+        rpcId: envelope.rpcId,
+        result: {
+          ok: true,
+          value: { running: true, pendingInput: ['approval'] }
+        }
+      }))
+    })
+    servers.push(harness)
+    await new Promise<void>((resolve) => harness.listen(0, '127.0.0.1', resolve))
+    const harnessPort = (harness.address() as AddressInfo).port
+    const bridge = new LanMobileBridge({
+      harnessUrl: () => `http://127.0.0.1:${harnessPort}`
+    })
+    bridges.push(bridge)
+    const { port, cookie } = await pairBridge(bridge)
+    const state = await mobileRpc(port, cookie, 'session.state', { sessionId: 'session-1' })
+    expect(state.status).toBe(200)
+    expect(await state.json()).toEqual({
+      ok: true,
+      value: { running: true, pendingInput: ['approval'] }
+    })
+    expect(seen).toEqual([{
+      url: '/api/session/state',
+      args: { request: { sessionId: 'session-1' } }
+    }])
+  })
+
   it('streams native session follow snapshots and events to an authorized phone', async () => {
     let sessionOpen: unknown
     const harness = createServer((_request, response) => {
@@ -1360,6 +1411,213 @@ describe('LAN mobile bridge user questions', () => {
     ])
   })
 })
+
+describe('LAN mobile bridge approvals', () => {
+  it('replays a pending approval and settles allow-once', async () => {
+    const { port, cookie, responses, muxClients } = await startApprovalHarness({
+      eventId: 'approval-rpc-1',
+      sessionId: 'session-a',
+      request: {
+        toolName: 'bash',
+        callId: 'call-1',
+        reason: 'escalate sandbox to danger-full-access: need GPU',
+        displayReason: {
+          zh: '允许本次操作使用 danger-full-access 权限：need GPU',
+          en: 'Allow this operation with danger-full-access: need GPU'
+        }
+      }
+    })
+
+    const pending = await waitForRpcValue(port, cookie, 'approval.pending', {
+      sessionId: 'session-a'
+    })
+    expect(pending).toMatchObject({
+      rpcId: 'approval-rpc-1',
+      sessionId: 'session-a',
+      toolName: 'bash',
+      displayReason: {
+        zh: '允许本次操作使用 danger-full-access 权限：need GPU'
+      }
+    })
+    const question = await mobileRpc(port, cookie, 'interaction.pending', {
+      sessionId: 'session-a'
+    })
+    expect((await question.json()).value).toBeNull()
+
+    muxClients[0]?.send(JSON.stringify({
+      type: 'item',
+      streamId: 'mobile-events',
+      value: {
+        type: 'waterfall',
+        event: 'approval/request',
+        eventId: 'approval-rpc-1',
+        agentId: 'session-a',
+        request: {
+          toolName: 'bash',
+          callId: 'call-1',
+          reason: 'escalate sandbox to danger-full-access: need GPU',
+          displayReason: {
+            zh: '允许本次操作使用 danger-full-access 权限：need GPU',
+            en: 'Allow this operation with danger-full-access: need GPU'
+          }
+        }
+      }
+    }))
+    const replayed = await waitForRpcValue(port, cookie, 'approval.pending', {
+      sessionId: 'session-a'
+    })
+    expect(replayed).toMatchObject({
+      rpcId: 'approval-rpc-1',
+      toolName: 'bash',
+      displayReason: {
+        zh: '允许本次操作使用 danger-full-access 权限：need GPU'
+      }
+    })
+
+    const allowed = await mobileRpc(port, cookie, 'approval.decide', {
+      rpcId: 'approval-rpc-1',
+      sessionId: 'session-a',
+      outcome: 'allowed-once'
+    })
+    expect(allowed.status).toBe(200)
+    expect(responses).toEqual([
+      {
+        type: 'client-request',
+        rpcId: expect.any(String),
+        method: '$events/result',
+        payload: {
+          args: {
+            clientId: 'client-a',
+            eventId: 'approval-rpc-1',
+            outcome: { kind: 'result', value: 'allowed-once' }
+          }
+        }
+      }
+    ])
+    await waitFor(async () => {
+      const response = await mobileRpc(port, cookie, 'approval.pending', {
+        sessionId: 'session-a'
+      })
+      return (await response.json()).value === null
+    })
+  })
+
+  it('keeps a request with missing fields and settles a rejection', async () => {
+    const { port, cookie, responses } = await startApprovalHarness({
+      eventId: 'approval-rpc-2',
+      sessionId: 'session-b',
+      request: { displayReason: { zh: 1 }, reason: '' }
+    })
+    const pending = await waitForRpcValue(port, cookie, 'approval.pending', {
+      sessionId: 'session-b'
+    })
+    expect(pending).toEqual({
+      rpcId: 'approval-rpc-2',
+      sessionId: 'session-b'
+    })
+
+    const rejected = await mobileRpc(port, cookie, 'approval.decide', {
+      rpcId: 'approval-rpc-2',
+      sessionId: 'session-b',
+      outcome: 'rejected'
+    })
+    expect(rejected.status).toBe(200)
+    expect(responses[0]).toMatchObject({
+      payload: { args: { eventId: 'approval-rpc-2', outcome: { kind: 'result', value: 'rejected' } } }
+    })
+  })
+
+  it('rejects an unknown approval outcome', async () => {
+    const { port, cookie, responses } = await startApprovalHarness({
+      eventId: 'approval-rpc-3',
+      sessionId: 'session-c',
+      request: { toolName: 'read' }
+    })
+    await waitForRpcValue(port, cookie, 'approval.pending', { sessionId: 'session-c' })
+    const invalid = await mobileRpc(port, cookie, 'approval.decide', {
+      rpcId: 'approval-rpc-3',
+      sessionId: 'session-c',
+      outcome: 'allowed'
+    })
+    expect(invalid.status).toBe(500)
+    expect(await invalid.json()).toMatchObject({ ok: false, error: 'Invalid outcome.' })
+    expect(responses).toEqual([])
+  })
+})
+
+async function startApprovalHarness(input: {
+  eventId: string
+  sessionId: string
+  request: Record<string, unknown>
+}): Promise<{
+  port: number
+  cookie: string
+  responses: unknown[]
+  muxClients: TestWebSocket[]
+}> {
+  const responses: unknown[] = []
+  const muxClients: TestWebSocket[] = []
+  const harness = createServer(async (request, response) => {
+    if (request.method === 'GET' && request.url === '/api/remote.mux') {
+      response.statusCode = 426
+      response.end()
+      return
+    }
+    if (request.method === 'POST' && request.url === '/api/$events/result') {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      const envelope = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { rpcId: string }
+      responses.push(envelope)
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({
+        type: 'server-response',
+        rpcId: envelope.rpcId,
+        result: { ok: true, value: { accepted: true } }
+      }))
+      return
+    }
+    response.statusCode = 404
+    response.end()
+  })
+  const muxServer = new WebSocketServer({ noServer: true })
+  webSocketServers.push(muxServer)
+  harness.on('upgrade', (request, socket, head) => {
+    if (request.url !== '/api/remote.mux') return socket.destroy()
+    muxServer.handleUpgrade(request, socket, head, (client) => {
+      muxClients.push(client)
+      client.send(JSON.stringify({
+        type: 'item',
+        streamId: 'mobile-events',
+        value: { type: 'ready', clientId: 'client-a', host: { home: '/home/test' } }
+      }))
+      client.send(JSON.stringify({
+        type: 'item',
+        streamId: 'mobile-workspaces',
+        value: { type: 'baseline', value: { items: [], archivedSessionIds: [] } }
+      }))
+      client.send(JSON.stringify({
+        type: 'item',
+        streamId: 'mobile-events',
+        value: {
+          type: 'waterfall',
+          event: 'approval/request',
+          eventId: input.eventId,
+          agentId: input.sessionId,
+          request: input.request
+        }
+      }))
+    })
+  })
+  servers.push(harness)
+  await new Promise<void>((resolve) => harness.listen(0, '127.0.0.1', resolve))
+  const harnessPort = (harness.address() as AddressInfo).port
+  const bridge = new LanMobileBridge({
+    harnessUrl: () => `http://127.0.0.1:${harnessPort}`
+  })
+  bridges.push(bridge)
+  const paired = await pairBridge(bridge)
+  return { ...paired, responses, muxClients }
+}
 
 async function authorizeDesktop(bridge: LanMobileBridge): Promise<string> {
   const url = bridge.createDesktopUrl()

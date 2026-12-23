@@ -423,6 +423,8 @@ jobs:
             .build/ppt-runtime
           key: desktop-generated-assets-v1-${{ hashFiles('scripts/office-runtime/**', 'packages/dsh-desktop-office/**', 'scripts/*ppt*.mjs', 'scripts/ppt/**', 'packages/ppt-runtime/**', 'package-lock.json') }}
           restore-keys: desktop-generated-assets-v1-
+      - name: Verify official Windows CUA payload before build
+        run: npm run cua:windows:verify
       - run: npm run build
       - name: Typecheck shared code on Windows
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.target == 'windows')

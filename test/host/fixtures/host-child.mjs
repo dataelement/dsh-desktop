@@ -42,6 +42,18 @@ if (process.env.FIXTURE_MODE === 'invalid') {
   process.once('message', message => {
     if (message?.type !== 'desktop-auth' || !/^[A-Za-z0-9_-]{43}$/u.test(message.secret)) process.exit(2)
     if (process.env.FIXTURE_MODE === 'stall') return
+    if (process.env.FIXTURE_MODE === 'disconnect-stall') {
+      process.disconnect()
+      setTimeout(() => process.exit(1), 8000)
+      return
+    }
+    if (process.env.FIXTURE_MODE === 'disconnect-crash') {
+      process.disconnect()
+      setTimeout(() => {
+        process.stderr.write('dsh: fatal uncaught exception: test crash ?token=secret\n', () => process.exit(7))
+      }, 25)
+      return
+    }
     const publishReady = () => {
       const ready = { type: 'ready', url: process.env.FIXTURE_MODE === 'secret-url'
         ? 'http://127.0.0.1:9/?token=' + message.secret : 'http://127.0.0.1:9/', injections: ['boot'] }

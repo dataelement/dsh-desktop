@@ -47,6 +47,8 @@ const REMOTE_EVENT_STREAM_ENDPOINT = '$events'
 const REMOTE_EVENT_RESULT_ENDPOINT = '$events/result'
 /** Waterfall event a Host raises when it needs an answer from the user. */
 const USER_QUESTION_EVENT = 'user-questions/request'
+/** Waterfall event a Host raises when a tool needs a one-shot grant. */
+const APPROVAL_EVENT = 'approval/request'
 const EVENT_STREAM_ID = 'mobile-events'
 const WORKSPACE_STREAM_ID = 'mobile-workspaces'
 const MUX_STABLE_MS = 5_000
@@ -90,7 +92,11 @@ const HARNESS_ENDPOINTS: Record<
     endpoint: 'session/prompt',
     args: (payload) => ({ request: { requestId: randomUUID(), ...payload } })
   },
-  'session.cancel': { endpoint: 'session/cancel', args: (payload) => ({ request: payload }) }
+  'session.cancel': { endpoint: 'session/cancel', args: (payload) => ({ request: payload }) },
+  'session.state': {
+    endpoint: 'session/state',
+    args: (payload) => ({ request: { sessionId: payload.sessionId } })
+  }
 }
 
 const RPC_ALLOWLIST = new Set([...Object.keys(HARNESS_ENDPOINTS), 'session.history', 'workspace.list'])
@@ -185,6 +191,15 @@ interface MobileQuestionAnswer {
   custom?: string
 }
 
+interface PendingMobileApproval {
+  rpcId: string
+  sessionId: string
+  toolName?: string
+  callId?: string
+  reason?: string
+  displayReason?: Record<string, string>
+}
+
 export class LanMobileBridge {
   private readonly accessChannelToken = randomBytes(32).toString('base64url')
   private detachProduct?: () => void | Promise<void>
@@ -208,6 +223,7 @@ export class LanMobileBridge {
   /** Sessions moved here only by a desktop disconnect. Reconnect will not honor anything else. */
   private readonly resumableSessions = new Map<string, MobileSession>()
   private readonly pendingQuestions = new Map<string, PendingMobileQuestion>()
+  private readonly pendingApprovals = new Map<string, PendingMobileApproval>()
   private ephemeralPin?: string
   private ephemeralPinExpiresAt?: number
   private readonly pinFailuresByIp = new Map<string, number[]>()
@@ -361,6 +377,7 @@ export class LanMobileBridge {
     this.suspendedSessions.clear()
     this.resumableSessions.clear()
     this.pendingQuestions.clear()
+    this.pendingApprovals.clear()
     this.ephemeralPin = undefined
     this.ephemeralPinExpiresAt = undefined
     this.clearPinFailures()
@@ -1272,6 +1289,27 @@ export class LanMobileBridge {
         })
         return { status: result.ok ? 200 : 400, body: result }
       }
+      if (input.method === 'approval.pending') {
+        const sessionId = requiredStringField(input.payload, 'sessionId')
+        const pending = [...this.pendingApprovals.values()].find(
+          (item) => item.sessionId === sessionId
+        )
+        return { status: 200, body: { ok: true, value: pending ?? null } }
+      }
+      if (input.method === 'approval.decide') {
+        const rpcId = requiredStringField(input.payload, 'rpcId')
+        const sessionId = requiredStringField(input.payload, 'sessionId')
+        const outcome = requiredStringField(input.payload, 'outcome')
+        if (outcome !== 'allowed-once' && outcome !== 'rejected') {
+          throw new Error('Invalid outcome.')
+        }
+        this.assertPendingApproval(rpcId, sessionId)
+        const result = await this.respondToApproval(rpcId, {
+          kind: 'result',
+          value: outcome
+        })
+        return { status: result.ok ? 200 : 400, body: result }
+      }
       if (typeof input.method !== 'string' || !RPC_ALLOWLIST.has(input.method)) {
         return { status: 403, body: { ok: false, error: 'RPC method is not available on mobile.' } }
       }
@@ -1636,11 +1674,13 @@ export class LanMobileBridge {
       const base = this.options.harnessUrl()
       if (!base) {
         this.pendingQuestions.clear()
+        this.pendingApprovals.clear()
         await backOff()
         continue
       }
       if (base !== lastBase) {
         this.pendingQuestions.clear()
+        this.pendingApprovals.clear()
         lastBase = base
         backoffMs = MUX_RECONNECT_MS
       }
@@ -1653,6 +1693,7 @@ export class LanMobileBridge {
       } catch {
         if (signal.aborted) return
         this.pendingQuestions.clear()
+        this.pendingApprovals.clear()
         // A connection that held for a while and then dropped is a transient
         // fault, not a Harness that refuses the downlink: retry promptly.
         if (openedAt !== undefined && this.now() - openedAt >= MUX_STABLE_MS) {
@@ -1708,6 +1749,7 @@ export class LanMobileBridge {
       const handleOpen = (): void => {
         onOpen?.()
         this.pendingQuestions.clear()
+        this.pendingApprovals.clear()
         this.eventClientId = undefined
         // Two logical streams share this carrier: the forwarded events that
         // raise questions, and the workspace projection whose opening
@@ -1898,8 +1940,19 @@ export class LanMobileBridge {
       if (pending) this.pendingQuestions.set(eventId, pending)
       return
     }
+    if (value.type === 'waterfall' && value.event === APPROVAL_EVENT) {
+      const eventId = typeof value.eventId === 'string' ? value.eventId : undefined
+      const request = isRecord(value.request) ? value.request : undefined
+      const agentId = typeof value.agentId === 'string' ? value.agentId : undefined
+      if (!eventId || !agentId) return
+      // A reconnect replays the same eventId. Overwrite so the phone never
+      // sees two cards for one grant.
+      this.pendingApprovals.set(eventId, parsePendingApproval(eventId, agentId, request ?? {}))
+      return
+    }
     if (value.type === 'cancel' && typeof value.eventId === 'string') {
       this.pendingQuestions.delete(value.eventId)
+      this.pendingApprovals.delete(value.eventId)
     }
   }
 
@@ -1923,15 +1976,47 @@ export class LanMobileBridge {
     eventId: string,
     outcome: Record<string, unknown>
   ): Promise<{ ok: boolean; value?: unknown; error?: string }> {
+    const settled = await this.settleRemoteEvent(eventId, outcome)
+    if (settled.ok) this.pendingQuestions.delete(eventId)
+    return settled
+  }
+
+  private assertPendingApproval(rpcId: string, sessionId: string): PendingMobileApproval {
+    const pending = this.pendingApprovals.get(rpcId)
+    if (!pending || pending.sessionId !== sessionId) {
+      throw new Error('This approval request is no longer pending.')
+    }
+    return pending
+  }
+
+  private async respondToApproval(
+    eventId: string,
+    outcome: Record<string, unknown>
+  ): Promise<{ ok: boolean; value?: unknown; error?: string }> {
+    const settled = await this.settleRemoteEvent(eventId, outcome)
+    if (settled.ok) this.pendingApprovals.delete(eventId)
+    return settled
+  }
+
+  /**
+   * Settle one forwarded waterfall.
+   *
+   * `/api/respond` went with the ApiProxy. A forwarded event is now settled
+   * through the Gateway's own unary endpoint, which pairs the event with the
+   * client generation that received it — so an answer sent after a reconnect
+   * is refused rather than applied to a stale request.
+   */
+  private async settleRemoteEvent(
+    eventId: string,
+    outcome: Record<string, unknown>
+  ): Promise<{ ok: boolean; value?: unknown; error?: string }> {
     const clientId = this.eventClientId
     if (clientId === undefined) return { ok: false, error: 'Harness event stream is not connected.' }
-    const settled = await this.invokeHarness(REMOTE_EVENT_RESULT_ENDPOINT, {
+    return this.invokeHarness(REMOTE_EVENT_RESULT_ENDPOINT, {
       clientId,
       eventId,
       outcome
     })
-    if (settled.ok) this.pendingQuestions.delete(eventId)
-    return settled
   }
 
   private html(response: ServerResponse, body: string): void {
@@ -2130,6 +2215,35 @@ function parsePendingQuestion(
   }
   if (!questions.length) return undefined
   return { rpcId, sessionId: payload.sessionId, questions }
+}
+
+function parsePendingApproval(
+  rpcId: string,
+  sessionId: string,
+  request: Record<string, unknown>
+): PendingMobileApproval {
+  const pending: PendingMobileApproval = { rpcId, sessionId }
+  if (typeof request.toolName === 'string' && request.toolName.length > 0) {
+    pending.toolName = request.toolName
+  }
+  if (typeof request.callId === 'string' && request.callId.length > 0) {
+    pending.callId = request.callId
+  }
+  if (typeof request.reason === 'string' && request.reason.length > 0) {
+    pending.reason = request.reason
+  }
+  const displayReason = parseDisplayReason(request.displayReason)
+  if (displayReason !== undefined) pending.displayReason = displayReason
+  return pending
+}
+
+function parseDisplayReason(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) return undefined
+  const displayReason: Record<string, string> = {}
+  for (const [locale, text] of Object.entries(value)) {
+    if (typeof text === 'string' && text.length > 0) displayReason[locale] = text
+  }
+  return Object.keys(displayReason).length > 0 ? displayReason : undefined
 }
 
 function parseQuestionResponse(value: unknown): {
