@@ -79,45 +79,8 @@ import {
 import { presentMobilePairing } from './mobile-window'
 import { DESKTOP_PROFILE } from './safe-mode-page'
 import { isStartupRecoveryPageUrl, loadStartupRecoveryPlan, readStartupRecoveryNavigation, recordStartupRepairRound } from './startup-recovery'
-import { REQUIRED_CLIENT_MODULES } from './plugin-failure-identify'
+import { readWebBootFailure } from './plugin-failure-identify'
 import { createPluginRecoveryController } from './plugin-recovery-controller'
-
-function readWebBootFailure(payload: unknown): { message: string, failures: PluginStartupFailure[] } | undefined {
-  if (typeof payload === 'string') {
-    if (payload.length === 0 || payload.length > 20_000) return undefined
-    return { message: payload, failures: webBootFailuresFromText(payload) }
-  }
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined
-  const row = payload as { message?: unknown, entries?: unknown }
-  if (typeof row.message !== 'string' || row.message.length === 0 || row.message.length > 20_000) return undefined
-  const entries = Array.isArray(row.entries)
-    ? row.entries.filter((item): item is string => typeof item === 'string' && item.length > 0)
-    : []
-  return {
-    message: row.message,
-    failures: entries.map(entryId => ({
-      stage: 'apply',
-      entryId,
-      packageName: entryId,
-      message: row.message as string,
-      chain: [],
-      required: REQUIRED_CLIENT_MODULES.has(entryId)
-    }))
-  }
-}
-
-function webBootFailuresFromText(message: string): PluginStartupFailure[] {
-  const names = [...message.matchAll(/@deepseek-ai\/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\/client/gu)].map(match => match[0])
-  return [...new Set(names)].map(entryId => ({
-    stage: 'apply',
-    entryId,
-    packageName: entryId,
-    message,
-    chain: [],
-    required: REQUIRED_CLIENT_MODULES.has(entryId)
-  }))
-}
-
 import { isThirdPartyPackageName } from '../recovery/plugin-recovery'
 import { runStartupRecovery } from './startup-recovery-session'
 import { createStartupRecoveryGate, presentWebBootFailure } from './startup-recovery-gate'

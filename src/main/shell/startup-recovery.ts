@@ -8,7 +8,6 @@ import { COMPUTER_USE_BUNDLE } from '../recovery/plugin-recovery'
 import { extractPluginFailureReferences } from '../recovery/harness-log'
 import { buildRepairPlan, type RepairAttempt, type RepairPlan } from '../repair-policy'
 import { installedPluginVersion } from './plugin-maintenance'
-import type { PluginStartupFailure } from '../../shared/plugin-startup-failure'
 
 const RECOVERY_PAGE = 'plugin-recovery.html'
 const PACKAGE_BOUNDARY = '[^A-Za-z0-9._@/-]'
@@ -27,19 +26,13 @@ export type StartupRecoveryAction = 'auto-process' | 'quit' | 'show-log' | 'roll
 export function startupRecoveryTargets(
   message: string,
   installed: readonly string[],
-  diagnostic = '',
-  pluginFailures: readonly PluginStartupFailure[] = []
+  diagnostic = ''
 ): string[] {
   // A profile that still names the retired bundle fails before migration can
   // turn the switch on. Keep that exact prepare error on the old package.
   if (message === `dsh: failed to prepare profile bundle ${COMPUTER_USE_BUNDLE}`) {
     return installed.includes(COMPUTER_USE_BUNDLE) ? [COMPUTER_USE_BUNDLE] : []
   }
-  const owned = [...new Set(pluginFailures.flatMap(failure => {
-    const owner = failure.owner?.packageName
-    return owner !== undefined && installed.includes(owner) ? [owner] : []
-  }))]
-  if (owned.length > 0) return owned
   const marketPlugins = installed.filter(name => name !== COMPUTER_USE_BUNDLE && name !== COMPUTER_USE_SWITCH)
   const explicit = explicitRecoveryReferences(message, diagnostic)
   const market = explicit.length > 0

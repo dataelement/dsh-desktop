@@ -19,7 +19,7 @@ import { startupRecoveryTargets } from './startup-recovery'
 // A V8 frame ends its location with `:line:column`. Reading up to that suffix
 // keeps spaces and parentheses, as in `Application Support` or `Program Files (x86)`.
 const FRAME_LOCATION = /[\s(]((?:file:\/\/|[\\/]|[A-Za-z]:[\\/]).*?):\d+(?::\d+)?(?=[),]|\s*$)/u
-export const REQUIRED_CLIENT_MODULES: ReadonlySet<string> = new Set([
+const REQUIRED_CLIENT_MODULES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-client-modules',
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-client-ui-renderer',
@@ -29,6 +29,25 @@ export const REQUIRED_CLIENT_MODULES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-client-ui-chat',
   '@deepseek-ai/dsh-client-ui-sidebar'
 ])
+
+/** Accept the legacy text form and the current structured browser report. */
+export function readWebBootFailure(payload: unknown): { message: string; failures: PluginStartupFailure[] } | undefined {
+  const report = typeof payload === 'string' ? { message: payload } : payload
+  if (!report || typeof report !== 'object' || Array.isArray(report) || !('message' in report)) return undefined
+  const { message } = report
+  if (typeof message !== 'string' || !message || message.length > 20_000) return undefined
+  const entries = typeof payload === 'string'
+    ? [...message.matchAll(/@deepseek-ai\/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\/client/gu)].map(match => match[0])
+    : 'entries' in report && Array.isArray(report.entries)
+      ? report.entries.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : []
+  return {
+    message,
+    failures: [...new Set(entries)].map(entryId => ({
+      stage: 'apply', entryId, packageName: entryId, message, chain: [], required: REQUIRED_CLIENT_MODULES.has(entryId)
+    }))
+  }
+}
 
 export interface PluginFailureIdentifyOptions {
   message?: string

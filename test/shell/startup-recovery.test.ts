@@ -10,6 +10,7 @@ import { listInstalledProfilePlugins } from '../../src/main/recovery/plugin-reco
 import { buildRepairPlan } from '../../src/main/repair-policy'
 import { DESKTOP_PROFILE } from '../../src/main/shell/safe-mode-page'
 import { runStartupRecovery } from '../../src/main/shell/startup-recovery-session'
+import { identifyStartupRecovery } from '../../src/main/shell/plugin-failure-identify'
 import {
   isStartupRecoveryPageUrl,
   loadStartupRecoveryPlan,
@@ -27,20 +28,20 @@ afterEach(async () => {
 })
 
 describe('startup recovery page', () => {
-  it('prefers structured owner metadata over a misleading stack frame', () => {
+  it('prefers structured owner metadata over a misleading stack frame', async () => {
     const installed = ['my-bundle', 'other-plugin']
-    expect(startupRecoveryTargets(
-      'failed to apply loader entry sidebar (@x/core): boom',
+    expect(await identifyStartupRecovery({
+      message: 'failed to apply loader entry sidebar (@x/core): boom',
       installed,
-      '    at file:///opt/app/node_modules/other-plugin/index.js:1:1',
-      [{
+      diagnostic: '    at file:///opt/app/node_modules/other-plugin/index.js:1:1',
+      pluginFailures: [{
         stage: 'apply',
         packageName: '@x/core',
         message: 'boom',
         chain: [],
         owner: { packageName: 'my-bundle' }
       }]
-    )).toEqual(['my-bundle'])
+    })).toEqual({ plugins: ['my-bundle'], certain: true })
   })
 
   it('names only installed packages that appear as whole tokens', () => {

@@ -1,10 +1,9 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { autoRestartPlugin, identifyStartupRecovery, type PluginFailureIdentifyOptions } from '../../src/main/shell/plugin-failure-identify'
+import { autoRestartPlugin, identifyStartupRecovery, readWebBootFailure, type PluginFailureIdentifyOptions } from '../../src/main/shell/plugin-failure-identify'
 import { createPluginRecoveryController } from '../../src/main/shell/plugin-recovery-controller'
 import { DesktopHostFatalError } from '../../src/main/shell/backend/host-process'
 import { readPluginSkipRecords } from '../../src/main/shell/plugin-skip-record'
@@ -111,6 +110,16 @@ it('a confirmed uninstall clears the next launch, not the immutable skip in this
 })
 
 describe('plugin failure identification', () => {
+  it('uses the actual client core set for both browser report formats and ignores malformed entries', () => {
+    const core = '@deepseek-ai/dsh-client-ui-chat'
+    const message = `failed: ${core}, demo/client`
+    const parsed = readWebBootFailure({ message, entries: [core, null, '', 'demo/client', core] })
+    expect(parsed).toEqual(readWebBootFailure(message))
+    expect(parsed?.failures).toMatchObject([{ entryId: core, required: true }, { entryId: 'demo/client', required: false }])
+    expect(readWebBootFailure({ message: 'x'.repeat(20_001) })).toBeUndefined()
+    expect(readWebBootFailure({ message: '' })).toBeUndefined()
+  })
+
   it.each(['dependency', 'entry', 'mixed'])('does not offer batch repair from ambiguous %s hints', async mode => {
     const patch = '- insert:\n    - id: sidebar\n      name: unrelated\n'
     const { dshHome, pluginDir } = await profileWithPlugin('bundle-a', mode === 'entry' ? patch : '[]\n')

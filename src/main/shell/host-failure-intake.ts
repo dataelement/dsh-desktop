@@ -104,15 +104,13 @@ export function createHostFailureIntake(options: {
  */
 export async function continueAfterHostStartup(
   startup: Promise<void>,
-  recovery?: { intake: HostFailureIntake; ready: () => boolean }
+  recovery: { intake: HostFailureIntake; ready: () => boolean }
 ): Promise<boolean> {
   try {
     await startup
   } catch (error) {
     console.error(error)
-    if (!recovery) return false
   }
-  if (!recovery) return true
   await recovery.intake.whenIdle()
   return recovery.ready()
 }

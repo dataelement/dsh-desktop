@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
-index 789f2c2..5121e12 100644
+index 789f2c2b..d1ae05c7 100644
 --- a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
 +++ b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
 @@ -1,3 +1,4 @@
@@ -79,13 +79,17 @@ index 789f2c2..5121e12 100644
  		}
  	}
  	/**
-@@ -671,9 +708,14 @@ function sortKeys(object, prepend = ["id", "name"], append = ["config"]) {
+@@ -671,9 +708,18 @@ function sortKeys(object, prepend = ["id", "name"], append = ["config"]) {
  		...part2
  	]));
  }
 +const pluginRuntimeOwnerKey = Symbol.for("dsh.pluginRuntimeOwner");
 +function pluginRuntimeOwners() {
 +	return globalThis[pluginRuntimeOwnerKey] ??= new AsyncLocalStorage();
++}
++function optionalStartupMs() {
++	const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++	return Number.isFinite(configured) && configured > 0 ? configured : 30_000;
 +}
  /** One configured plugin node inside an `EntryTree`. */
  var Entry = class Entry {
@@ -94,7 +98,7 @@ index 789f2c2..5121e12 100644
  	static key = Symbol.for("cordis.entry");
  	ctx;
  	fiber;
-@@ -684,11 +726,53 @@ var Entry = class Entry {
+@@ -684,11 +730,53 @@ var Entry = class Entry {
  	subgroup;
  	subtree;
  	_initTask;
@@ -148,7 +152,7 @@ index 789f2c2..5121e12 100644
  	/**
  	* Merge partial options into `target`; a nullish value deletes its key.
  	* @param target - Options to modify in place.
-@@ -708,8 +792,17 @@ var Entry = class Entry {
+@@ -708,8 +796,17 @@ var Entry = class Entry {
  		if (this.parent.tree.ctx.fiber.entry) id = this.parent.tree.ctx.fiber.entry.id + EntryTree.sep + id;
  		return id;
  	}
@@ -166,7 +170,7 @@ index 789f2c2..5121e12 100644
  		if (this.options.group) return false;
  		let entry = this;
  		do {
-@@ -750,7 +843,44 @@ var Entry = class Entry {
+@@ -750,7 +847,43 @@ var Entry = class Entry {
  		else Entry.merge(this.options, options);
  		sortKeys(this.options);
  		if (this.disabled) {
@@ -185,8 +189,7 @@ index 789f2c2..5121e12 100644
 +			const disposing = Promise.resolve(fiber?.dispose()).catch(() => {}).finally(() => {
 +				disposed = true;
 +			});
-+			const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
-+			const waitMs = Number.isFinite(configured) && configured > 0 ? configured : 30_000;
++			const waitMs = optionalStartupMs();
 +			let timer;
 +			await Promise.race([disposing, new Promise((resolve) => {
 +				timer = setTimeout(resolve, waitMs);
@@ -212,7 +215,7 @@ index 789f2c2..5121e12 100644
  			return;
  		}
  		if (this.fiber?.uid) {
-@@ -763,7 +893,16 @@ var Entry = class Entry {
+@@ -763,7 +896,16 @@ var Entry = class Entry {
  			const pending = volatileOnly && this._commitVolatile() ? [] : changes;
  			if (!pending.length && !force) return;
  			this.context.emit("loader/partial-dispose", this, legacy, true);
@@ -230,7 +233,7 @@ index 789f2c2..5121e12 100644
  		} else await this.init();
  	}
  	/**
-@@ -838,31 +977,133 @@ var Entry = class Entry {
+@@ -838,31 +980,132 @@ var Entry = class Entry {
  		}
  		this.ctx.logger.error(error);
  	}
@@ -309,8 +312,7 @@ index 789f2c2..5121e12 100644
 +		this._dshInitGeneration = (this._dshInitGeneration ?? 0) + 1;
 +		void previous?.dispose();
 +		if (this.disabled) return;
-+		const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
-+		const waitMs = Number.isFinite(configured) && configured > 0 ? configured : 30_000;
++		const waitMs = optionalStartupMs();
 +		let settled = false;
 +		const task = this.init().then(() => {
 +			settled = true;
@@ -372,7 +374,7 @@ index 789f2c2..5121e12 100644
  	}
  };
  //#endregion
-@@ -1060,6 +1301,7 @@ var Loader = class extends EntryTree {
+@@ -1060,6 +1303,7 @@ var Loader = class extends EntryTree {
  			this.showLog(entry, "unload");
  			if (fiber.parent.fiber.state === 5) return;
  			if (entry.parent.tree.store[entry.options.id] !== entry) return;

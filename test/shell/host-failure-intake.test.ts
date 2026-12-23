@@ -61,9 +61,10 @@ describe('host failure intake', () => {
       state => { if (state.phase === 'error') intake.enqueue(state.failure) }
     )
     let continued = false
-    const started = await continueAfterHostStartup(controller.start(async () => {}))
+    const started = await continueAfterHostStartup(controller.start(async () => {}), {
+      intake, ready: () => controller.state.phase === 'ready'
+    })
     if (started) continued = true
-    await intake.whenIdle()
     expect(started).toBe(false)
     expect(continued).toBe(false)
     expect(presented).toEqual([failure])
@@ -82,8 +83,9 @@ describe('host failure intake', () => {
       () => rejectingHost(new Error('unused')),
       state => { if (state.phase === 'error') intake.enqueue(state.failure) }
     )
-    const started = await continueAfterHostStartup(controller.start(async () => { throw failure }))
-    await intake.whenIdle()
+    const started = await continueAfterHostStartup(controller.start(async () => { throw failure }), {
+      intake, ready: () => controller.state.phase === 'ready'
+    })
     expect(started).toBe(false)
     expect(presented).toEqual([failure])
   })
@@ -221,8 +223,9 @@ describe('host failure intake', () => {
       () => rejectingHost(new Error('unused')),
       state => { if (state.phase === 'error') intake.enqueue(state.failure) }
     )
-    const started = await continueAfterHostStartup(controller.start(async () => { throw undefined }))
-    await intake.whenIdle()
+    const started = await continueAfterHostStartup(controller.start(async () => { throw undefined }), {
+      intake, ready: () => controller.state.phase === 'ready'
+    })
     expect(started).toBe(false)
     expect(presented).toEqual([undefined])
     expect(intake.enqueue(undefined)).toBe(false)

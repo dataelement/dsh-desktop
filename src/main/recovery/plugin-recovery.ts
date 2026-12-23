@@ -67,22 +67,6 @@ interface ProfileLockfile {
 
 export type ProfilePluginRemovalRunner = (pluginName: string) => Promise<boolean>
 
-/** Validate explicit loader provenance against enabled roots, without guessing ownership. */
-export async function resolveStartupFailureOwners(
-  dshHome: string,
-  owners: readonly string[],
-  excludedPlugins: readonly string[] = []
-): Promise<string[]> {
-  try {
-    const manifest = JSON.parse(await readFile(profilePackageJsonPath(dshHome), 'utf8')) as ProfileManifest
-    const configured = new Set(configuredProfilePlugins(manifest))
-    const excluded = new Set(excludedPlugins)
-    return [...new Set(owners)].filter((owner) => configured.has(owner) && !excluded.has(owner))
-  } catch {
-    return []
-  }
-}
-
 const CORE_BUNDLES = new Set(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
 
@@ -244,15 +228,11 @@ export async function bundleRecoveryHints(
   profileDirectory: string,
   plugins: readonly string[],
   packageNames: readonly string[],
-  entryIds: readonly string[],
-  duplicateEntryId?: string
+  entryIds: readonly string[]
 ): Promise<string[]> {
   const names = [...new Set(packageNames.filter(name => PACKAGE_NAME_PATTERN.test(name)))]
   const ids = new Set(entryIds)
-  const escaped = duplicateEntryId?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  // The legacy duplicate-entry diagnostic also concerns id-only overrides.
-  const duplicate = escaped ? new RegExp(`^\\s*-\\s+id:\\s*(?:["']${escaped}["']|${escaped})(?:\\s*(?:#.*)?)?$`, 'm') : undefined
-  if (!names.length && !ids.size && !duplicate) return []
+  if (!names.length && !ids.size) return []
   const matches: string[] = []
   for (const plugin of new Set(plugins)) {
     if (!isThirdPartyPackageName(plugin)) continue
@@ -262,7 +242,7 @@ export async function bundleRecoveryHints(
       let matched = names.some(name => Object.hasOwn(manifest.dependencies ?? {}, name) || Object.hasOwn(manifest.optionalDependencies ?? {}, name))
       if (!matched) {
         const patch = await readBundlePatch(directory, manifest)
-        matched = !!duplicate?.test(patch) || (ids.size > 0 && bundleEntryIds(patch).some(id => ids.has(id))) ||
+        matched = (ids.size > 0 && bundleEntryIds(patch).some(id => ids.has(id))) ||
           names.some(name => yamlPackageNamePattern(name).test(patch))
       }
       if (matched) matches.push(plugin)
@@ -272,156 +252,6 @@ export async function bundleRecoveryHints(
     }
   }
   return matches
-}
-
-async function pluginMatchesSlot(
-  profileDirectory: string,
-  plugin: string,
-  slotName: string
-): Promise<boolean> {
-  const packageDir = join(profileDirectory, 'node_modules', plugin)
-  const filesToCheck = [
-    'cordis.patch.yml',
-    'client.js',
-    'lib/client.js',
-    'dist/client.js',
-    'package.json',
-    'index.js',
-    'lib/index.js',
-    'dist/index.js'
-  ]
-  for (const file of filesToCheck) {
-    try {
-      const content = await readFile(join(packageDir, file), 'utf8')
-      if (content.includes(slotName)) return true
-    } catch { }
-  }
-  return false
-}
-
-async function packagesProvidingSlot(
-  nodeModulesPath: string,
-  slotName: string
-): Promise<string[]> {
-  const scopeDirectory = join(nodeModulesPath, '@deepseek-ai')
-  const providers: string[] = []
-
-  try {
-    const entries = await readdir(scopeDirectory, { withFileTypes: true })
-    for (const entry of entries) {
-      if (!entry.name.startsWith('dsh-client-ui-')) continue
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-
-      const packageName = `@deepseek-ai/${entry.name}`
-      for (const file of ['client.js', 'lib/client.js', 'dist/client.js']) {
-        try {
-          const content = await readFile(join(scopeDirectory, entry.name, file), 'utf8')
-          if (content.includes(slotName)) {
-            providers.push(packageName)
-            break
-          }
-        } catch { }
-      }
-    }
-  } catch { }
-
-  return providers
-}
-
-async function dynamicReferences(
-  profileDirectory: string,
-  plugins: readonly string[],
-  packageNames: readonly string[]
-): Promise<string[]> {
-  const names = packageNames.filter(name => PACKAGE_NAME_PATTERN.test(name))
-  if (!names.length) return []
-  const matches: string[] = []
-  for (const plugin of plugins) {
-    for (const file of ['cordis.patch.yml', 'index.js', 'lib/index.js', 'dist/index.js']) {
-      try {
-        const content = await readFile(join(profileDirectory, 'node_modules', plugin, file), 'utf8')
-        if (!names.some(name => content.includes(name))) continue
-        matches.push(plugin)
-        if (matches.length > 1) return matches
-        break
-      } catch {
-        // A bundle may use any one of these layouts.
-      }
-    }
-  }
-  return matches
-}
-
-export async function resolveProfileRecoveryPlugins(
-  dshHome: string,
-  detectedPlugins: readonly string[],
-  duplicateLoaderEntryId?: string,
-  slotConflictName?: string,
-  excludedPlugins: readonly string[] = [],
-  slotProviderNodeModulesPaths: readonly string[] = []
-): Promise<string[]> {
-  const manifestPath = profilePackageJsonPath(dshHome)
-
-  try {
-    const raw = await readFile(manifestPath, 'utf8')
-    const manifest = JSON.parse(raw) as ProfileManifest
-    const excludedSet = new Set(excludedPlugins)
-    const configuredPlugins = configuredProfilePlugins(manifest).filter(
-      (plugin) => !excludedSet.has(plugin)
-    )
-    const configuredSet = new Set(configuredPlugins)
-    const profileDirectory = dirname(manifestPath)
-
-    const directlyConfiguredFailures = new Set(detectedPlugins.filter(name => configuredSet.has(name)))
-    if (directlyConfiguredFailures.size > 0) return [...directlyConfiguredFailures]
-    const matchedPlugins = await bundleRecoveryHints(profileDirectory, configuredPlugins, detectedPlugins, [], duplicateLoaderEntryId)
-    if (matchedPlugins.length > 0) return matchedPlugins.length === 1 ? matchedPlugins : []
-
-    // A frontend loader error often names an official leaf package that a
-    // third-party bundle creates dynamically. Attribute that exact package
-    // reference back to the configured root without depending on the app's
-    // node_modules tree being available yet. This is especially important
-    // immediately after an install followed by a page refresh.
-    const dynamic = await dynamicReferences(profileDirectory, configuredPlugins, detectedPlugins)
-    if (dynamic.length > 0) return dynamic.length === 1 ? dynamic : []
-
-    // Slot conflict matching
-    if (slotConflictName) {
-      const slotMatched = new Set<string>()
-      for (const plugin of configuredPlugins) {
-        if (await pluginMatchesSlot(profileDirectory, plugin, slotConflictName)) {
-          slotMatched.add(plugin)
-        }
-      }
-      if (slotMatched.size > 0) return slotMatched.size === 1 ? [...slotMatched] : []
-
-      // Some plugins create official UI packages dynamically instead of
-      // containing the slot literal themselves. Attribute those packages back
-      // to the configured root bundle using its runtime code/dependencies.
-      const providerPackages = new Set<string>()
-      const searchPaths = [
-        join(profileDirectory, 'node_modules'),
-        ...slotProviderNodeModulesPaths
-      ]
-      for (const nodeModulesPath of searchPaths) {
-        for (const packageName of await packagesProvidingSlot(nodeModulesPath, slotConflictName)) {
-          providerPackages.add(packageName)
-        }
-      }
-      if (providerPackages.size > 0) {
-        const providers = [...providerPackages]
-        const declared = await bundleRecoveryHints(profileDirectory, configuredPlugins, providers, [])
-        const owners = declared.length > 0 ? declared : await dynamicReferences(profileDirectory, configuredPlugins, providers)
-        return owners.length === 1 ? owners : []
-      }
-    }
-
-    // Never guess. A recovery action is only safe when one or more packages
-    // have direct evidence tying them to the reported failure.
-    return []
-  } catch {
-    return []
-  }
 }
 
 /**

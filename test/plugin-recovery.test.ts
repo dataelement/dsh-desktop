@@ -10,9 +10,10 @@ import {
   profilePackageJsonPath,
   pruneMissingProfileBundles,
   pruneUnresolvableProfileBundles,
-  resolveProfileRecoveryPlugins,
   uninstallPluginFromProfile
 } from '../src/main/recovery/plugin-recovery'
+import { identifyStartupRecovery } from '../src/main/shell/plugin-failure-identify'
+import type { PluginStartupFailure } from '../src/shared/plugin-startup-failure'
 
 describe('plugin-recovery', () => {
   const testDir = join(__dirname, '.temp-plugin-recovery-test')
@@ -333,434 +334,109 @@ describe('plugin-recovery', () => {
     expect(JSON.parse(await readFile(pkgPath, 'utf8'))).toEqual(manifest)
   })
 
-  it('maps an internal duplicate loader error to the profile bundle that declared it', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const pluginDirectory = join(
-      testDir,
-      'profiles',
-      'web',
-      'node_modules',
-      '@deepseek-harness-tui',
-      'dsh-tui'
-    )
-    await mkdir(pluginDirectory, { recursive: true })
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          '@deepseek-harness-tui/dsh-tui': '^0.8.4',
-          dshmarket: '1.15.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'dshmarket',
-              '@deepseek-harness-tui/dsh-tui'
-            ]
-          }
-        }
-      })
-    )
-    await writeFile(
-      join(pluginDirectory, 'package.json'),
-      JSON.stringify({
-        name: '@deepseek-harness-tui/dsh-tui',
-        dsh: { bundle: { patch: './cordis.patch.yml' } }
-      })
-    )
-    await writeFile(
-      join(pluginDirectory, 'cordis.patch.yml'),
-      '- id: storage\n  name: "@deepseek-ai/dsh-storage"\n'
-    )
+  // Use the production evidence path; source text or a slot literal alone is
+  // no longer sufficient evidence for recommending a plugin be disabled.
+  async function recovered(pluginFailures: PluginStartupFailure[]) {
+    return identifyStartupRecovery({
+      dshHome: testDir, profile: 'web', installed: await listInstalledProfilePlugins(testDir), pluginFailures
+    })
+  }
 
-    await expect(
-      resolveProfileRecoveryPlugins(testDir, [], 'storage')
-    ).resolves.toEqual(['@deepseek-harness-tui/dsh-tui'])
-  })
-
-  it('does not select the last of several bundles claiming the same loader id', async () => {
-    const names = ['plugin-a', 'plugin-b']
+  async function select(names: string[]) {
     await writeFile(profilePackageJsonPath(testDir), JSON.stringify({
       dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])),
       dsh: { profile: { bundles: names } }
     }))
-    for (const name of names) {
-      const directory = join(testDir, 'profiles', 'web', 'node_modules', name)
-      await mkdir(directory, { recursive: true })
-      await writeFile(join(directory, 'package.json'), JSON.stringify({ dsh: { bundle: { patch: './cordis.patch.yml' } } }))
-      await writeFile(join(directory, 'cordis.patch.yml'), '- id: shared-slot\n  name: shared-package\n')
+  }
+
+  async function declare(name: string, patch: string, dependencies = {}) {
+    const directory = join(testDir, 'profiles', 'web', 'node_modules', name)
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({
+      name, dependencies, dsh: { bundle: { patch: './cordis.patch.yml' } }
+    }))
+    await writeFile(join(directory, 'cordis.patch.yml'), patch)
+    return directory
+  }
+
+  it('uses an inserted entry id only as a hint, not an id-only override', async () => {
+    const name = '@deepseek-harness-tui/dsh-tui'
+    await select([name, 'dshmarket'])
+    await declare(name, '- id: storage\n  disabled: false\n')
+    await expect(recovered([{ entryId: 'storage' }])).resolves.toEqual({ plugins: [], certain: false })
+    await declare(name, '- insert:\n    - id: storage\n      name: storage-provider\n')
+    await expect(recovered([{ entryId: 'storage' }])).resolves.toEqual({ plugins: [name], certain: false })
+  })
+
+  it('does not select the last of several bundles claiming the same loader id', async () => {
+    const names = ['plugin-a', 'plugin-b']
+    await select(names)
+    for (const name of names) await declare(name, '- insert:\n    - id: shared-slot\n      name: shared-package\n')
+    for (const evidence of [{ entryId: 'shared-slot' }, { packageName: 'shared-package' }]) {
+      await expect(recovered([evidence])).resolves.toEqual({ plugins: [], certain: false })
     }
-    await expect(resolveProfileRecoveryPlugins(testDir, [], 'shared-slot')).resolves.toEqual([])
-    await expect(resolveProfileRecoveryPlugins(testDir, ['shared-package'], 'shared-slot')).resolves.toEqual([])
-    await expect(resolveProfileRecoveryPlugins(testDir, [], 'shared-slot', undefined, ['plugin-b'])).resolves.toEqual(['plugin-a'])
+    await select(['plugin-a'])
+    await expect(recovered([{ entryId: 'shared-slot' }])).resolves.toEqual({ plugins: ['plugin-a'], certain: false })
   })
 
   it('does not offer or remove a package that is not an active profile bundle', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'partial-plugin': '^1.0.0'
-        },
-        dsh: {
-          profile: {
-            bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
-          }
-        }
-      })
-    )
-
-    await expect(
-      resolveProfileRecoveryPlugins(testDir, ['partial-plugin'])
-    ).resolves.toEqual([])
-    await expect(
-      uninstallPluginFromProfile(testDir, 'partial-plugin', async () => true)
-    ).resolves.toBe(false)
+    await writeFile(profilePackageJsonPath(testDir), JSON.stringify({
+      dependencies: { 'partial-plugin': '^1.0.0' },
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
+    }))
+    await expect(recovered([{ owner: { packageName: 'partial-plugin' } }])).resolves.toEqual({ plugins: [], certain: false })
+    await expect(uninstallPluginFromProfile(testDir, 'partial-plugin', async () => true)).resolves.toBe(false)
   })
 
-  it('resolves root package when a scoped sub-module fails', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const rootPackageDir = join(
-      testDir,
-      'profiles',
-      'web',
-      'node_modules',
-      '@linxin666',
-      'dsh-web-ui-all'
-    )
-    await mkdir(rootPackageDir, { recursive: true })
-    await writeFile(
-      join(rootPackageDir, 'package.json'),
-      JSON.stringify({
-        name: '@linxin666/dsh-web-ui-all',
-        dependencies: {
-          '@linxin666/dsh-client-ui-web-ui-settings': '0.2.2'
-        }
-      })
-    )
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          '@linxin666/dsh-web-ui-all': '^0.2.2',
-          '@openviking/dsh-memory-plugin': '^0.1.0',
-          dshmarket: '1.9.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'dshmarket',
-              '@linxin666/dsh-web-ui-all',
-              '@openviking/dsh-memory-plugin'
-            ]
-          }
-        }
-      })
-    )
-
-    const resolved = await resolveProfileRecoveryPlugins(testDir, [
-      '@linxin666/dsh-client-ui-web-ui-settings'
-    ])
-    expect(resolved).toEqual(['@linxin666/dsh-web-ui-all'])
+  it('treats a scoped sub-module dependency as possible, not confirmed ownership', async () => {
+    const root = '@linxin666/dsh-web-ui-all'
+    const packageName = '@linxin666/dsh-client-ui-web-ui-settings'
+    await select([root, '@openviking/dsh-memory-plugin', 'dshmarket'])
+    await declare(root, '[]', { [packageName]: '0.2.2' })
+    await expect(recovered([{ packageName }])).resolves.toEqual({ plugins: [root], certain: false })
   })
 
-  it('resolves multiple directly failing plugins concurrently for recovery', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'plugin-alpha': '^1.0.0',
-          'plugin-beta': '^2.0.0',
-          'plugin-gamma': '^3.0.0'
-        },
-        dsh: {
-          profile: {
-            bundles: ['plugin-alpha', 'plugin-beta', 'plugin-gamma']
-          }
-        }
-      })
-    )
-
-    const resolved = await resolveProfileRecoveryPlugins(testDir, [
-      'plugin-alpha',
-      'plugin-beta'
-    ])
-    expect(resolved).toEqual(['plugin-alpha', 'plugin-beta'])
+  it('requires explicit owner evidence to name multiple installed plugins together', async () => {
+    const names = ['plugin-alpha', 'plugin-beta']
+    await select([...names, 'plugin-gamma'])
+    await expect(recovered(names.map(packageName => ({ packageName })))).resolves.toEqual({ plugins: [], certain: false })
+    await expect(recovered(names.map(packageName => ({ owner: { packageName } })))).resolves.toEqual({ plugins: names, certain: true })
   })
 
-  it('resolves the specific plugin that declared a conflicting UI slot', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const remoteDir = join(testDir, 'profiles', 'web', 'node_modules', 'dsh-full-remote')
-    const memoryDir = join(testDir, 'profiles', 'web', 'node_modules', '@openviking', 'dsh-memory-plugin')
-    await mkdir(remoteDir, { recursive: true })
-    await mkdir(memoryDir, { recursive: true })
-
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'dsh-full-remote': '^0.3.4',
-          '@openviking/dsh-memory-plugin': '^0.1.0',
-          dshmarket: '1.9.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'dshmarket',
-              'dsh-full-remote',
-              '@openviking/dsh-memory-plugin'
-            ]
-          }
-        }
-      })
-    )
-
-    await writeFile(
-      join(remoteDir, 'client.js'),
-      'ctx.slot("conversation.hero.workspace.directoryFlow", component);'
-    )
-    await writeFile(
-      join(memoryDir, 'client.js'),
-      'ctx.slot("sidebar.panel", memoryComponent);'
-    )
-
-    const resolved = await resolveProfileRecoveryPlugins(
-      testDir,
-      ['@deepseek-ai/dsh-client-ui-directory-picker-browse'],
-      undefined,
-      'conversation.hero.workspace.directoryFlow'
-    )
-    expect(resolved).toEqual(['dsh-full-remote'])
-  })
-
-  it('maps a failed core entry to the third-party bundle that inserted it', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const remoteDir = join(testDir, 'profiles', 'web', 'node_modules', 'dsh-full-remote')
-    await mkdir(remoteDir, { recursive: true })
-    await writeFile(
-      join(remoteDir, 'package.json'),
-      JSON.stringify({
-        name: 'dsh-full-remote',
-        dsh: { bundle: { patch: './cordis.patch.yml' } }
-      })
-    )
-    await writeFile(
-      join(remoteDir, 'cordis.patch.yml'),
-      "- id: ui-directory-picker-browse\n  name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'\n"
-    )
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'dsh-full-remote': '^0.3.4',
-          'unrelated-plugin': '^1.0.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'dsh-full-remote',
-              'unrelated-plugin'
-            ]
-          }
-        }
-      })
-    )
-
-    await expect(
-      resolveProfileRecoveryPlugins(testDir, [
-        '@deepseek-ai/dsh-client-ui-directory-picker-browse'
-      ])
-    ).resolves.toEqual(['dsh-full-remote'])
-  })
-
-  it('maps the directory-picker frontend failure to the remaining remote bundle', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const remoteDir = join(testDir, 'profiles', 'web', 'node_modules', '@xgone', 'dsh-remote')
-    await mkdir(remoteDir, { recursive: true })
-    await writeFile(
-      join(remoteDir, 'package.json'),
-      JSON.stringify({
-        name: '@xgone/dsh-remote',
-        dsh: { bundle: { patch: './cordis.patch.yml' } }
-      })
-    )
-    await writeFile(
-      join(remoteDir, 'cordis.patch.yml'),
-      [
-        '- insert:',
-        '    - id: directory-picker-browse-ui',
-        "      name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'",
-        ''
-      ].join('\n')
-    )
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          '@xgone/dsh-remote': '^0.2.0',
-          dshmarket: '1.9.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'dshmarket',
-              '@xgone/dsh-remote'
-            ]
-          }
-        }
-      })
-    )
-
-    await expect(
-      resolveProfileRecoveryPlugins(testDir, [
-        '@deepseek-ai/dsh-client-ui-directory-picker-browse'
-      ])
-    ).resolves.toEqual(['@xgone/dsh-remote'])
-  })
-
-  it('continues a recovery session by excluding the plugin removed in the previous round', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const fullRemoteDir = join(testDir, 'profiles', 'web', 'node_modules', 'dsh-full-remote')
-    const xgoneRemoteDir = join(
-      testDir,
-      'profiles',
-      'web',
-      'node_modules',
-      '@xgone',
-      'dsh-remote'
-    )
-    for (const [directory, name] of [
-      [fullRemoteDir, 'dsh-full-remote'],
-      [xgoneRemoteDir, '@xgone/dsh-remote']
-    ] as const) {
-      await mkdir(directory, { recursive: true })
-      await writeFile(
-        join(directory, 'package.json'),
-        JSON.stringify({ name, dsh: { bundle: { patch: './cordis.patch.yml' } } })
-      )
-      await writeFile(
-        join(directory, 'cordis.patch.yml'),
-        "- id: directory-picker-browse-ui\n  name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'\n"
-      )
+  it.each([1, 2])('does not guess from source text of %i plugin(s) referring to a UI slot', async count => {
+    const names = ['dsh-full-remote', 'other'].slice(0, count)
+    await select(names)
+    for (const name of names) {
+      const directory = await declare(name, '[]')
+      await writeFile(join(directory, 'client.js'), 'ctx.slot("conversation.hero.workspace.directoryFlow", component);')
     }
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'dsh-full-remote': '^0.3.4',
-          '@xgone/dsh-remote': '^0.2.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              '@xgone/dsh-remote',
-              'dsh-full-remote'
-            ]
-          }
-        }
-      })
-    )
-
-    await expect(
-      resolveProfileRecoveryPlugins(
-        testDir,
-        ['@deepseek-ai/dsh-client-ui-directory-picker-browse'],
-        undefined,
-        'conversation.hero.workspace.directoryFlow'
-      )
-    ).resolves.toEqual([])
-    await expect(
-      resolveProfileRecoveryPlugins(
-        testDir,
-        ['@deepseek-ai/dsh-client-ui-directory-picker-browse'],
-        undefined,
-        'conversation.hero.workspace.directoryFlow',
-        ['dsh-full-remote']
-      )
-    ).resolves.toEqual(['@xgone/dsh-remote'])
+    await expect(recovered([{ message: 'slot conflict: conversation.hero.workspace.directoryFlow' }]))
+      .resolves.toEqual({ plugins: [], certain: false })
   })
 
-  it('does not offer every third-party package when the failure has no direct match', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'plugin-a': '^1.0.0',
-          'plugin-b': '^1.0.0',
-          dshmarket: '1.15.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'dshmarket',
-              'plugin-a',
-              'plugin-b'
-            ]
-          }
-        }
-      })
-    )
-
-    await expect(
-      resolveProfileRecoveryPlugins(testDir, [
-        '@deepseek-ai/dsh-client-ui-directory-picker-native'
-      ])
-    ).resolves.toEqual([])
+  it('does not offer every third-party package for an unrecognized failed module', async () => {
+    await select(['plugin-a', 'plugin-b', 'dshmarket'])
+    await expect(recovered([{ packageName: '@deepseek-ai/dsh-client-ui-directory-picker-native', required: false }]))
+      .resolves.toEqual({ plugins: [], certain: false })
   })
 
-  it('does not guess when more than one third-party package directly references a conflicting slot', async () => {
-    const pkgPath = profilePackageJsonPath(testDir)
-    const firstDir = join(testDir, 'profiles', 'web', 'node_modules', 'plugin-a')
-    const secondDir = join(testDir, 'profiles', 'web', 'node_modules', 'plugin-b')
-    await mkdir(firstDir, { recursive: true })
-    await mkdir(secondDir, { recursive: true })
-    await writeFile(join(firstDir, 'client.js'), 'slots.register({ name: "sidebar.panel" })')
-    await writeFile(join(secondDir, 'client.js'), 'slots.register({ name: "sidebar.panel" })')
-    await writeFile(
-      pkgPath,
-      JSON.stringify({
-        dependencies: {
-          'plugin-a': '^1.0.0',
-          'plugin-b': '^1.0.0'
-        },
-        dsh: {
-          profile: {
-            bundles: [
-              '@deepseek-ai/dsh-base',
-              '@deepseek-ai/dsh-web-app',
-              'plugin-a',
-              'plugin-b'
-            ]
-          }
-        }
-      })
-    )
+  it('does not blame a third-party declaration for a required core failure', async () => {
+    await select(['dsh-full-remote'])
+    const packageName = '@deepseek-ai/dsh-client-ui-directory-picker-browse'
+    await declare('dsh-full-remote', `- id: ui-directory-picker-browse\n  name: '${packageName}'\n`)
+    await expect(recovered([{ packageName, required: true }])).resolves.toEqual({ plugins: [], certain: false })
+    await expect(recovered([{ packageName, required: false }])).resolves.toEqual({ plugins: ['dsh-full-remote'], certain: false })
+  })
 
-    await expect(
-      resolveProfileRecoveryPlugins(
-        testDir,
-        ['@deepseek-ai/dsh-client-ui-sidebar'],
-        undefined,
-        'sidebar.panel'
-      )
-    ).resolves.toEqual([])
+  it('uses the remaining installed remote bundle after deselection, not stale files', async () => {
+    const names = ['dsh-full-remote', '@xgone/dsh-remote']
+    await select(names)
+    const packageName = '@deepseek-ai/dsh-client-ui-directory-picker-browse'
+    const failure = { packageName, required: false }
+    for (const name of names) await declare(name, `- insert:\n    - id: picker\n      name: '${packageName}'\n`)
+    await expect(recovered([failure])).resolves.toEqual({ plugins: [], certain: false })
+    await select(['@xgone/dsh-remote'])
+    await expect(recovered([failure])).resolves.toEqual({ plugins: ['@xgone/dsh-remote'], certain: false })
   })
 
   it('prunes missing third-party bundles and broken dependencies while preserving core and installed packages', async () => {
