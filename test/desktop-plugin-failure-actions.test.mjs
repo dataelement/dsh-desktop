@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
+import { Context, Service } from '@deepseek-ai/cordis'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,16 +10,18 @@ const source = await readFile('packages/dsh-desktop-client-ui/client.js', 'utf8'
 const ok = value => ({ ok: true, value })
 const row = { name: 'demo', version: '1', status: 'skipped', thirdParty: true }
 let root
+const fibers = []
 beforeEach(() => { globalThis.IS_REACT_ACT_ENVIRONMENT = true })
 afterEach(async () => {
   if (root) await act(async () => root.unmount())
   root = undefined
+  while (fibers.length) await fibers.pop().dispose()
   document.body.replaceChildren()
   delete globalThis.IS_REACT_ACT_ENVIRONMENT
 })
 
-async function fixture(rows = [row], locale = 'zh', safeMode = false) {
-  let definition, slot, publish
+async function fixture(rows = [row], locale = 'zh', safeMode = false, cordis) {
+  let definition, slot, publish, mountManager
   const messages = new Map()
   const storage = new Map()
   const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) }
@@ -34,20 +37,22 @@ async function fixture(rows = [row], locale = 'zh', safeMode = false) {
     client = { syncing, failures: ids.map(id => ({ id, message: '/private/client.js' })) }
     for (const listener of subscriptions) listener()
   }
-  const bridge = { subscribe: vi.fn(listener => { publish = listener; listener(rows); return unsubscribe }), retry: vi.fn(async () => ({ ok: true })) }
+  const bridge = { subscribe: vi.fn(listener => { publish = listener; listener(rows); return unsubscribe }), retry: vi.fn(async () => ({ ok: true })), openLog: vi.fn(async () => ok()) }
   const manager = {
     listBundles: vi.fn(async () => ok([{ name: 'demo', version: '1', enabled: true, installed: true }])),
     listVersions: vi.fn(), updateBundle: vi.fn(),
     setBundleEnabled: vi.fn(async () => ok({ application: 'applied' }))
   }
+  const logError = vi.fn()
   vm.runInNewContext(source, {
+    console: { error: logError },
     document: { getElementById: () => true },
     window: { __ModuleLoader__: { load: value => { definition = value } }, confirm, localStorage,
       dshDesktop: { restartHarness }, dshDesktopPluginFailures: safeMode ? undefined : bridge }
   })
-  definition.factory(id => id === 'react' ? React : {}).apply({
-    effect: setup => setup(), theme: { overrideTokens: vi.fn() },
-    get: key => ({ remote: { pluginManager: manager }, pluginNavigation: { openBundle }, modules: { entries } })[key],
+  const plugin = definition.factory(id => id === 'react' ? React : {})
+  const services = {
+    theme: { overrideTokens: vi.fn() }, pluginNavigation: { openBundle }, modules: { entries },
     locale: {
       register: (name, dictionary) => { messages.set(name, dictionary) },
       bind: name => (key, params) => messages.get(name)[locale][key].replace(/\{(\w+)\}/g, (_, k) => params[k])
@@ -56,7 +61,32 @@ async function fixture(rows = [row], locale = 'zh', safeMode = false) {
       inject: (name, cb) => { if (name === 'shell.overlay') cb() },
       register: (config, component) => { slot = { config, component } }
     }
-  })
+  }
+  if (cordis) {
+    const ctx = new Context()
+    for (const name of ['sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs']) ctx.provide(name, {})
+    for (const [name, service] of Object.entries(services)) ctx.provide(name, service)
+    new Service(ctx, 'remote')
+    mountManager = async () => {
+      const owner = ctx.plugin(scope => { Object.assign(new Service(scope, 'remote.pluginManager'), manager) })
+      fibers.push(owner)
+      await owner
+      return () => owner.dispose()
+    }
+    if (cordis.present) await mountManager()
+    const fiber = ctx.plugin(plugin)
+    fibers.push(fiber)
+    await fiber
+  } else {
+    const remote = { get pluginManager() { throw new Error('cannot get property "remote.pluginManager" without inject') } }
+    plugin.apply({
+      ...services, effect: setup => setup(), get: key => key === 'remote' ? remote : services[key],
+      inject: (names, setup) => {
+        expect(names).toEqual(['remote', 'remote.pluginManager'])
+        setup({ remote: { pluginManager: manager } })
+      }
+    })
+  }
   const container = document.body.appendChild(document.createElement('div'))
   if (slot) {
     root = createRoot(container)
@@ -72,8 +102,55 @@ async function fixture(rows = [row], locale = 'zh', safeMode = false) {
     root = createRoot(container)
     await act(async () => root.render(React.createElement(slot.component, slot.config.inject())))
   }
-  return { manager, bridge, openBundle, confirm, click, container, unsubscribe, publish, slot, restartHarness, reload, entries, sync, subscriptions }
+  return { manager, bridge, openBundle, confirm, click, container, unsubscribe, publish, slot, restartHarness, reload, entries, sync, subscriptions, logError, mountManager }
 }
+
+it('disables through the scoped manager in a real Cordis context', async () => {
+  const { manager, click, container, confirm } = await fixture([row], 'zh', false, { present: true })
+  await click('停用')
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(manager.setBundleEnabled).toHaveBeenCalledExactlyOnceWith('demo', false)
+  expect(container.textContent).toContain('已停用')
+})
+
+it('keeps the overlay usable before the manager starts and after it stops in Cordis', async () => {
+  const { manager, click, container, confirm, bridge, openBundle, logError, mountManager } =
+    await fixture([row], 'zh', false, { present: false })
+  expect(container.textContent).toContain('已跳过')
+  await click('停用')
+  expect(container.textContent).toContain('操作未完成')
+  expect(confirm).not.toHaveBeenCalled()
+  await click('查看日志')
+  await click('详情与更新')
+  expect(bridge.openLog).toHaveBeenCalledOnce()
+  expect(openBundle).toHaveBeenCalledWith('demo')
+
+  const stop = await mountManager()
+  let settle
+  manager.listBundles.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
+  await click('停用')
+  expect(manager.listBundles).toHaveBeenCalledOnce()
+  await stop()
+  await act(async () => settle(ok([{ name: 'demo', version: '1', installed: true, enabled: true }])))
+  expect(confirm).not.toHaveBeenCalled()
+  await click('停用')
+  expect(manager.listBundles).toHaveBeenCalledOnce()
+  expect(manager.setBundleEnabled).not.toHaveBeenCalled()
+  await click('关闭')
+  await click('重试')
+  expect(bridge.retry).toHaveBeenCalledOnce()
+  expect(logError).not.toHaveBeenCalled()
+})
+
+it('logs the original action exception without displaying it', async () => {
+  const { manager, click, container, logError } = await fixture()
+  const error = new Error('inventory failed')
+  manager.listBundles.mockRejectedValueOnce(error)
+  await click('停用')
+  expect(logError).toHaveBeenCalledWith(expect.stringContaining('disable'), error)
+  expect(container.textContent).toContain('操作未完成')
+  expect(container.textContent).not.toContain(error.message)
+})
 
 it('shows page failures, uses only the official page retry, clears recovered entries and unsubscribes', async () => {
   const { sync, entries, container, click, bridge, subscriptions, reload } = await fixture([])

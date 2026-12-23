@@ -426,7 +426,7 @@ window.__ModuleLoader__.load({
     }
 
     // Official package details own version selection, confirmation, update and rollback.
-    function pluginFailureActions(ctx, bridge) {
+    function pluginFailureActions(ctx, bridge, getManager) {
       const unwrap = answer => {
         if (!answer?.ok) throw new Error('Remote unavailable')
         return answer.value
@@ -448,12 +448,13 @@ window.__ModuleLoader__.load({
           const reply = await (action === 'retry' ? bridge.retry(name, version, row.entryId) : action === 'logs' ? bridge.openLog() : window.dshDesktop.restartHarness())
           return !reply?.ok ? 'unavailable' : action === 'retry' ? 'later' : undefined
         }
-        if (!row.thirdParty || row.status === 'once') return 'unavailable'
-        const manager = ctx.get('remote').pluginManager
+        if (action !== 'disable' || !row.thirdParty || row.status === 'once') return 'unavailable'
+        const manager = getManager()
+        if (!manager) return 'unavailable'
         const inventory = unwrap(await manager.listBundles({ names: [name] }))
+        if (manager !== getManager()) return 'unavailable'
         const item = inventory.find(bundle => bundle.name === name)
         if (!current() || !item?.installed || item.readOnlyReason || item.official || (version && version !== item.version)) return 'stale'
-        if (action !== 'disable') return 'unavailable'
         if (!item.enabled) return 'disabled'
         if (!window.confirm(t('confirmDisable', { name }))) return
         retain()
@@ -486,7 +487,8 @@ window.__ModuleLoader__.load({
           try {
             const next = await execute(action, row, t, () => active.current, retain)
             if (active.current && next) report(next)
-          } catch {
+          } catch (error) {
+            console.error(`[desktop] plugin failure action ${action} failed`, error)
             if (active.current) report('unavailable')
           } finally {
             if (active.current) setBusy(false)
@@ -597,7 +599,13 @@ window.__ModuleLoader__.load({
       const bridge = window.dshDesktopPluginFailures
       if (!bridge) return // Not a desktop application page, or Safe Mode.
       ctx.effect(() => ctx.locale.register(FAILURE_NS, failureMessages))
-      const execute = pluginFailureActions(ctx, bridge)
+      // Only disabling needs the manager; keep the overlay available during Remote teardown.
+      let manager
+      ctx.inject(['remote', 'remote.pluginManager'], scoped => {
+        manager = scoped.remote.pluginManager
+        return () => { manager = undefined }
+      })
+      const execute = pluginFailureActions(ctx, bridge, () => manager)
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({
         name: 'shell.overlay', id: 'desktop-plugin-failures', locale: FAILURE_NS,
         inject: () => ({ bridge, execute, t: ctx.locale.bind(FAILURE_NS), clientState: ctx.get('modules').entries.state })
