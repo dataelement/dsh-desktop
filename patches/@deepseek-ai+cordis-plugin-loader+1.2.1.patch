@@ -1,0 +1,382 @@
+diff --git a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
+index 789f2c2..5121e12 100644
+--- a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
++++ b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
+@@ -1,3 +1,4 @@
++import { AsyncLocalStorage } from "node:async_hooks";
+ import { createRequire } from "node:module";
+ import { Context, Inject, Service, ValidationError, composeError } from "@deepseek-ai/cordis";
+ import { deepEqual, defineProperty, isNonNullable, isNullable, updateVolatile, valueMap, volatileEntries } from "@deepseek-ai/cosmokit";
+@@ -238,6 +239,7 @@ var EntryGroup = class {
+ 		const entry = this.tree.store[id];
+ 		if (!entry || entry.parent !== this) return;
+ 		delete this.tree.store[id];
++		entry._dshDropLoad?.();
+ 		entry.fiber?.dispose();
+ 		if (!isDispose) this.unlink(entry.options);
+ 		this.context.emit("loader/partial-dispose", entry, entry.options, false);
+@@ -432,6 +434,13 @@ var EntryTree = class EntryTree {
+ 	get context() {
+ 		return this.ctx;
+ 	}
++	// The bootstrap Include is common to every desktop profile; preserve the old
++	// top-level keys. Nested Includes own separate trees, ordinary groups do not.
++	_dshEntryId(id) {
++		const parent = this.ctx.fiber.entry;
++		if (!parent?.parent?.tree.ctx.fiber.entry) return id;
++		return parent._dshEntryId + EntryTree.sep + id;
++	}
+ 	/** Iterate entries in this tree and any nested subtrees. */
+ 	*entries() {
+ 		for (const entry of Object.values(this.store)) {
+@@ -440,16 +449,44 @@ var EntryTree = class EntryTree {
+ 			yield* entry.subtree.entries();
+ 		}
+ 	}
++	_pendingEntries() {
++		return [...this.entries()].filter((entry) => !entry.__dshStuck && entry._dshLoad !== "abandoned" && isNonNullable(entry._initTask ?? entry.fiber?.inertia));
++	}
+ 	/** Return pending import and lifecycle tasks owned by this tree. */
+ 	getTasks() {
+-		return [...this.entries()].map((entry) => entry._initTask || entry.fiber?.inertia).filter(isNonNullable);
++		return this._pendingEntries().map((entry) => entry._initTask ?? entry.fiber.inertia);
+ 	}
+ 	/** Wait until this tree has no pending import or lifecycle tasks. */
+-	async await() {
++	async await(options) {
++		const configured = typeof process !== "undefined" ? Number(process.env?.DSH_LOADER_TIMEOUT_MS) : NaN;
++		const timeoutMs = options?.timeout ?? (Number.isFinite(configured) && configured > 0 ? configured : 100_000);
++		const started = Date.now();
++		let lastHeartbeat = started;
+ 		while (true) {
+-			const tasks = this.getTasks();
+-			if (!tasks.length) return;
+-			await Promise.allSettled(tasks);
++			const pending = this._pendingEntries();
++			if (!pending.length) return;
++			const elapsed = Date.now() - started;
++			if (elapsed >= timeoutMs) {
++				const seconds = Math.round((Date.now() - started) / 1e3);
++				const names = pending.map((entry) => `${entry.options.name} (${entry.options.id})`).join(", ");
++				console.error(`[loader] plugin tree initialization timed out after ${seconds}s; stuck entries: ${names}`);
++				const failures = pending.map((entry) => entry._failure("apply", new Error(`plugin initialization timed out after ${seconds}s`)));
++				if (failures.length === 1) throw failures[0];
++				throw new AggregateError(failures, `loader timeout waiting for ${failures.length} plugin entries`);
++			}
++			if (Date.now() - lastHeartbeat >= 5_000) {
++				lastHeartbeat = Date.now();
++				console.warn(`[loader] still waiting for ${pending.length} plugin entries after ${Math.round(elapsed / 1e3)}s: ${pending.map((entry) => `${entry.options.name} (${entry.options.id})`).join(", ")}`);
++			}
++			let timer;
++			try {
++				await Promise.race([
++					Promise.allSettled(pending.map((entry) => entry._initTask ?? entry.fiber.inertia)),
++					new Promise((resolve) => { timer = setTimeout(() => resolve(false), Math.min(5_000, Math.max(1, timeoutMs - elapsed))); })
++				]);
++			} finally {
++				clearTimeout(timer);
++			}
+ 		}
+ 	}
+ 	/**
+@@ -671,9 +708,14 @@ function sortKeys(object, prepend = ["id", "name"], append = ["config"]) {
+ 		...part2
+ 	]));
+ }
++const pluginRuntimeOwnerKey = Symbol.for("dsh.pluginRuntimeOwner");
++function pluginRuntimeOwners() {
++	return globalThis[pluginRuntimeOwnerKey] ??= new AsyncLocalStorage();
++}
+ /** One configured plugin node inside an `EntryTree`. */
+ var Entry = class Entry {
+ 	loader;
++	lastImportError;
+ 	static key = Symbol.for("cordis.entry");
+ 	ctx;
+ 	fiber;
+@@ -684,11 +726,53 @@ var Entry = class Entry {
+ 	subgroup;
+ 	subtree;
+ 	_initTask;
++	_dshInitGeneration;
++	_dshLoad;
++	_dshCleanupTimedOut;
+ 	constructor(loader) {
+ 		this.loader = loader;
+ 		this.ctx = loader.ctx.extend({ [Entry.key]: this });
+ 		this.context.emit("loader/entry-init", this);
+ 	}
++	get __dshStuck() {
++		return this._dshLoad === "stuck";
++	}
++	set __dshStuck(value) {
++		if (value === true) this._dshMarkStuck();
++		else if (this._dshLoad === "stuck") this._dshLoad = "watching";
++	}
++	_dshLoadCurrent(generation) {
++		if (this._dshInitGeneration !== generation) return false;
++		if (this._dshLoad === "abandoned") return false;
++		if (this.parent?.tree?.store?.[this.options.id] !== this) return false;
++		try {
++			if (this.disabled) return false;
++		} catch {
++			return false;
++		}
++		return true;
++	}
++	_dshDropLoad() {
++		this._dshInitGeneration = (this._dshInitGeneration ?? 0) + 1;
++		this._dshLoad = "abandoned";
++		this.lastImportError = void 0;
++		this._initTask = void 0;
++	}
++	_dshMarkStuck() {
++		if (this._dshLoad === "abandoned") return;
++		// A finished entry whose fiber re-enters waiting (a config change or reload
++		// that stalls) must be markable again; only a truly active, settled fiber is
++		// protected from being re-flagged as stuck.
++		if (this._dshLoad === "done") {
++			const state = this.fiber?.ctx?.fiber?.state ?? this.fiber?.state;
++			if (this.fiber !== void 0 && state === 2 && !this.fiber?.inertia) return;
++		}
++		this._dshLoad = "stuck";
++	}
++	_dshSettleLoad() {
++		if (this._dshLoad === "abandoned") return;
++		this._dshLoad = "done";
++	}
+ 	/**
+ 	* Merge partial options into `target`; a nullish value deletes its key.
+ 	* @param target - Options to modify in place.
+@@ -708,8 +792,17 @@ var Entry = class Entry {
+ 		if (this.parent.tree.ctx.fiber.entry) id = this.parent.tree.ctx.fiber.entry.id + EntryTree.sep + id;
+ 		return id;
+ 	}
++	get _dshEntryId() {
++		return this.parent?.tree._dshEntryId(this.options.id) ?? this.options.id;
++	}
++	get _dshOwner() {
++		for (let current = this; current; current = current.parent?.ctx.fiber.entry) {
++			if (current.options?.__dshPluginOwner) return current.options.__dshPluginOwner;
++		}
++	}
+ 	/** True when this entry or any owning parent entry is disabled. */
+ 	get disabled() {
++		if (this.loader._dshSkip?.(this)) return true;
+ 		if (this.options.group) return false;
+ 		let entry = this;
+ 		do {
+@@ -750,7 +843,44 @@ var Entry = class Entry {
+ 		else Entry.merge(this.options, options);
+ 		sortKeys(this.options);
+ 		if (this.disabled) {
+-			await this.fiber?.dispose();
++			this._dshDropLoad();
++			if (this.fiber?.inertia || this.__dshStuck === true) {
++				void this.fiber?.dispose();
++				return;
++			}
++			// A cleanup that never settles must not hold the parent group's update,
++			// which every later profile change queues behind. Wait for it within the
++			// optional startup budget, then let it finish in the background. The
++			// timed-out fiber is recorded so the reload does not wait on it again.
++			const fiber = this.fiber;
++			let disposed = false;
++			const disposing = Promise.resolve(fiber?.dispose()).catch(() => {}).finally(() => {
++				disposed = true;
++			});
++			const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++			const waitMs = Number.isFinite(configured) && configured > 0 ? configured : 30_000;
++			let timer;
++			await Promise.race([disposing, new Promise((resolve) => {
++				timer = setTimeout(resolve, waitMs);
++			})]);
++			clearTimeout(timer);
++			if (!disposed && fiber !== void 0) {
++				this._dshCleanupTimedOut = fiber;
++				this.ctx.logger.warn(`cleanup of disabled plugin ${this.options.name} (${this.options.id}) did not finish within ${waitMs}ms; continuing without it`);
++			}
++			return;
++		}
++		if (this.__dshStuck === true) {
++			const changes = Object.keys({
++				...this.options,
++				...legacy
++			}).filter((key) => !deepEqual(this.options[key], legacy[key], key === "config"));
++			if (!changes.length && !(force && !create)) return;
++			await this._restartStuck();
++			return;
++		}
++		if (this._dshLoad === "abandoned") {
++			await this._restartStuck();
+ 			return;
+ 		}
+ 		if (this.fiber?.uid) {
+@@ -763,7 +893,16 @@ var Entry = class Entry {
+ 			const pending = volatileOnly && this._commitVolatile() ? [] : changes;
+ 			if (!pending.length && !force) return;
+ 			this.context.emit("loader/partial-dispose", this, legacy, true);
+-			await this._patchContext(pending);
++			// A reapply that never settles is released once the reload wait marks this
++			// row stuck, so the parent group's update and later changes can proceed.
++			// A slow one that finishes later clears the mark; otherwise the next change
++			// would restart the row without waiting for the old cleanup.
++			const fiber = this.fiber;
++			const reapply = this._patchContext(pending);
++			await this._awaitInitOrStuck(reapply);
++			if (this.__dshStuck === true) reapply.then(() => {}, () => {}).then(() => {
++				if (this.fiber === fiber && this.__dshStuck === true) this._watchFiberSettle(fiber);
++			});
+ 		} else await this.init();
+ 	}
+ 	/**
+@@ -838,31 +977,133 @@ var Entry = class Entry {
+ 		}
+ 		this.ctx.logger.error(error);
+ 	}
++	/** Preserve the owning bundle and original cause across startup auditing. */
++	_failure(stage, cause) {
++		const options = this.options ?? {};
++		const detail = cause instanceof Error ? cause.message : String(cause);
++		const error = new Error(`failed to ${stage} loader entry ${options.id} (${options.name}): ${detail}`, { cause });
++		const chain = [];
++		const seen = /* @__PURE__ */ new Set();
++		const owner = this._dshOwner;
++		for (let current = this; current && !seen.has(current); current = current.parent?.ctx.fiber.entry) {
++			seen.add(current);
++			const row = current.options ?? {};
++			if (typeof row.name === "string") chain.push({ entryId: row.id, packageName: row.name, baseUrl: current.parent?.tree.ctx.baseUrl });
++		}
++		const modifiedBy = Array.isArray(options.__dshPluginModifiedBy) ? options.__dshPluginModifiedBy.filter((name) => typeof name === "string") : void 0;
++		error.dshPluginFailure = { stage, entryId: this._dshEntryId, packageName: options.name, owner, chain, message: detail, ...owner?.shipped === true ? { shipped: true } : {}, ...modifiedBy === void 0 || modifiedBy.length === 0 ? {} : { modifiedBy } };
++		return error;
++	}
+ 	/** Import and start the configured plugin if it is not already running. */
+ 	async init() {
+-		try {
+-			await (this._initTask ??= this._init());
+-		} finally {
+-			this._initTask = void 0;
+-		}
+-		this.fiber?.await().catch(() => {}).finally(() => {
++		if (this._initTask !== void 0) return this._awaitInitOrStuck(this._initTask);
++		const owner = this._dshOwner;
++		const runtimeOwner = {
++			packageName: owner?.packageName ?? this.options.name,
++			...owner?.version === void 0 ? {} : { version: owner.version },
++			entryId: this._dshEntryId
++		};
++		this._dshInitGeneration = (this._dshInitGeneration ?? 0) + 1;
++		this._dshLoad = "loading";
++		this.lastImportError = void 0;
++		const generation = this._dshInitGeneration;
++		return pluginRuntimeOwners().run(runtimeOwner, async () => {
++			// Observe completion once, even if the caller has already stopped waiting.
++			const task = this._initTask = this._init(generation).finally(() => {
++				if (this._initTask !== task) return;
++				this._initTask = void 0;
++				this._watchFiberSettle(this.fiber);
++			});
++			await this._awaitInitOrStuck(task);
++		});
++	}
++	async _awaitInitOrStuck(task) {
++		let settled = false;
++		const finished = task.then(() => {
++			settled = true;
++		}, () => {
++			settled = true;
++		});
++		while (!settled && this.__dshStuck !== true) await Promise.race([finished, new Promise((resolve) => setTimeout(resolve, 50))]);
++		if (settled) await task;
++	}
++	_watchFiberSettle(fiber) {
++		const settled = () => {
++			if (this.fiber !== fiber) return;
++			this._dshSettleLoad();
+ 			if (this.loader.getTasks().length) return;
+ 			this.ctx.reflect.notify(["loader"]);
++		};
++		if (fiber) void fiber.await().then(settled, settled);
++		else settled();
++	}
++	async _restartStuck() {
++		const previous = this.fiber;
++		this.fiber = void 0;
++		this._initTask = void 0;
++		this.lastImportError = void 0;
++		this._dshLoad = "loading";
++		this._dshInitGeneration = (this._dshInitGeneration ?? 0) + 1;
++		void previous?.dispose();
++		if (this.disabled) return;
++		const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++		const waitMs = Number.isFinite(configured) && configured > 0 ? configured : 30_000;
++		let settled = false;
++		const task = this.init().then(() => {
++			settled = true;
++		}, () => {
++			settled = true;
+ 		});
++		const deadline = Date.now() + waitMs;
++		while (Date.now() < deadline) {
++			if (this.lastImportError) break;
++			const state = this.fiber?.ctx?.fiber?.state ?? this.fiber?.state;
++			if (state === 2 || state === 3) break;
++			if (settled && !this._initTask && !this.fiber?.inertia && (this.fiber || this.lastImportError)) break;
++			await new Promise((resolve) => setTimeout(resolve, 50));
++		}
++		const state = this.fiber?.ctx?.fiber?.state ?? this.fiber?.state;
++		if (state !== 2 && state !== 3 && !this.lastImportError && (!settled || this._initTask || this.fiber?.inertia || this.fiber === void 0)) this._dshMarkStuck();
++		void task;
+ 	}
+-	async _init() {
++	async _init(generation = this._dshInitGeneration) {
+ 		let moduleNamespace;
+ 		try {
+ 			moduleNamespace = await this.parent.tree.import(this.options.name, this.getOuterStack);
++			if (!this._dshLoadCurrent(generation)) return;
++			this.lastImportError = void 0;
+ 		} catch (error) {
++			if (!this._dshLoadCurrent(generation)) return;
++			this.lastImportError = error;
+ 			this._reportImport(error);
++			this._dshSettleLoad();
+ 			return;
+ 		}
++		if (!this._dshLoadCurrent(generation)) return;
+ 		const plugin = this.loader.unwrapExports(moduleNamespace);
+ 		await this._patchContext([]);
++		if (!this._dshLoadCurrent(generation)) return;
+ 		this.loader.showLog(this, "apply");
+-		this.fiber = this.ctx.registry.plugin(plugin, this.options.config, this.getOuterStack);
++		try {
++			this.fiber = this.ctx.registry.plugin(plugin, this.options.config, this.getOuterStack);
++		} catch (error) {
++			// An invalid export (not a function or object with `apply`) throws here
++			// synchronously. Record the real cause and settle this entry so only it
++			// stops; it must never crash the Host or be reported as a startup timeout.
++			if (!this._dshLoadCurrent(generation)) return;
++			this.lastImportError = error;
++			this._reportImport(error);
++			this._dshSettleLoad();
++			return;
++		}
+ 		this.moduleNamespace = moduleNamespace;
++		if (!this._dshLoadCurrent(generation)) {
++			void this.fiber?.dispose();
++			this.fiber = void 0;
++			return;
++		}
++		if (this.fiber?.ctx?.fiber?.state === 2 || this.fiber?.state === 2) this._dshSettleLoad();
++		else if (this._dshLoad !== "stuck") this._dshLoad = "watching";
+ 	}
+ };
+ //#endregion
+@@ -1060,6 +1301,7 @@ var Loader = class extends EntryTree {
+ 			this.showLog(entry, "unload");
+ 			if (fiber.parent.fiber.state === 5) return;
+ 			if (entry.parent.tree.store[entry.options.id] !== entry) return;
++			if (entry.fiber?.ctx?.fiber !== fiber) return;
+ 			if (entry.disabled) return;
+ 			const legacy = { ...entry.options };
+ 			entry.options.disabled = true;

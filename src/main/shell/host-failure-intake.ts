@@ -98,16 +98,21 @@ export function createHostFailureIntake(options: {
 }
 
 /**
- * Wait for the published startup attempt.
- * False means the normal continuation, including the application page, must not run.
- * The published error is already queued by the backend listener.
+ * Only the initial caller owns the cold-start continuation. A rejected start
+ * publishes its failure before rejecting; let that queue finish its retry (if
+ * any) before deciding whether to enter the workspace.
  */
-export async function continueAfterHostStartup(startup: Promise<void>): Promise<boolean> {
+export async function continueAfterHostStartup(
+  startup: Promise<void>,
+  recovery?: { intake: HostFailureIntake; ready: () => boolean }
+): Promise<boolean> {
   try {
     await startup
-    return true
   } catch (error) {
     console.error(error)
-    return false
+    if (!recovery) return false
   }
+  if (!recovery) return true
+  await recovery.intake.whenIdle()
+  return recovery.ready()
 }

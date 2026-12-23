@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
-index e1f6673..507021c 100644
+index e1f6673..efa92be 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 @@ -9,7 +9,7 @@ import semver from "semver";
@@ -7,17 +7,19 @@ index e1f6673..507021c 100644
  import { DetailFailure, NPM_FILE_SOURCES, detailImage, detailImageResponse, languageChain, localFiles, npmFileSourceOrder, npmFiles, readPackageDocument } from "@deepseek-ai/dsh-plugin-detail";
  import { MAX_TIMER_DELAY_MS } from "@deepseek-ai/dsh-timeout";
 -import { PROFILE_COMPATIBILITY_FILENAME, ResolutionRestartRequired, UnsupportedBundlePlatformError, assertBundlePlatform, bundlePatchPaths, composeEntries, evaluatePluginCompatibility, getDshRuntimeVersion, loadOptionalPatches, loadOverlayPatches, pluginCompatibilityWarning, readBundlePatches, readPluginMeta, readProfileCompatibility, readProfileManifest, readProfilePatches, readProfileVersionExemptions, resolveBundleDir, resolveProfileDir, setProfileVersionExemption, validatePluginVersionExemption } from "@deepseek-ai/dsh-app-boot";
-+import { reportPluginCompatibility, readDisabledProfileBundles, PROFILE_COMPATIBILITY_FILENAME, ResolutionRestartRequired, UnsupportedBundlePlatformError, assertBundlePlatform, bundlePatchPaths, composeEntries, evaluatePluginCompatibility, getDshRuntimeVersion, loadOptionalPatches, loadOverlayPatches, pluginCompatibilityWarning, readBundlePatches, readPluginMeta, readProfileCompatibility, readProfileManifest, readProfilePatches, readProfileVersionExemptions, resolveBundleDir, resolveProfileDir, setProfileVersionExemption, validatePluginVersionExemption } from "@deepseek-ai/dsh-app-boot";
++import { isDesktopTrialProfile, desktopTrialWarning, reportPluginCompatibility, readDisabledProfileBundles, PROFILE_COMPATIBILITY_FILENAME, ResolutionRestartRequired, UnsupportedBundlePlatformError, assertBundlePlatform, bundlePatchPaths, composeEntries, evaluatePluginCompatibility, getDshRuntimeVersion, loadOptionalPatches, loadOverlayPatches, pluginCompatibilityWarning, readBundlePatches, readPluginMeta, readProfileCompatibility, readProfileManifest, readProfilePatches, readProfileVersionExemptions, resolveBundleDir, resolveProfileDir, setProfileVersionExemption, validatePluginVersionExemption } from "@deepseek-ai/dsh-app-boot";
  import { pluginEntryId, readPluginInventory } from "@deepseek-ai/dsh-host-plugin-inventory";
  import { OFFICIAL_ON_DEMAND_CATALOG, OPTIONAL_BUNDLES, PROTECTED_PLUGINS } from "@deepseek-ai/dsh-official-bundles";
  import { once } from "node:events";
-@@ -735,6 +735,13 @@ async function runProfilePnpm(context, args, options) {
+@@ -735,6 +735,15 @@ async function runProfilePnpm(context, args, options) {
  			};
  		};
  		const preflight = [];
++		// Keep the Desktop service's existing add policy, never CLI or an updateBundle transaction.
++		const trial = options.execution === "service" && options.expected === void 0 && isDesktopTrialProfile(dir);
 +		const reportCompatibility = async (issue) => {
 +			reportPluginCompatibility(issue);
-+			const notice = `dsh: warning: ${pluginCompatibilityWarning(issue)}\n`;
++			const notice = `dsh: warning: ${desktopTrialWarning(issue)}\n`;
 +			await log.write(notice);
 +			options.onOutput?.(notice, "stderr");
 +			append(Buffer.from(notice));
@@ -25,27 +27,35 @@ index e1f6673..507021c 100644
  		const exemptions = readProfileVersionExemptions(dir);
  		const registryFlags = args.filter((argument) => argument.startsWith("--registry="));
  		for (const raw of namedSpecs(args)) try {
-@@ -742,8 +749,7 @@ async function runProfilePnpm(context, args, options) {
+@@ -742,8 +751,11 @@ async function runProfilePnpm(context, args, options) {
  			if (manifest === void 0) continue;
  			const issue = evaluatePluginCompatibility(manifest, exemptions);
  			if (issue !== void 0 && !issue.exempted) {
 -				preflight.push(pluginCompatibilityWarning(issue));
 -				incompatible.push(incompatiblePlugin(issue));
-+				await reportCompatibility(issue);
++				if (trial) await reportCompatibility(issue);
++				else {
++					preflight.push(pluginCompatibilityWarning(issue));
++					incompatible.push(incompatiblePlugin(issue));
++				}
  			}
  		} catch (error) {
  			continue;
-@@ -874,8 +880,7 @@ async function runProfilePnpm(context, args, options) {
+@@ -874,8 +886,11 @@ async function runProfilePnpm(context, args, options) {
  						for (const candidate of [manifest, ...bundleComponentManifests(manifest, packageDir, context.installAnchor)]) {
  							const issue = evaluatePluginCompatibility(candidate, readProfileVersionExemptions(dir));
  							if (issue !== void 0 && !issue.exempted) {
 -								found.push(pluginCompatibilityWarning(issue));
 -								issues.push(incompatiblePlugin(issue));
-+								await reportCompatibility(issue);
++								if (trial) await reportCompatibility(issue);
++								else {
++									found.push(pluginCompatibilityWarning(issue));
++									issues.push(incompatiblePlugin(issue));
++								}
  							}
  						}
  					} catch (error) {
-@@ -956,11 +961,13 @@ async function runProfilePnpm(context, args, options) {
+@@ -956,11 +971,13 @@ async function runProfilePnpm(context, args, options) {
  * @returns The registry URL as pnpm printed it, or null when pnpm did not answer with one.
  */
  async function readProfileRegistry(dir, options) {
@@ -60,7 +70,26 @@ index e1f6673..507021c 100644
  	], {
  		cwd: dir,
  		env: {
-@@ -2281,6 +2288,40 @@ let PluginManager = (() => {
+@@ -1915,6 +1932,18 @@ function refused(problem, reason) {
+ 		reason
+ 	};
+ }
++// The desktop Loader keeps package and row skips for the entire Host lifetime.
++// Remove once it can re-evaluate a skip against the replacement version live.
++function skippedForDesktopLaunch(dir, name) {
++	if (!isDesktopTrialProfile(dir)) return false;
++	try {
++		const skips = JSON.parse(process.env.DSH_DESKTOP_SKIP_PLUGINS ?? "[]");
++		return Array.isArray(skips) && skips.some((row) => row?.packageName === name);
++	} catch {
++		// Same as the Loader: malformed launch data does not identify a skip.
++		return false;
++	}
++}
+ /**
+ * Why an update cannot replace a listed bundle, or what it replaces.
+ * @param bundle The listed bundle, or undefined for a name the inventory does not list.
+@@ -2281,6 +2310,40 @@ let PluginManager = (() => {
  		* URLs against its default registry unless they belong to a named registry, so a later removal names it again.
  		*/
  		installedFrom = /* @__PURE__ */ new Map();
@@ -101,7 +130,7 @@ index e1f6673..507021c 100644
  		ownerEntryId;
  		packageOperations = /* @__PURE__ */ new Set();
  		profile;
-@@ -2338,6 +2379,9 @@ let PluginManager = (() => {
+@@ -2338,6 +2401,9 @@ let PluginManager = (() => {
  				this.abort.abort();
  				await Promise.allSettled([...this.packageOperations]);
  			}, "plugin-manager: package cancellation");
@@ -111,7 +140,7 @@ index e1f6673..507021c 100644
  			ctx.effect(() => installPluginReference(ctx, {
  				listBundles: (names) => this.listBundles({ names }),
  				readInventory: () => readPluginInventory(ctx, (specifier, parentURL) => this.metaOf(specifier, parentURL)),
-@@ -2457,7 +2501,24 @@ let PluginManager = (() => {
+@@ -2457,7 +2523,24 @@ let PluginManager = (() => {
  		*   installation manifest cannot be read; Remote callers receive `gateway/internal`.
  		*/
  		listBundles(options) {
@@ -137,7 +166,7 @@ index e1f6673..507021c 100644
  		}
  		/** The `listBundles()` records, limited to `only` when given; each named record equals its full-listing record. */
  		listing(only) {
-@@ -2499,6 +2560,7 @@ let PluginManager = (() => {
+@@ -2499,6 +2582,7 @@ let PluginManager = (() => {
  			const selected = bundleSelection(manifest);
  			const recorded = manifest.dependencies ?? {};
  			const dependencies = Object.keys(recorded);
@@ -145,7 +174,7 @@ index e1f6673..507021c 100644
  			const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map((entry) => [entry.packageName, entry]));
  			const names = [...new Set([
  				...selected,
-@@ -2511,7 +2573,7 @@ let PluginManager = (() => {
+@@ -2511,7 +2595,7 @@ let PluginManager = (() => {
  			for (const name of names) {
  				const installed = dependencies.includes(name);
  				const optional = OPTIONAL_BUNDLES.includes(name);
@@ -154,7 +183,48 @@ index e1f6673..507021c 100644
  				const shipped = Object.hasOwn(installation.dependencies ?? {}, name);
  				const offered = catalog.get(name);
  				const official = optional || offered !== void 0;
-@@ -3183,8 +3245,11 @@ let PluginManager = (() => {
+@@ -2582,7 +2666,10 @@ let PluginManager = (() => {
+ 					const listingDiagnostic = listedByDefault === void 0 || typeof listedByDefault === "boolean" ? void 0 : "dsh.bundle.listedByDefault must be a boolean";
+ 					if (typeof listedByDefault === "boolean") listing = { listedByDefault };
+ 					const compatibility = evaluatePluginCompatibility(info, exemptions);
+-					if (compatibility !== void 0 && !compatibility.exempted) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
++					if (compatibility !== void 0 && !compatibility.exempted) {
++						if (!installed || !isDesktopTrialProfile(this.profile.dir)) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
++						listing.compatibilityWarning = desktopTrialWarning(compatibility);
++					}
+ 					const dir = resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir);
+ 					const [metaName, metaBase] = [info.name ?? name, pathToFileURL(join(dir, "package.json")).href];
+ 					const read = offered?.meta ?? (this.ctx.get("pluginPackages") === void 0 ? readPluginMeta(metaName, metaBase) : this.metaOf(metaName, metaBase));
+@@ -2596,7 +2683,7 @@ let PluginManager = (() => {
+ 					} catch (error) {
+ 						platformError = managementError(error);
+ 					}
+-					if (platformError?.code === "unsupported-platform") listing = { listedByDefault: false };
++					if (platformError?.code === "unsupported-platform") listing.listedByDefault = false;
+ 					const error = platformError ?? targetError;
+ 					bundles.push({
+ 						name,
+@@ -2903,6 +2990,9 @@ let PluginManager = (() => {
+ 				const result = await settled("install", spec, this.installBundle(spec, {
+ 					saveExact,
+ 					enabled,
++					expectedName: name,
++					expectedVersion: version,
++					replace: true,
+ 					expected: {
+ 						name,
+ 						version
+@@ -2915,7 +3005,8 @@ let PluginManager = (() => {
+ 					approvedBuilds: approved
+ 				};
+ 			};
+-			if (this.ownerContext.get("hmr") === void 0) {
++			// Keep the previous generation selected through validation and rollback.
++			if (this.ownerContext.get("hmr") === void 0 || skippedForDesktopLaunch(this.profile.dir, name)) {
+ 				const refusal = await approve();
+ 				if (refusal !== void 0) return refusedBefore(refusal);
+ 				announce("installing");
+@@ -3183,8 +3274,11 @@ let PluginManager = (() => {
  		* @returns Persisted and runtime outcomes.
  		*/
  		setBundleEnabled(name, enabled) {
@@ -167,7 +237,7 @@ index e1f6673..507021c 100644
  				Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map((row) => row.id)) : await this.reload());
  			}), {
  				stage: "enable",
-@@ -3207,7 +3272,14 @@ let PluginManager = (() => {
+@@ -3207,7 +3301,14 @@ let PluginManager = (() => {
  		* @returns Package-manager diagnostics, the registries asked, and the observed activation outcome.
  		*/
  		installBundle(spec, options) {
@@ -182,7 +252,7 @@ index e1f6673..507021c 100644
  			const control = {
  				abort: new AbortController(),
  				phase: "installing",
-@@ -3223,24 +3295,66 @@ let PluginManager = (() => {
+@@ -3223,24 +3324,67 @@ let PluginManager = (() => {
  				});
  			};
  			const result = this.change(async (result) => {
@@ -211,6 +281,7 @@ index e1f6673..507021c 100644
 +				if (known !== void 0 && (PROTECTED_PLUGINS.has(known) || this.protectsManager(known))) throw new ManagementFailure("management-required");
 +				if (known !== void 0 && Object.hasOwn(before, known) && options?.replace !== true) throw new ManagementFailure("already-installed");
 +				const backend = this.ownerContext.get("profileBundlePackageBackend");
++				if (backend === void 0) throw new Error("Desktop package backend is unavailable; refusing to mutate the Profile with pnpm");
 +				if (verified && backend?.supportsVerifiedInstall !== true) throw new Error("Package backend does not support verified installs");
  				if (options?.approvedBuilds !== void 0) {
  					await approveBuilds(this.profile.dir, options.approvedBuilds);
@@ -254,7 +325,7 @@ index e1f6673..507021c 100644
  						timeoutMs: this.githubConnectionTimeoutMs,
  						outputBytes: this.outputBytes,
  						signal,
-@@ -3269,7 +3383,7 @@ let PluginManager = (() => {
+@@ -3269,7 +3413,7 @@ let PluginManager = (() => {
  						});
  						throw new Error(connectionFailure.output);
  					}
@@ -263,7 +334,7 @@ index e1f6673..507021c 100644
  						timeoutMs: this.gitTransportTimeoutMs,
  						signal,
  						...env
-@@ -3283,8 +3397,6 @@ let PluginManager = (() => {
+@@ -3283,8 +3427,6 @@ let PluginManager = (() => {
  					}
  					if (stopped()) throw new InstallCancelledError();
  					const plan = registryPlan(options?.registry, await this.registries());
@@ -272,7 +343,7 @@ index e1f6673..507021c 100644
  					for (const [index, registry] of plan.entries()) {
  						if (index > 0) await this.restoreFiles(files);
  						if (stopped()) throw new InstallCancelledError();
-@@ -3316,10 +3428,17 @@ let PluginManager = (() => {
+@@ -3316,10 +3458,17 @@ let PluginManager = (() => {
  					}
  					/* v8 ignore next -- the plan is never empty, so a run always settled */
  					if (run === void 0) throw new Error("no registry was asked");
@@ -291,7 +362,7 @@ index e1f6673..507021c 100644
  							result.pendingBuilds = await recordPendingBuilds(this.profile.dir, run.output);
  						} catch (error) {
  							this.ownerContext.logger.warn("Could not read pending build approvals after pnpm failed", error);
-@@ -3327,55 +3446,102 @@ let PluginManager = (() => {
+@@ -3327,55 +3476,111 @@ let PluginManager = (() => {
  						throw new Error(run.output);
  					}
  					const after = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
@@ -314,11 +385,21 @@ index e1f6673..507021c 100644
 +					const dir = bundleDirectory ?? resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir);
 +					const manifest = bundleDirectory === void 0 ? bundleManifest(name, this.profile.dir, this.profile.installAnchor) : readProfileManifest("dsh", dir);
  					if (manifest?.dsh?.bundle === void 0) throw new ManagementFailure("not-bundle");
+-					const compatibility = evaluatePluginCompatibility(manifest, readProfileVersionExemptions(this.profile.dir));
+-					if (compatibility !== void 0 && !compatibility.exempted) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
 +					if (expectedName !== void 0 && manifest.name !== expectedName) throw new Error("Installed manifest name does not match expectedName");
 +					if (options?.expectedVersion !== void 0 && manifest.version !== options.expectedVersion) throw new Error("Installed manifest version does not match expectedVersion");
- 					const compatibility = evaluatePluginCompatibility(manifest, readProfileVersionExemptions(this.profile.dir));
--					if (compatibility !== void 0 && !compatibility.exempted) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
-+					if (compatibility !== void 0 && !compatibility.exempted) reportPluginCompatibility(compatibility);
++					// HMR removes the previous dependency first. Its update still carries an exact replacement target.
++					const updating = Object.hasOwn(before, target) || (options?.replace === true && options?.expected !== void 0);
++					const trial = !updating && isDesktopTrialProfile(this.profile.dir);
++					const exemptions = readProfileVersionExemptions(this.profile.dir);
++					const components = trial ? [] : bundleComponentManifests(manifest, dir, this.profile.installAnchor);
++					for (const candidate of [manifest, ...components]) {
++						const compatibility = evaluatePluginCompatibility(candidate, exemptions);
++						if (compatibility === void 0 || compatibility.exempted) continue;
++						if (!trial) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
++						reportPluginCompatibility(compatibility);
++					}
  					for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches("dsh", file);
  					version = manifest.version;
  					this.installedFrom.set(name, used);
@@ -331,7 +412,7 @@ index e1f6673..507021c 100644
 +					return await this.configure(async () => {
 +						if (options?.enabled !== false) await this.selectBundle(name, true, void 0, bundleDirectory);
 +						// Deferred publication must not reconcile against the still-running package directory.
-+						if (mutation?.restartRequired === true || mutation?.replaced === true) {
++						if (mutation?.restartRequired === true || mutation?.replaced === true || skippedForDesktopLaunch(this.profile.dir, name)) {
 +							result.restartRequired = true;
 +							result.restartReason = "package-moved";
 +							return "restart-required";
@@ -416,7 +497,7 @@ index e1f6673..507021c 100644
  		}
  		/** Stop an installation this manager owns and wait until its files are back.
  		* @param requestId The id the installation was started with.
-@@ -3401,26 +3567,30 @@ let PluginManager = (() => {
+@@ -3401,26 +3606,31 @@ let PluginManager = (() => {
  		* @returns Removal diagnostics and the remaining profile state.
  		*/
  		removeBundle(name) {
@@ -440,7 +521,8 @@ index e1f6673..507021c 100644
 -				result.packageResult = await this.runPnpm([
 -					"remove",
 +				const backend = this.ownerContext.get("profileBundlePackageBackend");
-+				const mutation = backend === void 0 ? void 0 : await backend.remove({
++				if (backend === void 0) throw new Error("Desktop package backend is unavailable; refusing to mutate the Profile with pnpm");
++				const mutation = await backend.remove({
  					name,
 -					...typeof registry === "string" ? [`--config.registry=${registry}`] : []
 -				]);
@@ -453,7 +535,7 @@ index e1f6673..507021c 100644
  				this.installedFrom.delete(name);
  				Object.assign(result, await this.configure(() => this.publishAndReload()));
  			}, {
-@@ -3465,6 +3635,46 @@ let PluginManager = (() => {
+@@ -3465,6 +3675,46 @@ let PluginManager = (() => {
  				overrides: [...new Set(patches.flatMap((item) => item.insert === void 0 && typeof item.id === "string" && !declared.has(item.id) ? [item.id] : []))]
  			};
  		}
@@ -500,7 +582,7 @@ index e1f6673..507021c 100644
  		/** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
  		async runPnpm(args, signal, requestId, expected) {
  			const jobId = randomUUID();
-@@ -3543,22 +3753,23 @@ let PluginManager = (() => {
+@@ -3543,22 +3793,26 @@ let PluginManager = (() => {
  			for (const [path, content] of files) if (content === void 0) await rm(path, { force: true });
  			else await writeFileAtomic(path, content, { mode: 384 });
  		}
@@ -517,7 +599,10 @@ index e1f6673..507021c 100644
  					const compatibility = evaluatePluginCompatibility(metadata, readProfileVersionExemptions(this.profile.dir));
 -					if (compatibility !== void 0 && !compatibility.exempted) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
 -					this.bundleRows(name);
-+					if (compatibility !== void 0 && !compatibility.exempted) reportPluginCompatibility(compatibility);
++					if (compatibility !== void 0 && !compatibility.exempted) {
++						if (!isDesktopTrialProfile(this.profile.dir) || !Object.hasOwn(manifest.dependencies ?? {}, name)) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
++						reportPluginCompatibility(compatibility);
++					}
 +					this.bundleRows(name, bundleDirectory);
  				}
  			}
@@ -528,7 +613,7 @@ index e1f6673..507021c 100644
  			const bundles = enabled ? [...previous, ...previous.includes(name) ? [] : [name]] : previous.filter((item) => item !== name);
  			if (JSON.stringify(previous) === JSON.stringify(bundles)) return;
  			manifest.dsh = {
-@@ -3571,10 +3782,10 @@ let PluginManager = (() => {
+@@ -3571,10 +3825,10 @@ let PluginManager = (() => {
  			await saveManifest(this.profile.dir, manifest);
  			if (enabled) this.protectsManager(name);
  		}
@@ -542,7 +627,7 @@ index e1f6673..507021c 100644
  		}
  		protectsManager(name) {
  			if (this.managementBundles.has(name)) return true;
-@@ -3637,6 +3848,7 @@ let PluginManager = (() => {
+@@ -3637,6 +3891,7 @@ let PluginManager = (() => {
  				restartReason: restart
  			};
  		}
@@ -550,7 +635,7 @@ index e1f6673..507021c 100644
  		async change(operation, request, reason, identity) {
  			const id = randomUUID();
  			const target = identity === void 0 ? this.operationTarget(reason, request.target) : identity.target;
-@@ -3679,7 +3891,12 @@ let PluginManager = (() => {
+@@ -3679,7 +3934,12 @@ let PluginManager = (() => {
  						}
  					}
  					if (result.application !== "restart-required") delete result.restartReason;
@@ -565,7 +650,7 @@ index e1f6673..507021c 100644
  					this.ownerContext.emit("plugin-manager/changed", { reason });
  					return result;
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js
-index b3bb6f8..207c420 100644
+index b3bb6f8..207c784 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.host.js
 @@ -35,6 +35,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$sche
@@ -587,15 +672,16 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -94,6 +99,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_parameter_0$sche
+@@ -94,6 +99,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_parameter_0$sche
  let _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value ??= z.array(z.object({
    'name': z.string(),
 +  'managedSource': z.boolean().optional().describe('Lifetime-managed source; not an ordinary package permission.'),
++  'compatibilityWarning': z.string().optional(),
    'official': z.boolean().describe('Project-maintained shipped optional bundle or on-demand catalog entry, independent of installation and selection.'),
    'availability': z.union([z.literal("missing"), z.literal("profile"), z.literal("installation")]).describe('Readable package location; on-demand catalog entries exclude undeclared transitive copies, and declared files may be missing.'),
    'installTarget': z.object({
-@@ -261,6 +267,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$val
+@@ -261,6 +268,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$val
  const _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -603,7 +689,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -307,6 +314,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema
+@@ -307,6 +315,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -611,7 +697,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -353,6 +361,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema
+@@ -353,6 +362,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -619,7 +705,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -403,6 +412,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$sch
+@@ -403,6 +413,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$sch
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -627,7 +713,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -460,6 +470,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
+@@ -460,6 +471,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'result': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -635,7 +721,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -501,6 +512,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
+@@ -501,6 +513,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'restore': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -643,7 +729,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -546,6 +558,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$v
+@@ -546,6 +559,7 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$v
  const _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$value ??= z.union([z.literal(null), z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -651,7 +737,7 @@ index b3bb6f8..207c420 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -596,6 +609,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_stri
+@@ -596,6 +610,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_stri
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema$value ??= z.string())
  let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value ??= z.union([z.undefined(), z.strictObject({
@@ -662,7 +748,7 @@ index b3bb6f8..207c420 100644
    'enabled': z.boolean().optional(),
    'saveExact': z.boolean().optional().describe('Save the resolved dependency version without a range; applies to any bundle installation.'),
    'requestId': z.string().optional(),
-@@ -773,13 +790,13 @@ const $remote = createTypertRemoteInfo({
+@@ -773,13 +791,13 @@ const $remote = createTypertRemoteInfo({
              mode: 'strict',
              typeSymbol: '@deepseek-ai/dsh-plugin-manager/types#InstallBundleOptions',
              create: _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema,
@@ -678,8 +764,17 @@ index b3bb6f8..207c420 100644
            },
          },
        ],
+@@ -1437,7 +1455,7 @@ export const TYPERT = {
+           },
+           {
+             "name": "BundleInfo",
+-            "declaration": "export interface BundleInfo {\n    name: string;\n    official: boolean;\n    availability: 'installation' | 'profile' | 'missing';\n    installTarget?: { spec: string; version: string; };\n    version?: string;\n    meta?: PluginLocalizedMeta;\n    description?: string;\n    listedByDefault?: boolean;\n    enabled: boolean;\n    installed: boolean;\n    source?: string;\n    optional: boolean;\n    removable: boolean;\n    update?: 'registry' | 'git';\n    readOnlyReason?: ReadOnlyReason;\n    error?: ManagementError;\n    rows: BundleRowInfo[];\n    overrides: string[];\n}"
++            "declaration": "export interface BundleInfo {\n    name: string;\n    compatibilityWarning?: string;\n    official: boolean;\n    availability: 'installation' | 'profile' | 'missing';\n    installTarget?: { spec: string; version: string; };\n    version?: string;\n    meta?: PluginLocalizedMeta;\n    description?: string;\n    listedByDefault?: boolean;\n    enabled: boolean;\n    installed: boolean;\n    source?: string;\n    optional: boolean;\n    removable: boolean;\n    update?: 'registry' | 'git';\n    readOnlyReason?: ReadOnlyReason;\n    error?: ManagementError;\n    rows: BundleRowInfo[];\n    overrides: string[];\n}"
+           },
+           {
+             "name": "BundleRowInfo",
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js
-index ab5c084..241d842 100644
+index ab5c084..c3f90b4 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/typert.remote-client.js
 @@ -35,6 +35,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0$sche
@@ -702,15 +797,16 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -94,6 +100,7 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_parameter_0$sche
+@@ -94,6 +100,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_parameter_0$sche
  let _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema$value ??= z.array(z.object({
    'name': z.string(),
 +  'managedSource': z.boolean().optional().describe('Lifetime-managed source; not an ordinary package permission.'),
++  'compatibilityWarning': z.string().optional(),
    'official': z.boolean().describe('Project-maintained shipped optional bundle or on-demand catalog entry, independent of installation and selection.'),
    'availability': z.union([z.literal("missing"), z.literal("profile"), z.literal("installation")]).describe('Readable package location; on-demand catalog entries exclude undeclared transitive copies, and declared files may be missing.'),
    'installTarget': z.object({
-@@ -261,6 +268,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$val
+@@ -261,6 +269,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$val
  const _deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_removeBundle_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -719,7 +815,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -307,6 +316,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema
+@@ -307,6 +317,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setBundleEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -728,7 +824,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -353,6 +364,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema
+@@ -353,6 +365,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setPluginEnabled_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -737,7 +833,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -403,6 +416,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$sch
+@@ -403,6 +417,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$sch
  const _deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_setVersionExemption_result$schema$value ??= z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -746,7 +842,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -460,6 +475,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
+@@ -460,6 +476,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'result': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -755,7 +851,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -501,6 +518,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
+@@ -501,6 +519,8 @@ const _deepseek_ai_dsh_plugin_manager_pluginManager_updateBundle_result$schema =
    'restore': z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -764,7 +860,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -546,6 +565,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$v
+@@ -546,6 +566,8 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$v
  const _deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_waitForInstall_result$schema$value ??= z.union([z.literal(null), z.object({
    'changed': z.boolean(),
    'application': z.union([z.literal("failed"), z.literal("applied"), z.literal("cancelled"), z.literal("restart-required"), z.literal("overridden")]).describe('`cancelled` is an installation the caller stopped, its files restored.'),
@@ -773,7 +869,7 @@ index ab5c084..241d842 100644
    'restartReason': z.union([z.literal("no-hmr"), z.literal("package-moved"), z.literal("host-module"), z.literal("unmanaged-plugin"), z.literal("module-comparison")]).optional().describe('Present with `restart-required`: why the change takes effect only at the next start.'),
    'stage': z.union([z.literal("remove"), z.literal("install"), z.literal("enable")]).describe('Last attempted step; successful installation can proceed to enablement.'),
    'target': z.string(),
-@@ -596,6 +617,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_stri
+@@ -596,6 +618,10 @@ let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_stri
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_0_strict$schema$value ??= z.string())
  let _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value
  const _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema = () => (_deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1_strict$schema$value ??= z.union([z.undefined(), z.strictObject({
@@ -784,7 +880,7 @@ index ab5c084..241d842 100644
    'enabled': z.boolean().optional(),
    'saveExact': z.boolean().optional().describe('Save the resolved dependency version without a range; applies to any bundle installation.'),
    'requestId': z.string().optional(),
-@@ -773,13 +798,13 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
+@@ -773,13 +799,13 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
              mode: 'strict',
              typeSymbol: '@deepseek-ai/dsh-plugin-manager/types#InstallBundleOptions',
              create: _deepseek_ai_dsh_plugin_manager_pluginManager_installBundle_parameter_1$schema,
@@ -800,3 +896,16 @@ index ab5c084..241d842 100644
            },
          },
        ],
+diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/types.d.ts b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/types.d.ts
+index df6ecfd..f0d10be 100644
+--- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/types.d.ts
++++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/types.d.ts
+@@ -74,6 +74,8 @@ export interface BundleRowInfo {
+ /** One shipped, profile-installed, or discoverable on-demand bundle. */
+ export interface BundleInfo {
+     name: string;
++    /** Desktop: unverified version declaration, independent of actual activation and errors. */
++    compatibilityWarning?: string;
+     /** Project-maintained shipped optional bundle or on-demand catalog entry, independent of installation and selection. */
+     official: boolean;
+     /** Readable package location; on-demand catalog entries exclude undeclared transitive copies, and declared files may be missing. */

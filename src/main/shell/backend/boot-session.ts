@@ -47,8 +47,9 @@ export class DesktopBootSession {
   }
 
   /** Follow this start. A replacement Host must replace the previous attempt. */
-  track(attempt: Promise<void>): void {
+  track(attempt: Promise<void>): Promise<void> {
     this.attempt = attempt
+    return attempt
   }
 
   async readBoot(): Promise<DesktopBootPayload> {

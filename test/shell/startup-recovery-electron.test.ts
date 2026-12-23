@@ -41,7 +41,7 @@ it('runs the recovery page in Electron against a temporary profile', async () =>
     const evidence = `${result.stdout}\n${result.stderr}`
     expect(result.error, evidence).toBeUndefined()
     expect(result.status, evidence).toBe(0)
-    for (const name of ['early-click', 'duplicate', 'load-failure', 'window-close', 'quit']) {
+    for (const name of ['early-click', 'unknown-primary', 'unknown-safe-mode', 'unknown-empty', 'unknown-already-skipped', 'duplicate', 'load-failure', 'window-close', 'quit']) {
       expect(result.stdout, evidence).toContain(`PASS ${name}`)
     }
     expect(result.stdout, evidence).toContain('NATIVE-RECOVERY-ACCEPTANCE-COMPLETE')

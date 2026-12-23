@@ -98,7 +98,13 @@ it('installs recommended dshmarket through ordinary Remote RPC generations and p
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
     }))
     await writeFile(join(profile, 'cordis.yml'), '[]\n')
-    await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+    await writeFile(join(profile, 'cordis.patch.yml'), [
+      '- id: ui-cua',
+      "  name: '@deepseek-ai/dsh-cua'",
+      '  config:',
+      '    enabled: false',
+      ''
+    ].join('\n'))
     await writeFile(join(fixture, 'package.json'), JSON.stringify({
       name: 'dshmarket', version: '1.66.47', private: true,
       dsh: { bundle: { patch: 'cordis.patch.yml' } }

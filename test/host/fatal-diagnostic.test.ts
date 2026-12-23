@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { boot, StartupError } from '@deepseek-ai/dsh-app-boot'
-import { formatFatalDiagnostic, MAX_FATAL_DIAGNOSTIC_BYTES } from '../../src/host/fatal-diagnostic'
+import { collectPluginStartupFailures, formatFatalDiagnostic, inactiveEntryFailures, MAX_FATAL_DIAGNOSTIC_BYTES } from '../../src/host/fatal-diagnostic'
 import { redactHostOutput } from '../../src/main/shell/backend/host-process'
 
 function failure() {
@@ -122,7 +122,161 @@ it.each([
     expect(text).toContain('./failure.mjs')
     expect(text).toContain('"source":')
     if (phase === 'initialize') expect(text).toContain('fixture-inner-cause')
+    const failures = collectPluginStartupFailures(error)
+    expect(failures.length).toBeGreaterThan(0)
+    expect(JSON.stringify(failures)).not.toContain('config')
+    expect(failures[0]?.message).toContain('fixture-' + phase + '-failure')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+it('collects owner metadata without plugin config', () => {
+  const error = new Error('failed to apply loader entry sidebar (inner-pkg): boom')
+  Object.assign(error, {
+    dshPluginFailure: {
+      stage: 'apply',
+      entryId: 'sidebar',
+      packageName: 'inner-pkg',
+      owner: { packageName: 'my-bundle', version: '1.0.0', packageDir: '/tmp/my-bundle' },
+      chain: [{ entryId: 'sidebar', packageName: 'inner-pkg' }],
+      message: 'boom',
+      config: { secret: 'never-export-config' }
+    }
+  })
+  expect(collectPluginStartupFailures(error)).toEqual([{
+    stage: 'apply',
+    entryId: 'sidebar',
+    packageName: 'inner-pkg',
+    owner: { packageName: 'my-bundle', version: '1.0.0', packageDir: '/tmp/my-bundle' },
+    chain: [{ entryId: 'sidebar', packageName: 'inner-pkg' }],
+    message: 'boom'
+  }])
+})
+
+it('does not treat a plain Error as a plugin failure record', () => {
+  expect(collectPluginStartupFailures(new Error("Cannot find package 'missing'"))).toEqual([])
+})
+
+it('calls the loader failure recorder with the entry as this', () => {
+  const entry = {
+    options: { id: 'sidebar', name: 'inner-pkg', __dshPluginOwner: { packageName: 'my-bundle' } },
+    _failure(this: { options: { id: string, name: string, __dshPluginOwner: { packageName: string } } }, stage: string, cause: unknown) {
+      return {
+        dshPluginFailure: {
+          stage,
+          entryId: this.options.id,
+          packageName: this.options.name,
+          owner: this.options.__dshPluginOwner,
+          chain: [{ entryId: this.options.id, packageName: this.options.name }],
+          message: cause instanceof Error ? cause.message : String(cause)
+        }
+      }
+    }
+  }
+  expect(inactiveEntryFailures([{
+    id: 'sidebar',
+    name: 'inner-pkg',
+    entry,
+    outcome: { kind: 'failed', error: new Error('boom') }
+  }])).toEqual([{
+    stage: 'import',
+    entryId: 'sidebar',
+    packageName: 'inner-pkg',
+    owner: { packageName: 'my-bundle' },
+    chain: [{ entryId: 'sidebar', packageName: 'inner-pkg' }],
+    message: 'boom'
+  }])
+})
+
+it('reports a stuck row that later fails as an apply failure', () => {
+  const entry = {
+    __dshStuck: true,
+    fiber: { state: 3 },
+    options: { id: 'sidebar', name: 'inner-pkg', __dshPluginOwner: { packageName: 'my-bundle' } },
+    _failure(this: { options: { id: string, name: string, __dshPluginOwner: { packageName: string } } }, stage: string, cause: unknown) {
+      return {
+        dshPluginFailure: {
+          stage,
+          entryId: this.options.id,
+          packageName: this.options.name,
+          owner: this.options.__dshPluginOwner,
+          chain: [],
+          message: cause instanceof Error ? cause.message : String(cause)
+        }
+      }
+    }
+  }
+  expect(inactiveEntryFailures([{
+    id: 'sidebar',
+    name: 'inner-pkg',
+    entry,
+    outcome: { kind: 'failed', error: new Error('late apply boom') }
+  }])[0]?.stage).toBe('apply')
+})
+
+it('does not publish a platform-unsupported bundle as a startup failure', async () => {
+  const { skippedBundleFailures } = await import('../../src/host/fatal-diagnostic')
+  expect(skippedBundleFailures([
+    { packageName: 'win-only', reason: 'UnsupportedBundlePlatformError: Bundle supports Host platforms win32; the DSH Host is running darwin' }
+  ])).toEqual([])
+})
+
+it('publishes skipped launch plugins so the notice can offer retry', async () => {
+  const { skippedLaunchFailures } = await import('../../src/host/fatal-diagnostic')
+  expect(skippedLaunchFailures(JSON.stringify([
+    { packageName: 'my-bundle', entryId: 'sidebar' },
+    { packageName: 'crashed-bundle' },
+    { packageName: 'once-bundle', thisLaunch: true }
+  ]))).toEqual([
+    {
+      stage: 'skipped',
+      packageName: 'my-bundle',
+      owner: { packageName: 'my-bundle' },
+      chain: [],
+      message: 'skipped until retry',
+      entryId: 'sidebar'
+    },
+    {
+      stage: 'skipped',
+      packageName: 'crashed-bundle',
+      owner: { packageName: 'crashed-bundle' },
+      chain: [],
+      message: 'skipped until retry'
+    },
+    {
+      stage: 'skipped',
+      packageName: 'once-bundle',
+      owner: { packageName: 'once-bundle' },
+      chain: [],
+      message: 'skipped for this launch'
+    }
+  ])
+})
+
+it('keeps required and modifiedBy on collected startup failures', () => {
+  const error = new StartupError('core entry webserver was replaced', [{
+    id: 'webserver',
+    module: '@deepseek-ai/dsh-host-webserver',
+    required: true,
+    fiberState: undefined,
+    outcome: { kind: 'failed', error: new Error('core boom') },
+    failure: {
+      dshPluginFailure: {
+        stage: 'apply',
+        entryId: 'webserver',
+        packageName: '@deepseek-ai/dsh-host-webserver',
+        owner: { packageName: '@deepseek-ai/dsh-base' },
+        chain: [],
+        message: 'core boom'
+      }
+    },
+    options: { __dshPluginModifiedBy: ['my-bundle'] }
+  } as never])
+  expect(collectPluginStartupFailures(error)).toEqual([expect.objectContaining({
+    stage: 'apply',
+    entryId: 'webserver',
+    required: true,
+    modifiedBy: ['my-bundle']
+  })])
 })

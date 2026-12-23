@@ -380,6 +380,23 @@ describe('plugin-recovery', () => {
     ).resolves.toEqual(['@deepseek-harness-tui/dsh-tui'])
   })
 
+  it('does not select the last of several bundles claiming the same loader id', async () => {
+    const names = ['plugin-a', 'plugin-b']
+    await writeFile(profilePackageJsonPath(testDir), JSON.stringify({
+      dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])),
+      dsh: { profile: { bundles: names } }
+    }))
+    for (const name of names) {
+      const directory = join(testDir, 'profiles', 'web', 'node_modules', name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'package.json'), JSON.stringify({ dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+      await writeFile(join(directory, 'cordis.patch.yml'), '- id: shared-slot\n  name: shared-package\n')
+    }
+    await expect(resolveProfileRecoveryPlugins(testDir, [], 'shared-slot')).resolves.toEqual([])
+    await expect(resolveProfileRecoveryPlugins(testDir, ['shared-package'], 'shared-slot')).resolves.toEqual([])
+    await expect(resolveProfileRecoveryPlugins(testDir, [], 'shared-slot', undefined, ['plugin-b'])).resolves.toEqual(['plugin-a'])
+  })
+
   it('does not offer or remove a package that is not an active profile bundle', async () => {
     const pkgPath = profilePackageJsonPath(testDir)
     await writeFile(

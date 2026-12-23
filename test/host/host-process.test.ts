@@ -71,6 +71,28 @@ describe('desktop host process', () => {
     } finally { await host.stop() }
   })
 
+  it.each(['disconnect-stall', 'disconnect-crash'])('reports one bounded failure for %s', async mode => {
+    const directory = await mkdtemp(join(tmpdir(), 'shell-host-disconnect-'))
+    temporary.push(directory)
+    const reports: Error[] = []
+    const host = new DesktopHostProcess({
+      node: electron, entry: fixture, runtimeDir: directory, projectDir: directory, dshHome: directory,
+      environment: { FIXTURE_MODE: mode }, onFailure: error => { reports.push(error) }
+    })
+    try {
+      if (mode === 'disconnect-stall') {
+        await expect(host.start()).rejects.toThrow('authentication channel disconnected')
+      } else {
+        await expect(host.start()).rejects.toMatchObject({
+          message: 'dsh desktop host exited with 7',
+          diagnostic: 'dsh: fatal uncaught exception: test crash ?token=[redacted]'
+        })
+      }
+    } finally { await host.stop() }
+    expect(reports).toHaveLength(1)
+    await expect(host.readyCookie()).rejects.toBe(reports[0])
+  }, 5000)
+
   it('keeps the macOS Helper as its own executable', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'shell-host-'))
     temporary.push(directory)

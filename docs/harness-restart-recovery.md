@@ -17,6 +17,25 @@
 
 Host 进程的 `exit` 表示旧 Host 已结束。`close` 还要等待标准输入输出管道关闭；第三方插件的后代进程可能继承这些管道。停止等待以 `exit` 为准，保留原有优雅退出确认和 TERM/KILL 升级期限；启动失败的 `error` 也必须结束等待。不因为管道仍被其他进程持有，就报告旧 Host 在 SIGKILL 后仍未退出。
 
+## 插件崩溃与回退
+
+- `disconnect` 不代表故障原因。先使 Host 的认证就绪状态失效，最多等待 300 ms 获取进程退出结果。异常退出后最多再收集 100 ms 的 stderr 尾部，不延长正常 `stop` 的退出等待。已有 `fatal` 事件时不重复上报。仅有旧日志和普通退出码不足以自动跳过插件。
+- 自动跳过只在工作区挂载前执行一次。使用脱敏诊断确认故障插件；无法确认时由用户选择本次跳过第三方或进入安全模式。真实子进程与渲染窗口的组合回归见 `test/shell/private-auth-ui-electron.test.ts`。
+- 行级记录使用相对根 Include 的作用域路径，如 `left:settings`。旧的顶层 ID 保持不变，不把旧的局部 ID 猜测性地套用到多个子树。只有根作用域中的必需行按核心 ID 阻断。
+- `remove` 完成事件不是最终安装结果。更新可能先移除、再安装、最后恢复原版本。运行中按插件管理变更刷新提示，启动时根据最终包版本和 Profile 依赖清理记录。停用不等于卸载，版本不可读不等于升级成功。
+- 客户端同步、重载和重试每轮有独立的 15 秒预算，旧实例清理最多等待 2 秒，已卡住的实例不重复等待。超时并不能抢占同步死循环；迟到的异步结果不能覆盖新一轮状态。
+
+## 动态变更（Harness 0.3.0-rc.4）
+
+- 普通插件正常停止时保留热更新；HMR 等待超时后，本 Host 不再继续尝试替换，需重启生效。主进程复用同一个故障对象的归因结果，声明、YAML 和共享依赖不作为批量停用依据。歧义时不生成一键停用目标。
+- Host 合并插件管理与配置重组事件，安静时每 30 秒兜底检查一次。读取清单失败保留上次快照，按 1 秒到 30 秒退避。相同故障消失再出现时以新故障为准，不沿用之前的停用成功提示。
+
+- `dsh-app-boot` 在提交重组前再次执行必需项审计。依赖丢失导致原核心项等待时，恢复上一套组合并复查，回退也失败则保留两份错误。第三方停用核心行时，检查指定服务在根作用域的实际提供者是否来自该替换包且已激活；不以同包其他行的状态代替服务判断。升级时重新核对服务键，待上游统一支持启动与重组审计、替换校验后退出该补丁。
+- `dsh-plugin-manager` 对本轮被跳过的包原地更新，不先卸载再热加载。校验成功且已选择新代时报告待重启，重启前不声称已激活。`plugin-manager/operation` 的成功事件与 Profile 快照用于显示待重启状态。确认过的更新结果独立于原故障行展示，区分恢复原版、回滚失败和需要重启。待上游支持跳过包的延迟生效语义后移除对应适配。
+- 重试将对应跳过行原子替换为不生效的 `retry` 标记，按包、插件版本、Harness 版本、行路径匹配；只有同一行同版本重试后再次卡住才直接记两次。旧 `desktop-plugin-retries.json` 只有包名，保留但不再读取，不推断其适用版本。整包跳过仍携带原故障行，便于精确重试。
+- `dsh-client-modules` 在注册时核验动态脚本来源与请求代次。来源无法判定时，不把旧请求未完成期间的注册当成新版本。独立新增模块并行启动，声明依赖保序。上游能在注册时校验来源并隔离并发加载失败后移除相关补丁。
+- 回归：`test/host/plugin-isolation-boot.test.ts`、`test/plugin-manager-deferred-publication.test.mjs`、`test/client-shell-failure-isolation.test.ts`、`test/host/plugin-failure-status.test.ts`、`test/desktop-plugin-failure-actions.test.mjs`、`test/shell/plugin-skip-record.test.ts`、`test/shell/plugin-failure-notice.test.ts`、`test/shell/private-auth-ui-electron.test.ts`。
+
 ## 验证与交付
 
 1. 临时 Profile 复现身份冲突、市场授权和有数据/无数据旧入口场景。
@@ -29,4 +48,4 @@ Host 进程的 `exit` 表示旧 Host 已结束。`close` 还要等待标准输�
 
 `dsh-app-boot@0.2.3-alpha.3` 的安装包入口补丁在组合 Profile 时解析插件。对安装 bundle 显式声明的可选 provider，如其 `disabled: !!js process.platform !== 'win32'` 平台条件在本机成立且包未安装，组合时略过该行。当前平台缺包和其它解析错误继续报告 bundle、缺失的包和解析位置。Harness 自身支持这一行为后，可移除该补丁中的平台筛选。
 
-自动电脑操作从 0.3.0-rc.2 起是 `dsh-web-app` 的内置开关 `ui-cua`，默认关闭。旧 Profile 里的 `@deepseek-ai/dsh-cua-bundle` 由 Harness 在启动时迁走，并在普通 Profile 的 `cordis.patch.yml` 把 `ui-cua.config.enabled` 写成 `true`。Recovery 和安全模式只改这个字段，不再把已停发的包名写回 bundles。只有 loader 或 prepare 失败明确点名受开关控制的包（含 `@deepseek-ai/dsh-cua/runtime-group`）时，恢复动作才关掉开关，并同时保留同一失败里点名的已安装市场插件。栈路径里出现包名不算。原始报错保留。开关为关时，安全模式不列出这一项。回归入口为 `test/host/plugin-resolution.test.ts`、`test/shell/startup-recovery.test.ts`、`test/shell/safe-mode-manager.test.ts` 和 `test/computer-use-switch.test.ts`。
+自动电脑操作从 0.3.0-rc.2 起是 `dsh-web-app` 的内置开关 `ui-cua`。从 0.3.0-rc.4 起，未写 `ui-cua.config.enabled` 时默认开启；Linux 上 `ui-cua` 仍禁用。Harness 先应用 Profile 的 `cordis.patch.yml`，再应用 `$DSH_HOME/cordis.patch.yml`。后者的 `ui-cua.config` 整块覆盖前者，即使为空也会恢复缺省值。恢复和安全模式只改 Profile；Home 已决定开关时，相同请求不写入，冲突请求明确拒绝，不改任何文件。旧 Profile 里的 `@deepseek-ai/dsh-cua-bundle` 由 Harness 在启动时迁走，并在普通 Profile 的 `cordis.patch.yml` 把 `ui-cua.config.enabled` 写成 `true`。Recovery 和安全模式不再把已停发的包名写回 bundles。只有 loader 或 prepare 失败明确点名受开关控制的包（含 `@deepseek-ai/dsh-cua/runtime-group`）时，恢复动作才尝试关掉开关，并同时保留同一失败里点名的已安装市场插件。栈路径里出现包名不算。原始报错保留。开关为关时，安全模式不列出这一项。回归入口为 `test/host/plugin-resolution.test.ts`、`test/shell/startup-recovery.test.ts`、`test/shell/safe-mode-manager.test.ts` 和 `test/computer-use-switch.test.ts`。

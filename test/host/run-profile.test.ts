@@ -7,6 +7,7 @@ import { ensureSafeModeProfile, SAFE_MODE_PROFILE } from '../../src/main/recover
 import { DesktopHostProcess } from '../../src/main/shell/backend/host-process'
 import { writeDesktopProductPatch } from '../../src/main/shell/product-patch'
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
+import { pinComputerUseOff } from './pin-computer-use-off'
 
 // Enabled Loader ids from a real Host. Anonymous ids change every boot, so those rows use their module name.
 const DESKTOP_ENABLED_PLUGINS: readonly string[] = [
@@ -496,7 +497,7 @@ it('boots runProfile on a temporary home with private cookie admission', async (
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
   }))
   await writeFile(join(profile, 'cordis.yml'), '[]\n')
-  await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+  await pinComputerUseOff(home)
   const host = new DesktopHostProcess({
     node: electron,
     entry: hostBundle,
@@ -553,7 +554,9 @@ it('boots safe mode without creating the shared profile modules directory', asyn
   await ensureHostBundle()
   const home = await mkdtemp(join(tmpdir(), 'dsh-shell-safe-'))
   temporary.push(home)
+  await pinComputerUseOff(home)
   const profile = await ensureSafeModeProfile(home, 'desktop')
+  await pinComputerUseOff(home, 'desktop-safe-mode')
   const host = new DesktopHostProcess({
     node: electron,
     entry: hostBundle,

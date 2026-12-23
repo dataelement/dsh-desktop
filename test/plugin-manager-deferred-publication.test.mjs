@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { enableDesktopTrialProfile } from '@deepseek-ai/dsh-app-boot'
 import { TYPERT } from '@deepseek-ai/dsh-plugin-manager/typert'
 import remote from '@deepseek-ai/dsh-plugin-manager/remote'
 import { createGenerationPackageBackend } from '../packages/dsh-desktop-market-installer/generations/package-backend.mjs'
@@ -71,6 +72,59 @@ async function fixture({ installed = true, restartRequired = installed, replaced
 }
 
 describe('Plugin Manager deferred backend publication', () => {
+  // The loader holds its launch skip list until restart. Exercise the real
+  // update/installation transactions even when the backend itself could publish.
+  it.each([
+    ['bundle', { packageName: 'demo-plugin' }],
+    ['generation', { packageName: 'demo-plugin' }],
+    ['row', { packageName: 'demo-plugin', entryId: 'nested:panel' }],
+    ['one-launch', { packageName: 'demo-plugin', thisLaunch: true }],
+    ['rollback', { packageName: 'demo-plugin' }],
+    ['other', { packageName: 'other-plugin' }]
+  ])('honours the launch skip during an HMR update: %s', async (mode, skip) => {
+    const { manager, dir, hmr, rollback, initial, home, legacy } = await fixture({
+      installed: true, restartRequired: false, replaced: false,
+      generationBackend: mode === 'generation',
+      candidate: mode === 'rollback' ? { version: '3.0.0' } : {}
+    })
+    const revoke = enableDesktopTrialProfile(dir)
+    vi.stubEnv('DSH_DESKTOP_SKIP_PLUGINS', JSON.stringify([skip]))
+    try {
+      manager.listing = () => [{ name: 'demo-plugin', version: '1.0.0', availability: 'profile',
+        installed: true, enabled: true, source: 'demo-plugin@1.0.0' }]
+      manager.registries = async () => ({ resolved: null, registry: 'https://registry.example.invalid/', fallbackRegistries: [] })
+      manager.askRegistries = async () => ({ answer: { dsh: { bundle: {} } } })
+      manager.removeBundle = vi.fn(async () => ({ application: 'failed' }))
+      const update = await manager.updateBundle('demo-plugin', '2.0.0')
+      if (mode === 'other') {
+        expect(manager.removeBundle).toHaveBeenCalledOnce()
+        expect(update).toMatchObject({ step: 'remove', result: { application: 'failed' } })
+        return
+      }
+      expect(manager.removeBundle).not.toHaveBeenCalled()
+      expect(hmr.reconcileProfile).not.toHaveBeenCalled()
+      if (mode === 'rollback') {
+        expect(update).toMatchObject({ step: 'install', result: { application: 'failed' } })
+        expect(update.result.restartRequired).toBeUndefined()
+        expect(rollback).toHaveBeenCalledOnce()
+        expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe(initial)
+        return
+      }
+      expect(update).toMatchObject({ step: 'install', result: {
+        application: 'restart-required', restartRequired: true, restartReason: 'package-moved', version: '2.0.0'
+      } })
+      expect(manager.listApplications()).toMatchObject([{ application: 'restart-required', restartRequired: true }])
+      if (mode === 'generation') {
+        expect(await readDesired(home)).toHaveLength(1)
+        expect(JSON.parse(await readFile(join(legacy, 'package.json'), 'utf8')).version).toBe('1.0.0')
+      }
+      expect(rollback).not.toHaveBeenCalled()
+      expect(manager.ownerContext.parallel).toHaveBeenCalledWith('plugin-manager/operation', expect.objectContaining({
+        phase: 'settled', reason: 'install', application: 'restart-required', target: 'demo-plugin', version: '2.0.0'
+      }))
+    } finally { vi.unstubAllEnvs(); revoke() }
+  })
+
   it('validates and selects the new generation while leaving the old real directory and HMR untouched', async () => {
     const { manager, dir, legacy, backend, hmr } = await fixture({ legacyPatch: '[invalid' })
     const result = await manager.installBundle('demo-plugin@2.0.0', verified)
@@ -146,13 +200,26 @@ describe('Plugin Manager deferred backend publication', () => {
     expect(hmr.reconcileProfile).not.toHaveBeenCalled()
   })
 
-  it('retains compatibility evaluation of the new manifest under the advisory Desktop policy', async () => {
-    const { manager } = await fixture({ candidate: { engines: { dsh: '>999999.0.0' } } })
+  it('retains the advisory policy for a fresh Desktop install only', async () => {
+    const { manager, dir } = await fixture({ installed: false, candidate: { engines: { dsh: '>999999.0.0' } } })
+    const revoke = enableDesktopTrialProfile(dir)
     const warning = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     try {
-      expect(await manager.installBundle('demo-plugin@2.0.0', verified)).toMatchObject({ application: 'restart-required' })
+      expect(await manager.installBundle('demo-plugin@2.0.0', verified)).toMatchObject({ application: 'applied' })
       expect(warning.mock.calls.flat().join('')).toContain('>999999.0.0')
-    } finally { warning.mockRestore() }
+    } finally { warning.mockRestore(); revoke() }
+  })
+
+  it.each(['ordinary-install', 'desktop-replacement'])('rejects incompatible generation before publication: %s', async mode => {
+    const replacement = mode === 'desktop-replacement'
+    const { manager, dir, initial, rollback, hmr } = await fixture({ installed: replacement, candidate: { engines: { dsh: '>999999.0.0' } } })
+    const revoke = replacement ? enableDesktopTrialProfile(dir) : undefined
+    try {
+      expect(await manager.installBundle('demo-plugin@2.0.0', verified)).toMatchObject({ application: 'failed', error: { code: 'incompatible-version' } })
+      expect(rollback).toHaveBeenCalledOnce()
+      expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe(initial)
+      expect(hmr.reconcileProfile).not.toHaveBeenCalled()
+    } finally { revoke?.() }
   })
 
   it('uses the original resolver fallback when a backend supplies no bundleDirectory', async () => {

@@ -1,0 +1,1107 @@
+diff --git a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+index c4e550d..faebdc2 100644
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
+@@ -577,14 +577,26 @@ function applyPatches(data, patches, warn = () => {}) {
+ 		}
+ 		if (!id) return warn("patch: id is required for non-insert patches");
+ 		if (!target) return warn("patch: entry %C not found", id);
+-		if (name && name !== target.name) return warn("patch: name mismatch for %C (expected %C, got %C), skipping", id, target.name, name);
++		if (name && name !== target.name && name !== profilePluginName(target)) return warn("patch: name mismatch for %C (expected %C, got %C), skipping", id, target.name, name);
+ 		if ("config" in overrides && target.group && Array.isArray(target.config)) unmount(target.config);
+ 		const overridden = keys.get(id) ?? /* @__PURE__ */ new Map();
+ 		keys.set(id, overridden);
+ 		for (const [key, value] of Object.entries(overrides)) {
++			if (key === "__dshPluginOwner" || key === "__dshPluginModifiedBy" || key === "__dshPluginModifiedByPackage") continue;
+ 			target[key] = value;
+ 			overridden.set(key, index);
+ 		}
++		if (typeof patch.__dshPluginModifiedByPackage === "string") {
++			const modified = Array.isArray(target.__dshPluginModifiedBy) ? target.__dshPluginModifiedBy : [];
++			if (!modified.includes(patch.__dshPluginModifiedByPackage)) modified.push(patch.__dshPluginModifiedByPackage);
++			target.__dshPluginModifiedBy = modified;
++		}
++		// A config-only modifier did not replace the service. Track the author
++		// of the effective disable separately, including later user overrides.
++		if ("disabled" in overrides) {
++			if (typeof patch.__dshPluginModifiedByPackage === "string") target.__dshDisabledBy = patch.__dshPluginModifiedByPackage;
++			else delete target.__dshDisabledBy;
++		}
+ 		if ("config" in overrides && target.group && Array.isArray(target.config)) {
+ 			ensureIds(target.config, (id) => entries.has(id));
+ 			target.config = structuredClone(target.config);
+@@ -1481,6 +1493,27 @@ function pluginCompatibilityWarning(issue) {
+ 	const key = `${issue.name}@${issue.version}`;
+ 	return `Plugin ${key} is incompatible with dsh ${issue.runtimeVersion}: requirements ${JSON.stringify(issue.requirements)}. Running it may cause crashes or data loss. Update the plugin or install a plugin version compatible with this dsh runtime. To accept this risk explicitly, grant the exact-version exemption for ${key} on dsh ${issue.runtimeVersion} with \`dsh plugin allow-version\` or the plugin manager, then retry the installation or restart dsh. Exact-version exemption: ${issue.exempted ? "active" : "not active"}.`;
+ }
++// Only the normal Desktop Host opts its live profile into advisory version
++// checks. This process-local policy is not inherited by CLI subprocesses.
++const desktopTrialProfiles = new Set();
++export function enableDesktopTrialProfile(dir) {
++	const key = resolve(dir);
++	desktopTrialProfiles.add(key);
++	return () => { desktopTrialProfiles.delete(key); };
++}
++export function isDesktopTrialProfile(dir) {
++	return typeof dir === "string" && desktopTrialProfiles.has(resolve(dir));
++}
++export function desktopTrialWarning(issue) {
++	return `Plugin ${issue.name}@${issue.version} declares requirements ${JSON.stringify(issue.requirements)} that do not include dsh ${issue.runtimeVersion}. Compatibility is unverified; Desktop will attempt loading it and report actual import or activation failures.`;
++}
++const reportedPluginCompatibility = new Set();
++function reportPluginCompatibility(issue) {
++	const message = desktopTrialWarning(issue);
++	if (reportedPluginCompatibility.has(message)) return;
++	reportedPluginCompatibility.add(message);
++	process.stderr.write(`[desktop] compatibility warning: ${message}\n`);
++}
+ //#endregion
+ //#region lib/types/profile-compatibility.js
+ /** Profile-local compatibility permissions readable before any Cordis plugins load. */
+@@ -2666,8 +2699,9 @@ function profileDependencyNames(manifest) {
+ 	];
+ }
+ /** Resolve the installation packages that the runtime resolver supplies to every profile. */
+-function collectInstallationScopePackages(installAnchor, skippedBundles) {
++function collectInstallationScopePackages(installAnchor, skippedBundles, installationPlugins) {
+ 	const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor));
++	const canonicalPluginAnchor = installationPlugins === void 0 ? void 0 : join(realModuleDirectory(dirname(installationPlugins.anchor)), basename(installationPlugins.anchor));
+ 	const appManifest = readPackageManifest(canonicalAnchor);
+ 	const links = /* @__PURE__ */ new Map();
+ 	const declarers = /* @__PURE__ */ new Map();
+@@ -2682,12 +2716,19 @@ function collectInstallationScopePackages(installAnchor, skippedBundles) {
+ 		anchor: canonicalAnchor,
+ 		manifest: appManifest
+ 	}];
++	if (canonicalPluginAnchor !== void 0) queue.push({
++		anchor: canonicalPluginAnchor,
++		manifest: { dependencies: Object.fromEntries(installationPlugins.names.map((name) => [name, "*"])) }
++	});
+ 	for (let next = queue.shift(); next !== void 0; next = queue.shift())
+  /* v8 ignore next -- a real app manifest always declares dependencies */
+ 	for (const dep of profileDependencyNames(next.manifest)) {
+ 		if (links.has(dep)) continue;
+ 		const dir = packageDirFromAnchor(next.anchor, dep);
+-		if (dir === void 0) continue;
++		if (dir === void 0) {
++			if (next.anchor === canonicalPluginAnchor) throw new Error(`Declared installation plugin ${dep} is missing from ${installationPlugins.anchor}`);
++			continue;
++		}
+ 		const manifestPath = join(realModuleDirectory(dir), "package.json");
+ 		let manifest;
+ 		try {
+@@ -2720,7 +2761,7 @@ async function createRuntimeResolution(options) {
+ 	const { installAnchor, profile, home = resolveDshHome() } = options;
+ 	const profilesDir = join(home, PROFILES_DIR);
+ 	const manifest = readOptionalProfileManifest(profile);
+-	const { packageNames, packageDirs, declarers, versions } = collectInstallationScopePackages(installAnchor, new Set(profile?.skippedBundles.map((skipped) => skipped.packageName)));
++	const { packageNames, packageDirs, declarers, versions } = collectInstallationScopePackages(installAnchor, new Set(profile?.skippedBundles.map((skipped) => skipped.packageName)), options.installationPlugins);
+ 	const profileDeclarers = /* @__PURE__ */ new Map();
+ 	const profileVersions = /* @__PURE__ */ new Map();
+ 	const localPackageNames = profile === void 0 ? [] : installedProfilePackageNames(profile, manifest);
+@@ -2732,6 +2773,7 @@ async function createRuntimeResolution(options) {
+ 	} : mergeBundlePlugins(profile);
+ 	return await Promise.resolve(new ProfileRuntimeResolution({
+ 		installAnchor,
++		installationPlugins: options.installationPlugins,
+ 		profileDir: profile?.dir,
+ 		home
+ 	}, {
+@@ -2855,9 +2897,10 @@ var ProfileRuntimeResolution = class {
+ 	* @returns a new resolution for the latest generation.
+ 	*/
+ 	computeLatestResolution() {
+-		const { installAnchor, home, profileDir } = this.#source;
++		const { installAnchor, home, profileDir, installationPlugins } = this.#source;
+ 		return createRuntimeResolution({
+ 			installAnchor,
++			installationPlugins,
+ 			home,
+ 			...profileDir === void 0 ? {} : { profile: loadProfileDirectory("dsh", profileDir, installAnchor) }
+ 		});
+@@ -2941,6 +2984,61 @@ function readProfileManifest(binName, dir) {
+ 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${binName}: profile manifest ${path} must hold a JSON object`);
+ 	return parsed;
+ }
++// The market package switch must be read before preparing bundle manifests.
++// An unreadable state cannot authorize skipping any bundle.
++function readRuntimePluginSkips() {
++	try {
++		const parsed = JSON.parse(process.env.DSH_DESKTOP_SKIP_PLUGINS ?? "[]");
++		return Array.isArray(parsed) ? parsed.filter((row) => row && typeof row.packageName === "string") : [];
++	} catch {
++		return [];
++	}
++}
++function scopedEntryId(entry) {
++	return entry._dshEntryId ?? entry.options.id;
++}
++function rowMatchesRuntimeSkip(entry, skip) {
++	const id = scopedEntryId(entry);
++	const owner = entry._dshOwner;
++	if (owner?.shipped || requiredStartupEntryIds.has(id)) return false;
++	if (typeof skip.entryId === "string" && id !== skip.entryId) return false;
++	return (owner?.packageName ?? entry.options.name) === skip.packageName;
++}
++function skipReplacesRequiredCore(patches, packageName) {
++	const visit = (rows) => {
++		if (!Array.isArray(rows)) return false;
++		for (const row of rows) {
++			if (row === null || typeof row !== "object") continue;
++			if (requiredStartupEntryIds.has(row.id) && row.disabled === true && (row.__dshPluginModifiedByPackage === packageName || Array.isArray(row.__dshPluginModifiedBy) && row.__dshPluginModifiedBy.includes(packageName))) return true;
++			if (row.group && visit(row.config)) return true;
++			if (Array.isArray(row.insert) && visit(row.insert)) return true;
++		}
++		return false;
++	};
++	return visit(patches);
++}
++function effectiveRuntimeSkips(patches) {
++	return readRuntimePluginSkips().map((skip) => {
++		if (typeof skip.entryId !== "string" || typeof skip.packageName !== "string") return skip;
++		return skipReplacesRequiredCore(patches, skip.packageName) ? { packageName: skip.packageName } : skip;
++	});
++}
++// Entry.update sees final options after Include, patch overrides and HMR. A
++// launch skip must take precedence there, without changing persisted options.
++function applyRuntimePluginSkips(ctx, patches) {
++	const skips = effectiveRuntimeSkips(patches);
++	ctx.loader._dshSkip = skips.length === 0 ? void 0 : (row) => skips.some((skip) => rowMatchesRuntimeSkip(row, skip));
++	return patches;
++}
++function readDisabledProfileBundles(dir) {
++	try {
++		const state = JSON.parse(readFileSync(join(dir, ".dsh-market", "state.json"), "utf8"));
++		const list = state.disabled !== void 0 ? state.disabled : state.disabledSkins;
++		return new Set(Array.isArray(list) ? list.filter((name) => typeof name === "string") : []);
++	} catch {
++		return new Set();
++	}
++}
+ /**
+ * Write a profile's manifest back (2-space JSON, trailing newline).
+ * @param dir - the profile directory.
+@@ -3040,32 +3138,110 @@ function resolveBundleDir(binName, packageName, installAnchor, profileDir) {
+ * @param options - `userLayer: false` skips reading `cordis.patch.yml`.
+ * @returns the successfully loaded bundle layers and optional user patch layer.
+ */
++// Bundle ownership survives patch composition and nested Loader groups.
++// Keep shipped bundle modules on the same installation as their service peers.
++// This only rewrites in-memory bundle rows, never Profile files or ordinary plugins.
++const installationPluginSources = /* @__PURE__ */ new Map();
++// The Loader imports the installation URL, while profile patches identify the declared package or subpath.
++function profilePluginName(row) {
++	return installationPluginSources.has(row.name) ? row.__dshInstallationSpecifier ?? row.name : row.name;
++}
++function anchorInstallationPluginPatches(patches, anchor, optionalDependencies = {}) {
++	const require = createRequire(anchor);
++	const parentURL = pathToFileURL(anchor).href;
++	// An installation bundle can declare OS-specific optional providers. Only prune
++	// its explicit platform exclusions; leave other expressions to the Loader.
++	const platformRows = (rows) => rows.filter(row => {
++		if (row.group || !Object.hasOwn(optionalDependencies, row.name) || !isJsExpr(row.disabled)) return true;
++		const guard = /^process\.platform\s*!==\s*(["'])([a-z0-9]+)\1$/.exec(row.disabled.__jsExpr.trim());
++		return guard === null || guard[2] === process.platform || packageDirFromAnchor(anchor, row.name) !== void 0;
++	});
++	const anchorRow = (row) => {
++		if (typeof row.name === "string" && barePackageName(row.name) !== void 0) {
++			const specifier = row.name;
++			try {
++				const loader = ModuleLoader.fromInternal();
++				row.name = pathToFileURL(loader === void 0 ? require.resolve(specifier) : resolvePluginResource(specifier, parentURL)).href;
++				row.__dshInstallationSpecifier = specifier;
++				installationPluginSources.set(row.name, { specifier, parentURL });
++			} catch (cause) {
++				throw new Error(`Installation bundle plugin source resolution failed for ${specifier} from ${anchor}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
++			}
++		}
++		if (row.group && Array.isArray(row.config)) {
++			row.config = platformRows(row.config);
++			row.config.forEach(anchorRow);
++		}
++	};
++	for (const patch of patches) {
++		if (Array.isArray(patch.insert)) {
++			patch.insert = platformRows(patch.insert);
++			patch.insert.forEach(anchorRow);
++		} else anchorRow(patch);
++	}
++	return patches;
++}
++function annotatePluginPatches(patches, owner) {
++	const annotate = (row) => {
++		row.__dshPluginOwner = owner;
++		if (row.group && Array.isArray(row.config)) row.config.forEach(annotate);
++	};
++	for (const patch of patches) {
++		if (Array.isArray(patch.insert)) patch.insert.forEach(annotate);
++		else patch.__dshPluginModifiedByPackage = owner.packageName;
++	}
++	return patches;
++}
+ function loadProfileDirectory(binName, dir, installAnchor, options = {}) {
+ 	const bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];
++	const disabled = readDisabledProfileBundles(dir);
++	const runtimeSkips = readRuntimePluginSkips();
++	for (const skip of runtimeSkips) if (typeof skip.packageName === "string" && (skip.entryId === void 0 || skip.wholePackage === true)) disabled.add(skip.packageName);
+ 	const layers = [];
+ 	const skippedBundles = [];
+ 	const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir);
+-	for (const packageName of bundles) try {
++	for (const packageName of bundles) {
++		if (disabled.has(packageName)) continue;
++		const owner = { packageName };
++		try {
+ 		const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir);
++		owner.packageDir = packageDir;
++		const installedDir = packageDirFromAnchor(installAnchor, packageName);
++		owner.shipped = installedDir !== void 0 && !installedDir.startsWith(join(dir, "node_modules") + sep) && realModuleDirectory(installedDir) === realModuleDirectory(packageDir);
+ 		const bundleManifest = readProfileManifest(binName, packageDir);
++		owner.version = bundleManifest.version;
++		owner.workbench = Array.isArray(bundleManifest.dsh?.client?.inject) && bundleManifest.dsh.client.inject.includes("dsh-desktop-workbenches");
+ 		const bundle = bundleManifest.dsh?.bundle;
+ 		if (bundle === void 0) throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} declares no dsh.bundle in its package.json`);
+ 		assertBundlePlatform(bundle.platforms, process.platform);
+ 		const issue = evaluatePluginCompatibility(bundleManifest, exemptions);
+-		if (issue !== void 0 && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue));
++		if (issue !== void 0 && !issue.exempted) {
++			if (!isDesktopTrialProfile(dir)) throw new Error(pluginCompatibilityWarning(issue));
++			reportPluginCompatibility(issue);
++		}
+ 		const patchPaths = bundlePatchPaths(packageDir, bundle);
+-		const patches = patchPaths.flatMap((patchPath) => loadOverlayPatches(binName, patchPath));
++		const patches = annotatePluginPatches(patchPaths.flatMap((patchPath) => loadOverlayPatches(binName, patchPath)), owner);
++		if (runtimeSkips.some((skip) => skip.packageName === packageName && typeof skip.entryId === "string") && skipReplacesRequiredCore(patches, packageName)) continue;
++		if (owner.shipped) anchorInstallationPluginPatches(patches, join(packageDir, "package.json"), bundleManifest.optionalDependencies);
+ 		layers.push({
+ 			packageName,
+ 			packageDir,
+ 			patchPaths,
+ 			patches
+ 		});
+-	} catch (error) {
+-		skippedBundles.push({
+-			packageName,
+-			reason: String(error)
+-		});
++	} catch (cause) {
++		if (cause instanceof UnsupportedBundlePlatformError) {
++			skippedBundles.push({ packageName, reason: String(cause) });
++			continue;
++		}
++		if (!owner.shipped && packageName !== "@deepseek-ai/dsh-base" && packageName !== "@deepseek-ai/dsh-web-app") {
++			skippedBundles.push({ packageName, reason: cause instanceof Error ? cause.message : String(cause) });
++			continue;
++		}
++		const error = new Error(`${binName}: failed to prepare profile bundle ${packageName}`, { cause });
++		error.dshPluginFailure = { stage: "prepare", packageName, owner, chain: [], message: cause instanceof Error ? cause.message : String(cause) };
++		throw error;
++	}
+ 	}
+ 	const patchPath = join(dir, PROFILE_PATCH_FILENAME);
+ 	const patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];
+@@ -3078,19 +3254,6 @@ function loadProfileDirectory(binName, dir, installAnchor, options = {}) {
+ 		skippedBundles
+ 	};
+ }
+-/**
+-* Load a profile: resolve every `dsh.profile.bundles` entry to its patch
+-* layer and parse the profile's own patch file. Unreadable bundles, unsupported Host platforms,
+-* and incompatible bundles are skipped and listed in `skippedBundles`; profile manifest and user patch errors still throw.
+-* @param binName - the diagnostic prefix on thrown errors.
+-* @param name - the profile name.
+-* @param installAnchor - absolute path of the dsh app's package.json (first resolution anchor).
+-* @param home - the Harness home; defaults to {@link resolveDshHome}.
+-* @param options - `userLayer: false` skips reading `cordis.patch.yml`, so a
+-* bundles-only consumer (`--dump-default-config`, a recovery diagnostic)
+-* cannot fail on a broken user layer.
+-* @returns the loaded profile (empty `patches` when the user layer is skipped).
+-*/
+ function loadProfile(binName, name, installAnchor, home = resolveDshHome(), options = {}) {
+ 	const dir = resolveProfileDir(name, home);
+ 	if (!existsSync(join(dir, "package.json"))) {
+@@ -3435,6 +3598,11 @@ function localizedText(field, dictionaries, fallback, finalFallback) {
+ * @returns display fields and any resource diagnostic, or undefined for non-package specifiers or absent metadata.
+ */
+ function readPluginMeta(specifier, parentURL) {
++	const source = installationPluginSources.get(specifier);
++	if (source !== void 0) {
++		specifier = source.specifier;
++		parentURL = source.parentURL;
++	}
+ 	const packageName = barePackageName(specifier);
+ 	if (packageName === void 0) return void 0;
+ 	try {
+@@ -3564,7 +3732,11 @@ function preflight(ctx, entries, parentURL, report) {
+ 			const manifest = manifestOf(ctx, row.name, base);
+ 			if (manifest === void 0) return void 0;
+ 			const issue = evaluatePluginCompatibility(manifest, exemptions);
+-			return issue === void 0 || issue.exempted ? void 0 : pluginCompatibilityWarning(issue);
++			if (issue !== void 0 && !issue.exempted) {
++				if (!isDesktopTrialProfile(profile.dir)) return pluginCompatibilityWarning(issue);
++				reportPluginCompatibility(issue);
++			}
++			return void 0;
+ 		} catch (error) {
+ 			return `its declared dsh requirements cannot be validated: ${error instanceof Error ? error.message : String(error)}`;
+ 		}
+@@ -4999,6 +5171,97 @@ function loadLayeredEnv(binName, cwd = process.cwd(), warn = (line) => void proc
+ 	]);
+ }
+ const bootstrapIncludes = /* @__PURE__ */ new WeakMap();
++const profileRuntimeStates = new WeakMap();
++function runtimeProfileState(ctx) {
++  const root = ctx[Context.root];
++  let state = profileRuntimeStates.get(root);
++  if (state) return state;
++  state = { root, base: [], layers: new Map(), tail: Promise.resolve(), applying: false, disposed: false };
++  const combined = () => structuredClone([...state.base, ...[...state.layers.values()].flatMap(layer => layer.patches)]);
++  const enqueue = operation => {
++    const pending = state.tail.then(async () => {
++      if (state.disposed) throw new Error("Root composition is disposed");
++      state.applying = true;
++      try { return await operation(); } finally { state.applying = false; }
++    });
++    // A failed transaction rejects its caller but does not poison later restoration.
++    state.tail = pending.catch(() => {});
++    return pending;
++  };
++  const restore = async () => {
++    if (!bootstrapIncludes.has(root)) return;
++    return recompose(root, combined(), "dsh", {}, false);
++  };
++  const owned = owner => {
++    if (owner[Context.root] !== root) throw new Error("Runtime layer owner belongs to another root");
++    const remove = (id, deferred = false) => {
++      const forget = () => {
++        const layer = state.layers.get(id);
++        if (layer && layer.owner !== owner) throw new Error("Runtime layer belongs to another owner");
++        state.layers.delete(id);
++      };
++      if (deferred) {
++        forget();
++        enqueue(restore).catch(error => { if (!state.disposed) root.logger.error("Runtime layer restoration failed", error); });
++        return Promise.resolve();
++      }
++      return enqueue(() => { forget(); return restore(); });
++    };
++    return Object.freeze({
++      async set(id, patches, requiredIds = []) {
++        if (typeof id !== "string" || !id || !Array.isArray(patches)) throw new TypeError("Runtime layer requires an id and patch list");
++        const copy = structuredClone(patches);
++        return enqueue(async () => {
++          if (owner !== root && owner.fiber.uid === null) throw new Error("Runtime layer owner is disposed");
++          const previous = state.layers.get(id);
++          if (previous && previous.owner !== owner) throw new Error("Runtime layer belongs to another owner");
++          state.layers.set(id, { owner, patches: copy });
++          try {
++            if (bootstrapIncludes.has(root)) return await recompose(root, combined(), "dsh", { requiredIds }, false);
++          } catch (cause) {
++            if (previous) state.layers.set(id, previous); else state.layers.delete(id);
++            try { await restore(); } catch (cleanup) { throw new AggregateError([cause, cleanup], "Runtime layer activation and restoration failed", { cause }); }
++            throw cause;
++          }
++        });
++      },
++      remove
++    });
++  };
++  const rootScope = owned(root);
++  const scopes = new WeakMap();
++  const service = Object.freeze({ ...rootScope,
++    for(owner) {
++      if (scopes.has(owner)) return scopes.get(owner);
++      const scope = owned(owner);
++      scopes.set(owner, scope);
++      owner.effect(() => () => {
++        const ids = [...state.layers].filter(([, layer]) => layer.owner === owner).map(([id]) => id);
++        if (!ids.length || state.disposed) return;
++        // Owner disposal can be awaited by the current root update. Never await its successor from inside it.
++        const removals = ids.map(id => scope.remove(id, state.applying));
++        if (!state.applying) return Promise.all(removals);
++      }, "app-boot: owned runtime layers");
++      return scope;
++    }
++  });
++  state.enqueue = enqueue;
++  state.combined = combined;
++  profileRuntimeStates.set(root, state);
++  root.provide("profileRuntimeLayers", service);
++  root.effect(() => () => { state.disposed = true; state.layers.clear(); }, "app-boot: root composition lifetime");
++  return state;
++}
++function replaceProfileBase(ctx, patches, binName, options, withResolution) {
++  const state = runtimeProfileState(ctx);
++  const base = structuredClone(patches);
++  return state.enqueue(async () => {
++    const previous = state.base;
++    state.base = base;
++    try { return await recompose(state.root, state.combined(), binName, options, withResolution); }
++    catch (cause) { state.base = previous; throw cause; }
++  });
++}
+ /**
+ * Recompose the profile from its complete patch list, together with its runtime resolution. The rows the generation no
+ * longer lists are removed first and their disposal finishes while their packages are still mapped; the latest
+@@ -5018,7 +5281,7 @@ const bootstrapIncludes = /* @__PURE__ */ new WeakMap();
+ * healthy fiber whose disposal rejected.
+ */
+ function recomposeProfile(ctx, patches, binName, options = {}) {
+-	return recompose(ctx, patches, binName, options, true);
++	return replaceProfileBase(ctx, patches, binName, options, true);
+ }
+ /**
+ * Apply a complete patch list to the root Include and judge activation, leaving the runtime resolution and entries
+@@ -5030,7 +5293,7 @@ function recomposeProfile(ctx, patches, binName, options = {}) {
+ * @returns Diagnostics for unchanged pre-existing inactive entries; new or changed failures reject.
+ */
+ async function reconcileProfilePatches(ctx, patches, binName, requiredIds = []) {
+-	return (await recompose(ctx, patches, binName, { requiredIds }, false)).warnings;
++	return (await replaceProfileBase(ctx, patches, binName, { requiredIds }, false)).warnings;
+ }
+ async function recompose(ctx, patches, binName, options, withResolution) {
+ 	const { requiredIds = [], running = [] } = options;
+@@ -5045,8 +5308,12 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+ 			options: JSON.stringify(failure.options),
+ 			diagnostic: failure.entry === void 0 || failure.entry.fiber?.uid ? reloadDiagnostic(failure) : void 0
+ 		}));
+-		const previousFibers = [...ctx.loader.entries()].flatMap((row) => row.fiber === void 0 ? [] : [row.fiber]);
++		const previousFibers = [...ctx.loader.entries()].flatMap((row) => row.fiber === void 0 || row.__dshStuck === true || row._dshLoad === "abandoned" ? [] : [{
++			row,
++			fiber: row.fiber
++		}]);
+ 		const { patches: previous = [], ...includeConfig } = entry.options.config;
++		const previousSkip = ctx.loader._dshSkip;
+ 		const current = withResolution ? ctx.get("pluginPackages")?.resolution : void 0;
+ 		const successor = current instanceof ProfileRuntimeResolution ? await current.computeLatestResolution() : void 0;
+ 		if (successor !== void 0) {
+@@ -5062,13 +5329,16 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+ 				index: row.parent.data.indexOf(row.options)
+ 			}));
+ 			if (topmost.length > 0) {
+-				const fibers = dropped.flatMap((row) => row.fiber === void 0 ? [] : [row.fiber]);
++				const fibers = dropped.flatMap((row) => row.fiber === void 0 || row.__dshStuck === true || row._dshLoad === "abandoned" ? [] : [{
++					row,
++					fiber: row.fiber
++				}]);
+ 				for (const row of topmost) {
+ 					row.options.disabled = true;
+ 					row.parent.remove(row.options.id);
+ 				}
+-				await Promise.allSettled(fibers.map((fiber) => fiber.await()));
+-				await ctx.loader.await();
++				await awaitFibersWithin(ctx, binName, "cleanup of removed plugins", fibers);
++				await awaitReloadLoader(ctx);
+ 			}
+ 			try {
+ 				publish(ctx, successor);
+@@ -5081,28 +5351,52 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+ 			}
+ 		}
+ 		const parentURL = new URL(".", new URL(includeConfig.path, entry.parent.tree.ctx.baseUrl)).href;
+-		const prepared = prepareProfilePatches(ctx, patches, parentURL, binName);
++		const prepared = applyRuntimePluginSkips(ctx, prepareProfilePatches(ctx, patches, parentURL, binName));
+ 		applying = true;
+-		const retried = [...new Set([...running, ...withResolution ? [...ctx.loader.entries()].filter(importFailed) : []])];
++		// Stuck rows are retried only when this update targets them (`running` or
++		// `requiredIds`); retrying unrelated stuck rows would wait on each of them again.
++		const targeted = (row) => running.includes(row) || requiredIds.includes(scopedEntryId(row));
++		const retried = [...new Set([...running, ...withResolution ? [...ctx.loader.entries()].filter((row) => targeted(row) ? importFailed(row) || row.__dshStuck === true : importFailed(row) && row.__dshStuck !== true) : []])];
+ 		const priorData = new Map(retried.map((row) => [row, row.parent.data]));
+ 		try {
+-			await entry.update({ config: {
++			await awaitReloadTask(ctx, entry.update({ config: {
+ 				...includeConfig,
+ 				patches: prepared
+-			} });
++			} }));
+ 		} finally {
+-			await resume(ctx, retried.filter((row) => row.parent.data === priorData.get(row)));
++			// Restart exactly this update's targets: the explicit `running` rows (even
++			// when the list changed and their parent data was rebuilt) plus retried
++			// rows still in place. Unrelated stuck plugins are left untouched.
++			if (ctx.loader !== void 0) await resume(ctx, retried.filter((row) => targeted(row) || row.parent.data === priorData.get(row)));
+ 		}
+-		await Promise.allSettled(previousFibers.map((fiber) => fiber.await()));
+-		await ctx.loader.await();
++		if (ctx.loader === void 0) throw new Error(`${binName}: profile reload stopped because the profile context was disposed`);
++		await awaitFibersWithin(ctx, binName, "cleanup of replaced plugins", previousFibers);
++		await awaitReloadLoader(ctx);
+ 		const failures = await inactiveEntries(ctx);
++		// A previously healthy required consumer may become pending when its
++		// provider disappears. Do not commit that as an optional reload warning.
++		try {
++			assertRequiredEntries(ctx, binName, failures);
++		} catch (cause) {
++			try {
++				if (successor !== void 0) publish(ctx, current);
++				ctx.loader._dshSkip = previousSkip;
++				await awaitReloadTask(ctx, entry.update({ config: { ...includeConfig, patches: previous } }));
++				await awaitReloadLoader(ctx);
++				assertRequiredEntries(ctx, binName, await inactiveEntries(ctx, false));
++			} catch (cleanup) {
++				throw new AggregateError([cause, cleanup], `${binName}: required plugin activation and rollback failed`, { cause });
++			}
++			throw cause;
++		}
+ 		const introduced = failures.filter((failure) => {
+ 			if (requiredIds.includes(failure.id)) return true;
++			if (failure.entry?.__dshStuck === true) return false;
+ 			if (failure.outcome.kind === "pending") return false;
+ 			if (failure.entry !== void 0 && running.includes(failure.entry)) return true;
+ 			return !previousFailures.some((previous) => sameFailure(previous, failure));
+ 		});
+-		if (introduced.length > 0) throw new Error(activationDiagnostic(binName, introduced, false).trimEnd());
++		if (introduced.length > 0) throw new StartupError(activationDiagnostic(binName, introduced, false).trimEnd(), introduced);
+ 		ctx.emit("app-boot/config-reload");
+ 		return { warnings: failures.map(reloadDiagnostic) };
+ 	} finally {
+@@ -5112,13 +5406,33 @@ async function recompose(ctx, patches, binName, options, withResolution) {
+ 				await group.create(options);
+ 			}
+ 			await resume(ctx, running);
+-			const ran = new Set(running.map((row) => row.options.id));
++			const ran = new Set(running.map(scopedEntryId));
+ 			for (const failure of await inactiveEntries(ctx)) if (ran.has(failure.id)) ctx.logger.warn(`${binName}: ${reloadDiagnostic(failure)}`);
+ 		} catch (error) {
+ 			ctx.logger.warn(error);
+ 		}
+ 	}
+ }
++/**
++* Wait for the fibers of stopped rows within the optional startup budget plus a grace period. A stuck row's fiber
++* never settles, and the Loader already waited once for a disabled row whose cleanup timed out; both are skipped.
++* A cleanup still running at the deadline is logged and left in the background instead of holding the reload,
++* which every later profile change queues behind.
++*/
++async function awaitFibersWithin(ctx, binName, stage, fibers) {
++	const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++	const waitMs = (Number.isFinite(configured) && configured > 0 ? configured : 30_000) + 2_000;
++	const waited = fibers.filter(({ row, fiber }) => row.__dshStuck !== true && row._dshCleanupTimedOut !== fiber);
++	const unsettled = new Set(waited);
++	let timer;
++	await Promise.race([Promise.allSettled(waited.map((item) => Promise.resolve(item.fiber.await()).finally(() => {
++		unsettled.delete(item);
++	}))), new Promise((resolve) => {
++		timer = setTimeout(resolve, waitMs);
++	})]);
++	clearTimeout(timer);
++	if (unsettled.size > 0) ctx.logger.warn(`${binName}: ${stage} did not finish within ${waitMs}ms; continuing without: ${[...unsettled].map(({ row }) => `${row.options.name} (${row.options.id})`).join(", ")}`);
++}
+ /** Whether an inactive entry is the failure recorded before: the same entry, fiber and options, and a matching diagnostic. */
+ function sameFailure(previous, failure) {
+ 	return previous.entry === failure.entry && previous.fiber === failure.entry?.fiber && previous.options === JSON.stringify(failure.options) && (previous.diagnostic === void 0 || previous.diagnostic === reloadDiagnostic(failure));
+@@ -5161,8 +5475,68 @@ function enabledEntry(entry) {
+ /** Start invalidated entries the Loader still holds without a running fiber, then wait until it settles. */
+ async function resume(ctx, invalidated) {
+ 	const entries = new Set(ctx.loader.entries());
+-	for (const row of invalidated) if (entries.has(row) && !row.fiber?.uid) await row.update({}, false, true);
+-	await ctx.loader.await();
++	await awaitReloadTask(ctx, (async () => {
++		for (const row of invalidated) if (entries.has(row) && (row.__dshStuck === true || !row.fiber?.uid)) await row.update({}, false, true);
++	})());
++	await awaitReloadLoader(ctx);
++}
++function reloadWaitState(ctx, started, optionalMs) {
++	const loader = ctx.loader;
++	const include = bootstrapIncludes.get(ctx);
++	const pending = [...loader.entries()].filter((entry) => entry.__dshStuck !== true && entry._dshLoad !== "abandoned" && (entry._initTask || entry.fiber?.inertia));
++	const requiredPending = pending.filter((entry) => requiredStartupEntryIds.has(scopedEntryId(entry)) || entry === include && pending.some((child) => child !== include && requiredStartupEntryIds.has(scopedEntryId(child))));
++	return {
++		loader,
++		include,
++		pending,
++		requiredPending,
++		optionalExpired: requiredPending.length === 0 && Date.now() - started >= optionalMs,
++		requiredExpired: requiredPending.length > 0 && Date.now() - started >= 100_000
++	};
++}
++function markReloadStuck(ctx, pending, include) {
++	const stuck = pending.filter((entry) => entry !== include);
++	for (const entry of stuck) entry.__dshStuck = true;
++	if (stuck.length > 0) ctx.logger.warn(`continuing reload with stuck plugins: ${stuck.map((entry) => `${entry.options.name} (${entry.options.id})`).join(", ")}`);
++}
++async function awaitReloadTask(ctx, task) {
++	const optionalWaitMs = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++	const optionalMs = Number.isFinite(optionalWaitMs) && optionalWaitMs > 0 ? optionalWaitMs : 30_000;
++	const started = Date.now();
++	let settled = false;
++	let failure;
++	const finished = Promise.resolve(task).then(() => {
++		settled = true;
++	}, (error) => {
++		settled = true;
++		failure = error;
++	});
++	while (!settled) {
++		const state = reloadWaitState(ctx, started, optionalMs);
++		// Mark every newly-pending optional entry each round, not just once: a second
++		// failing row that enters the wait after the first was marked must be flagged
++		// too, otherwise the task hangs forever on it.
++		if (state.optionalExpired && state.pending.some((entry) => entry !== state.include)) {
++			markReloadStuck(ctx, state.pending, state.include);
++		} else if (state.requiredExpired) await state.loader.await({ timeout: 1 });
++		await Promise.race([finished, new Promise((resolve) => setTimeout(resolve, 50))]);
++	}
++	if (failure) throw failure;
++}
++async function awaitReloadLoader(ctx) {
++	const optionalWaitMs = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++	const optionalMs = Number.isFinite(optionalWaitMs) && optionalWaitMs > 0 ? optionalWaitMs : 30_000;
++	const started = Date.now();
++	while (true) {
++		const state = reloadWaitState(ctx, started, optionalMs);
++		if (state.pending.length === 0) return;
++		if (state.optionalExpired) {
++			markReloadStuck(ctx, state.pending, state.include);
++			return;
++		}
++		if (state.requiredExpired) await state.loader.await({ timeout: 1 });
++		await new Promise((resolve) => setTimeout(resolve, 50));
++	}
+ }
+ /**
+ * Load an optional patch-list file: a top-level YAML array of loader patch
+@@ -5363,6 +5737,10 @@ function groupedDump(composed, entryOrigins) {
+ * entry creation was in flight.
+ */
+ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModuleBaseUrl, binName = "dsh") {
++	const runtimeState = runtimeProfileState(ctx);
++	runtimeState.disposed = false;
++	runtimeState.base = structuredClone(patches);
++	patches = runtimeState.combined();
+ 	ctx.loader.builtins.include = bareModuleBaseUrl === void 0 ? Include : class HostResolvedRootInclude extends Include {
+ 		import(name, getOuterStack) {
+ 			const specifier = isAbsolute(name) ? pathToFileURL(name).href : name;
+@@ -5375,7 +5753,7 @@ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModul
+ 		}
+ 	};
+ 	ctx.loader.builtins.group = Group;
+-	const prepared = prepareProfilePatches(ctx, [...patches], pathToFileURL(dirname(absoluteConfigPath)).href + "/", binName);
++	const prepared = applyRuntimePluginSkips(ctx, prepareProfilePatches(ctx, [...patches], pathToFileURL(dirname(absoluteConfigPath)).href + "/", binName));
+ 	const rootInclude = {
+ 		id: "include",
+ 		name: "cordis:include",
+@@ -5389,6 +5767,10 @@ async function mountRootInclude(ctx, absoluteConfigPath, patches = [], bareModul
+ 	if (loader === void 0) return void 0;
+ 	const entry = loader.resolve(includeId);
+ 	bootstrapIncludes.set(ctx, entry);
++	entry.fiber?.ctx.effect(() => () => {
++		runtimeState.disposed = true;
++		runtimeState.layers.clear();
++	}, "app-boot: root Include lifetime");
+ 	return entry;
+ }
+ const assembledActivationRejections = /* @__PURE__ */ new Map();
+@@ -5520,6 +5902,17 @@ function failureStacks(binName, reason, summary) {
+ *   swallowed because the pending fatal exit already owns the outcome.
+ * @returns the uninstaller that removes both handlers.
+ */
++function currentPluginRuntimeOwner() {
++	const storage = globalThis[Symbol.for("dsh.pluginRuntimeOwner")];
++	const owner = storage?.getStore?.();
++	if (owner === void 0 || typeof owner !== "object" || owner === null) return;
++	if (typeof owner.packageName !== "string" || owner.packageName.length === 0) return;
++	return {
++		packageName: owner.packageName,
++		...typeof owner.version === "string" ? { version: owner.version } : {},
++		...typeof owner.entryId === "string" ? { entryId: owner.entryId } : {}
++	};
++}
+ function installFailLoud(binName, proc = process, release) {
+ 	let exiting = false;
+ 	const report = (err, label) => {
+@@ -5535,6 +5928,8 @@ function installFailLoud(binName, proc = process, release) {
+ 		} catch (_renderFailed) {
+ 			diagnostic = `${binName}: ${label}: ${typeof err} reason could not be rendered\n`;
+ 		}
++		const runtimeOwner = currentPluginRuntimeOwner();
++		if (runtimeOwner !== void 0) diagnostic = `[dsh-plugin-runtime-owner] ${JSON.stringify(runtimeOwner)}\n${diagnostic}`;
+ 		proc.stderr.write(diagnostic);
+ 		if (release === void 0) {
+ 			proc.exit(1);
+@@ -5582,6 +5977,14 @@ const FIBER_DISPOSED = 4;
+ * shared Agent execution, application endpoints, and Web bootstrap/transport.
+ */
+ const requiredStartupEntryIds = new Set([
++	"permission",
++	"approval",
++	"authorization",
++	"sandbox",
++	"sandbox-policy",
++	"settings",
++	"llm",
++	"workspace",
+ 	"agent-loop",
+ 	"tool-registry-native",
+ 	"tool-registry-ptc",
+@@ -5591,7 +5994,10 @@ const requiredStartupEntryIds = new Set([
+ 	"connection",
+ 	"headless-runner",
+ 	"acp",
+-	"sdk-jsonrpc-server"
++	"sdk-jsonrpc-server",
++	"session",
++	"session-persistence-jsonl",
++	"session-controller"
+ ]);
+ /** Render plugin stacks, nested causes, and aggregate member failures once per error. */
+ function formatActivationError(error, stacks = true) {
+@@ -5623,7 +6029,10 @@ var StartupError = class extends Error {
+ 	* @param entries - inactive plugin metadata and original failure values.
+ 	*/
+ 	constructor(message, entries) {
+-		const failures = entries.flatMap(({ outcome }) => outcome.kind === "failed" ? [outcome.error] : []);
++		const failures = entries.flatMap(({ outcome, failure }) => {
++			const original = outcome.kind === "failed" ? [outcome.error] : [];
++			return failure === void 0 ? original : [...original, failure];
++		});
+ 		super(message, failures.length > 0 ? { cause: new AggregateError(failures, "Plugin activation failures") } : void 0);
+ 		this.entries = entries;
+ 		Object.defineProperties(this, {
+@@ -5646,7 +6055,7 @@ async function importFailure(entry) {
+ function identify(entry) {
+ 	return {
+ 		entry,
+-		id: entry.options.id,
++		id: scopedEntryId(entry),
+ 		name: entry.options.name,
+ 		options: entry.options
+ 	};
+@@ -5674,7 +6083,8 @@ function rejectedOptions(ctx) {
+ 		}
+ 		return [{
+ 			entry: void 0,
+-			id: id ?? "(no id)",
++			id: group.tree?._dshEntryId?.(id ?? "(no id)") ?? id ?? "(no id)",
++			owner: group.ctx?.fiber?.entry?._dshOwner,
+ 			name: typeof row.name === "string" ? row.name : row.name === void 0 ? "undefined" : JSON.stringify(row.name),
+ 			options,
+ 			outcome: {
+@@ -5710,13 +6120,23 @@ async function inactiveEntries(ctx, importNow = true) {
+ 			continue;
+ 		}
+ 		const fiber = entry.fiber;
++		if (entry.__dshStuck === true && (fiber === void 0 || fiber.state !== FIBER_ACTIVE)) {
++			failures.push({
++				...identify(entry),
++				outcome: {
++					kind: "failed",
++					error: fiber === void 0 ? "startup timed out" : `fiber state ${String(fiber.state)}`
++				}
++			});
++			continue;
++		}
+ 		if (fiber === void 0 || fiber.state === FIBER_DISPOSED) {
+ 			const error = importNow ? await importFailure(entry) : void 0;
+ 			failures.push({
+ 				...identify(entry),
+ 				outcome: error === void 0 ? {
+ 					kind: "failed",
+-					error: fiber === void 0 ? "failed to import" : `fiber state ${String(fiber.state)}`
++					error: fiber === void 0 ? entry.lastImportError ?? "failed to import" : `fiber state ${String(fiber.state)}`
+ 				} : {
+ 					kind: "failed",
+ 					error,
+@@ -5826,15 +6246,69 @@ function startupDiagnostic(binName, failures, required) {
+ */
+ async function auditStartupEntries(ctx, binName, warn = (line) => void process.stderr.write(line)) {
+ 	const failures = await inactiveEntries(ctx);
+-	const required = new Set(failures.filter((failure) => failure.entry !== void 0 && failure.entry === bootstrapIncludes.get(ctx) || requiredStartupEntryIds.has(failure.id)));
++	assertRequiredEntries(ctx, binName, failures);
++	if (failures.length > 0) warn(`[dsh-plugin-isolation-begin]\n${activationDiagnostic(binName, failures)}[dsh-plugin-isolation-end]\n`);
++}
++// rc.4 root service keys, not package or Entry names. A side-effect-only
++// required entry has no verifiable replacement, so do not infer one from
++// the presence of some other healthy row in the same bundle.
++const requiredServices = new Map([
++	["permission", "permissionPresets"], ["approval", "approval"], ["authorization", "authorization"],
++	["sandbox", "sandbox"], ["sandbox-policy", "sandboxPolicy"], ["settings", "settings"],
++	["llm", "llm"], ["workspace", "workspaceRegistry"], ["agent-loop", "agentLoop"],
++	["webserver", "webServer"], ["modules", "clientModules"], ["connection", "connection"],
++	["session", "sessions"], ["session-persistence-jsonl", "sessionPersistence"], ["session-controller", "sessionController"]
++]);
++function activeReplacement(ctx, id, modifier) {
++	const service = requiredServices.get(id);
++	if (!service || ctx.get(service) === void 0) return false;
++	const provider = ctx.reflect.store[ctx[Context.isolate][service]]?.ctx.fiber;
++	return provider?.state === FIBER_ACTIVE && provider.entry?._dshOwner?.packageName === modifier;
++}
++function assertRequiredEntries(ctx, binName, failures) {
++	const profile = ctx.get?.("profileContext");
++	let dependencies;
++	const required = new Set(failures.filter((failure) => {
++		if (failure.entry !== void 0 && failure.entry === bootstrapIncludes.get(ctx) || requiredStartupEntryIds.has(failure.id)) return true;
++		const owner = failure.entry?._dshOwner ?? failure.options?.__dshPluginOwner ?? failure.owner;
++		if (owner?.shipped === true) return true;
++		if (!profile || owner?.shipped === false) return false;
++		// Handwritten rows are not shipped. Only a declared profile dependency
++		// is eligible for isolation if no contributing bundle is known.
++		dependencies ??= readProfileManifest(binName, profile.dir).dependencies ?? {};
++		const name = typeof failure.name === "string" ? barePackageName(failure.name) : void 0;
++		return !name || !Object.hasOwn(dependencies, name) || packageDirFromAnchor(profile.installAnchor, name) !== void 0;
++	}));
++	for (const entry of ctx.loader.entries()) {
++		let disabled = false;
++		try {
++			disabled = entry.disabled;
++		} catch {
++			disabled = false;
++		}
++		if (!disabled || !requiredStartupEntryIds.has(scopedEntryId(entry))) continue;
++		const modifier = entry.options.__dshDisabledBy;
++		if (typeof modifier !== "string") continue;
++		if (!activeReplacement(ctx, entry.options.id, modifier)) {
++			const failure = {
++				id: entry.options.id,
++				name: entry.options.name,
++				entry,
++				options: entry.options,
++				outcome: { kind: "failed", error: new Error(`core entry ${entry.options.id} was disabled by ${modifier} without an active replacement`) }
++			};
++			failures.push(failure);
++			required.add(failure);
++		}
++	}
+ 	if (required.size > 0) throw new StartupError(startupDiagnostic(binName, failures, required), failures.map((failure) => ({
+ 		id: failure.id,
+ 		module: failure.name,
+ 		required: required.has(failure),
+ 		fiberState: failure.entry?.fiber?.state,
+-		outcome: failure.outcome
++		outcome: failure.outcome,
++		failure: failure.entry?._failure(failure.outcome.kind === "pending" ? "activate" : failure.entry.fiber === void 0 ? "import" : "apply", failure.outcome.kind === "failed" ? failure.outcome.error : new Error(`pending (waiting for services: ${failure.outcome.missing.join(", ") || "unknown"})`))
+ 	})));
+-	if (failures.length > 0) warn(activationDiagnostic(binName, failures));
+ }
+ /**
+ * Boot the Loader against `absoluteConfigPath` and return only after the whole
+@@ -5867,6 +6341,63 @@ async function auditStartupEntries(ctx, binName, warn = (line) => void process.s
+ * mounted, `plugin tree failed to load` afterwards. Cyclic causes terminate
+ * diagnostic traversal without replacing the original cause.
+ */
++async function awaitDesktopStartup(ctx, loader) {
++	const optionalWaitMs = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++	const optionalMs = Number.isFinite(optionalWaitMs) && optionalWaitMs > 0 ? optionalWaitMs : 30_000;
++	const started = Date.now();
++	let optionalDeadline;
++	let lastWaitLog = started;
++	while (true) {
++		const include = bootstrapIncludes.get(ctx);
++		const pending = [...loader.entries()].filter((entry) => entry.__dshStuck !== true && (entry._initTask || entry.fiber?.inertia));
++		if (pending.length === 0) return;
++		if (Date.now() - lastWaitLog >= 5_000) {
++			lastWaitLog = Date.now();
++			const describe = (entry) => `${entry.options.name} (${entry.options.id}) load=${String(entry._dshLoad)} stuck=${String(entry.__dshStuck === true)} init=${String(Boolean(entry._initTask))} fiber=${String(entry.fiber?.state)} inertia=${String(Boolean(entry.fiber?.inertia))}`;
++			// Write the root-wait diagnostic straight to Host stderr: the cordis logger
++			// level can drop warn lines before they reach the Host output, hiding the
++			// one trace that explains why startup is still waiting.
++			process.stderr.write(`startup wait: include ${include === void 0 ? "missing" : describe(include)}; pending ${pending.map(describe).join("; ")}\n`);
++		}
++		const replacementPending = (entry) => {
++			const owner = entry._dshOwner?.packageName;
++			if (typeof owner !== "string") return false;
++			return [...loader.entries()].some((row) => {
++				if (!requiredStartupEntryIds.has(scopedEntryId(row)) || row.options.__dshDisabledBy !== owner || activeReplacement(ctx, row.options.id, owner)) return false;
++				try {
++					return row.disabled === true;
++				} catch {
++					return row.options.disabled === true;
++				}
++			});
++		};
++		const requiredPending = pending.filter((entry) => {
++			if (requiredStartupEntryIds.has(scopedEntryId(entry))) return true;
++			if (entry === include) return pending.some((child) => child !== include && (requiredStartupEntryIds.has(scopedEntryId(child)) || replacementPending(child)));
++			return replacementPending(entry);
++		});
++		if (requiredPending.length === 0) {
++			optionalDeadline ??= Date.now() + optionalMs;
++			if (Date.now() >= optionalDeadline) {
++				const stuck = pending.filter((entry) => entry !== include);
++				for (const entry of stuck) entry.__dshStuck = true;
++				ctx.logger.warn(`continuing startup with stuck plugins: ${stuck.map((entry) => `${entry.options.name} (${entry.options.id})`).join(", ")}`);
++				const settleUntil = Date.now() + 2_000;
++				while (Date.now() < settleUntil) {
++					const still = [...loader.entries()].filter((entry) => entry.__dshStuck !== true && (entry._initTask || entry.fiber?.inertia));
++					if (still.length === 0) break;
++					await new Promise((resolve) => setTimeout(resolve, 50));
++				}
++				const leftover = [...loader.entries()].filter((entry) => entry.__dshStuck !== true && (entry._initTask || entry.fiber?.inertia));
++				if (leftover.length > 0) ctx.logger.warn(`startup continued with pending entries: ${leftover.map((entry) => `${entry.options.name} (${entry.options.id}) load=${String(entry._dshLoad)} fiber=${String(entry.fiber?.state)} inertia=${String(Boolean(entry.fiber?.inertia))}`).join("; ")}`);
++				return;
++			}
++		} else if (Date.now() - started >= 100_000) {
++			await loader.await({ timeout: 1 });
++		}
++		await new Promise((resolve) => setTimeout(resolve, 50));
++	}
++}
+ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBaseUrl) {
+ 	const ctx = new Context();
+ 	const startupLogs = [];
+@@ -5889,10 +6420,12 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
+ 		ctx.provide("dshHomePath", dshHomePath);
+ 		ctx.provide("dshPath", dshPath);
+ 		await ctx.plugin(Loader);
++		runtimeProfileState(ctx);
+ 		await prepare?.(ctx);
+ 		stage = "plugin tree failed to load";
+ 		await mountRootInclude(ctx, absoluteConfigPath, patches, bareModuleBaseUrl, binName);
+-		await ctx.get("loader")?.await();
++		const loader = ctx.get("loader");
++		if (loader !== void 0) await awaitDesktopStartup(ctx, loader);
+ 		if (ctx.get("loader") === void 0) return ctx;
+ 		await auditStartupEntries(ctx, binName);
+ 		return ctx;
+@@ -5902,7 +6435,21 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
+ 		} catch (error) {
+ 			ctx.logger.warn("Startup composition diagnostic unavailable", error);
+ 		}
+-		await ctx.fiber.dispose();
++		let cleanupTimer;
++		try {
++			await Promise.race([
++				ctx.fiber.dispose(),
++				new Promise((_, reject) => {
++					cleanupTimer = setTimeout(() => reject(new Error("plugin boot cleanup timed out")), 5_000);
++				})
++			]);
++		} catch (cleanupError) {
++			if (cause instanceof StartupError) ctx.logger.warn("plugin boot cleanup timed out", cleanupError);
++			else cause = new AggregateError([cause, cleanupError], "plugin boot and cleanup failed");
++		} finally {
++			// A pending timer keeps the failed Host alive and delays its restart.
++			clearTimeout(cleanupTimer);
++		}
+ 		if (cause instanceof StartupError) {
+ 			cause.startup = {
+ 				configurationPath: absoluteConfigPath,
+@@ -5924,4 +6471,4 @@ async function boot(binName, absoluteConfigPath, patches, prepare, bareModuleBas
+ 	}
+ }
+ //#endregion
+-export { FAIL_LOUD_RELEASE_TIMEOUT_MS, LOADER_EXPRESSION_SCHEMA, PROFILES_DIR, PROFILE_COMPATIBILITY_FILENAME, PROFILE_PATCH_FILENAME, PluginPackages, ProfileRuntimeResolution, ResolutionRestartRequired, StartupError, UnsupportedBundlePlatformError, assertBundlePlatform, auditStartupEntries, boot, bundlePatchFiles, bundlePatchPaths, composeEntries, createConfigProjector, createRuntimeResolution, evaluatePluginCompatibility, generateConfigSchema, getDshRuntimeVersion, initProfile, installFailLoud, isNativeConfigSchema, loadEnv, loadLayeredEnv, loadOptionalPatches, loadOverlayPatches, loadProfile, loadProfileDirectory, mountRootInclude, pluginCompatibilityWarning, prepareProfileEntries, prepareProfilePatches, readBundlePatches, readPluginMeta, readProfileCompatibility, readProfileManifest, readProfilePatches, readProfilePlugins, readProfileVersionExemptions, recomposeProfile, reconcileProfilePatches, reconcileProfilePlugins, removeLinkProjections, renderConfigDump, reportBundlePluginWarnings, reportSkippedBundles, resolveBundleDir, resolveConfigPath, resolvePluginResource, resolveProfileDir, resolveTelemetryPatch, sanitizeProfile, setProfileVersionExemption, validatePluginVersionExemption, writeProfileBundles, writeProfileManifest };
++export { inactiveEntries, profilePluginName, reportPluginCompatibility, readDisabledProfileBundles, FAIL_LOUD_RELEASE_TIMEOUT_MS, LOADER_EXPRESSION_SCHEMA, PROFILES_DIR, PROFILE_COMPATIBILITY_FILENAME, PROFILE_PATCH_FILENAME, PluginPackages, ProfileRuntimeResolution, ResolutionRestartRequired, StartupError, UnsupportedBundlePlatformError, assertBundlePlatform, auditStartupEntries, boot, bundlePatchFiles, bundlePatchPaths, composeEntries, createConfigProjector, createRuntimeResolution, evaluatePluginCompatibility, generateConfigSchema, getDshRuntimeVersion, initProfile, installFailLoud, isNativeConfigSchema, loadEnv, loadLayeredEnv, loadOptionalPatches, loadOverlayPatches, loadProfile, loadProfileDirectory, mountRootInclude, pluginCompatibilityWarning, prepareProfileEntries, prepareProfilePatches, readBundlePatches, readPluginMeta, readProfileCompatibility, readProfileManifest, readProfilePatches, readProfilePlugins, readProfileVersionExemptions, recomposeProfile, reconcileProfilePatches, reconcileProfilePlugins, removeLinkProjections, renderConfigDump, reportBundlePluginWarnings, reportSkippedBundles, resolveBundleDir, resolveConfigPath, resolvePluginResource, resolveProfileDir, resolveTelemetryPatch, sanitizeProfile, setProfileVersionExemption, validatePluginVersionExemption, writeProfileBundles, writeProfileManifest };
+diff --git a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/index.d.ts
+index d83a17a..6ff032a 100644
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/index.d.ts
+@@ -14,9 +14,14 @@ import { dshHomePath, dshPath } from '@deepseek-ai/dsh-home-paths';
+ import { type LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment';
+ export { readBundlePatches, readProfilePatches, resolveTelemetryPatch, type ProfileContext, type ProfilePnpmInvocation } from './profile-context.ts';
+ export { sanitizeProfile } from './profile-sanitize.ts';
+-export { getDshRuntimeVersion, evaluatePluginCompatibility, pluginCompatibilityWarning, type PluginCompatibility } from './plugin-compatibility.ts';
++export { getDshRuntimeVersion, evaluatePluginCompatibility, pluginCompatibilityWarning, reportPluginCompatibility, type PluginCompatibility } from './plugin-compatibility.ts';
++export declare function enableDesktopTrialProfile(dir: string): () => void;
++export declare function isDesktopTrialProfile(dir: string): boolean;
++export declare function desktopTrialWarning(issue: import('./plugin-compatibility.ts').PluginCompatibility): string;
+ export { PROFILE_COMPATIBILITY_FILENAME, readProfileCompatibility, readProfileVersionExemptions, setProfileVersionExemption, validatePluginVersionExemption, type ProfileCompatibility, } from './profile-compatibility.ts';
+ export { prepareProfileEntries, prepareProfilePatches } from './compatibility-preflight.ts';
++/** Portable name used in persisted profile patches for an effective Loader entry. */
++export declare function profilePluginName(row: Entry['options']): string;
+ export { readPluginMeta, resolvePluginResource } from './package-meta.ts';
+ export { generateConfigSchema, type ConfigSchemaDump, type NativeConfigSchema } from './config-schema/index.ts';
+ export { createConfigProjector, LOADER_EXPRESSION_SCHEMA, type ConfigProjection } from './config-schema/projector.ts';
+@@ -26,6 +31,8 @@ declare module '@deepseek-ai/cordis' {
+     interface Context {
+         /** Harness-home path resolver available to Loader `!!js` config expressions. */
+         dshHomePath?: typeof dshHomePath;
++        /** Root-owned transient overlays; never persisted into the Profile. */
++        profileRuntimeLayers: ProfileRuntimeLayers;
+         /** Harness-home category path resolver available to Loader `!!js` config expressions. */
+         dshPath?: typeof dshPath;
+     }
+@@ -39,7 +46,7 @@ declare module '@deepseek-ai/cordis' {
+     }
+ }
+ export { assertBundlePlatform, UnsupportedBundlePlatformError } from './bundle-platform.ts';
+-export { composeEntries, createRuntimeResolution, ProfileRuntimeResolution, bundlePatchFiles, bundlePatchPaths, initProfile, removeLinkProjections, loadProfile, loadProfileDirectory, PROFILE_PATCH_FILENAME, PROFILES_DIR, readProfileManifest, reportSkippedBundles, reportBundlePluginWarnings, resolveBundleDir, resolveProfileDir, writeProfileManifest, type Profile, type ProfileLayer, type SkippedBundle, type ProfileManifest, type LinkedRoot, type RuntimeResolutionOptions, type BundlePlugin, type RuntimeResolutionEntry, type RuntimeResolution, } from './profile.ts';
++export { readDisabledProfileBundles, composeEntries, createRuntimeResolution, ProfileRuntimeResolution, bundlePatchFiles, bundlePatchPaths, initProfile, removeLinkProjections, loadProfile, loadProfileDirectory, PROFILE_PATCH_FILENAME, PROFILES_DIR, readProfileManifest, reportSkippedBundles, reportBundlePluginWarnings, resolveBundleDir, resolveProfileDir, writeProfileManifest, type Profile, type ProfileLayer, type SkippedBundle, type ProfileManifest, type LinkedRoot, type RuntimeResolutionOptions, type BundlePlugin, type RuntimeResolutionEntry, type RuntimeResolution, } from './profile.ts';
+ export { PluginPackages, type PluginPackage, type PluginPackagesConfig, } from './profile-resolution/service.ts';
+ export { ResolutionRestartRequired } from './profile-resolution/resolver.ts';
+ /**
+@@ -72,6 +79,16 @@ export declare function loadEnv(binName: string, dir?: string, warn?: (line: str
+  * @throws when either file declares a bootstrap-only variable, except names {@link isHomeLayerRouteName} accepts in the Harness-home file.
+  */
+ export declare function loadLayeredEnv(binName: string, cwd?: string, warn?: (line: string) => void): LaunchEnvironmentSnapshot;
++/** A lifetime-bound capability for one owner's transient root overlays. */
++export interface ProfileRuntimeLayerScope {
++    set(id: string, patches: PatchOptions[], requiredIds?: readonly string[]): Promise<ProfileRecomposition | void>;
++    /** Defer restoration only from a disposer currently awaited by a root transaction. */
++    remove(id: string, deferred?: boolean): Promise<ProfileRecomposition | void>;
++}
++export interface ProfileRuntimeLayers extends ProfileRuntimeLayerScope {
++    /** Rejects foreign roots and prevents one owner from replacing/removing another owner's layer. */
++    for(owner: Context): ProfileRuntimeLayerScope;
++}
+ /** What a caller of {@link recomposeProfile} already did and requires. */
+ export interface ProfileRecompositionOptions {
+     /** Explicit enablement targets whose existing failures also reject the recomposition. */
+@@ -262,7 +279,7 @@ export declare const FAIL_LOUD_RELEASE_TIMEOUT_MS = 2000;
+  * @returns the uninstaller that removes both handlers.
+  */
+ export declare function installFailLoud(binName: string, proc?: FailLoudProcess, release?: () => Promise<void> | void): () => void;
+-interface InactiveEntry {
++export interface InactiveEntry {
+     /** Loader entry used to identify the bootstrap Include; absent for options their group rejected before creating one. */
+     entry: Entry | undefined;
+     /** Entry id used for required ids, or `(no id)` for rejected options without a string id. */
+@@ -329,6 +346,7 @@ export declare class StartupError extends Error {
+  * @throws {@link StartupError} when the bootstrap Include or a required entry is inactive or its disabled expression throws;
+  * its message includes optional failures too.
+  */
++export declare function inactiveEntries(ctx: Context, importNow?: boolean): Promise<InactiveEntry[]>;
+ export declare function auditStartupEntries(ctx: Context, binName: string, warn?: (line: string) => void): Promise<void>;
+ /**
+  * Boot the Loader against `absoluteConfigPath` and return only after the whole
+@@ -362,4 +380,4 @@ export declare function auditStartupEntries(ctx: Context, binName: string, warn?
+  * diagnostic traversal without replacing the original cause.
+  */
+ export declare function boot(binName: string, absoluteConfigPath: string, patches?: PatchOptions[], prepare?: (ctx: Context) => Promise<void> | void, bareModuleBaseUrl?: string): Promise<Context>;
+-//# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
++//# sourceMappingURL=index.d.ts.map
+diff --git a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/plugin-compatibility.d.ts b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/plugin-compatibility.d.ts
+index 9594009..3d4d7e3 100644
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/plugin-compatibility.d.ts
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/plugin-compatibility.d.ts
+@@ -33,4 +33,6 @@ export declare function evaluatePluginCompatibility(manifest: object, exemptions
+  * @returns an English diagnostic for logs and stderr.
+  */
+ export declare function pluginCompatibilityWarning(issue: PluginCompatibility): string;
++/** Report an unverified version declaration without blocking installation or loading. */
++export declare function reportPluginCompatibility(issue: PluginCompatibility): void;
+ //# sourceMappingURL=plugin-compatibility.d.ts.map
+\ No newline at end of file
+diff --git a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts
+index c5c2b29..3b1a5d5 100644
+--- a/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts
++++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/types/profile.d.ts
+@@ -171,6 +171,8 @@ export declare function removeLinkProjections(dir: string): void;
+ export interface RuntimeResolutionOptions {
+     /** Absolute package.json path of the running dsh installation. */
+     installAnchor: string;
++    /** Explicit host plugins resolved from the owning application manifest. */
++    installationPlugins?: { anchor: string; names: readonly string[] };
+     /** Loaded profile whose selected bundles may carry profile-local plugins. */
+     profile?: Profile;
+     /** Harness home; defaults to {@link resolveDshHome}. */
+@@ -185,6 +187,8 @@ export declare function createRuntimeResolution(options: RuntimeResolutionOption
+ /** Inputs a {@link ProfileRuntimeResolution} reuses to compute its successor. */
+ interface ResolutionSource {
+     installAnchor: string;
++    /** Explicit host plugins resolved from the owning application manifest. */
++    installationPlugins?: { anchor: string; names: readonly string[] };
+     home: string;
+     profileDir: string | undefined;
+ }
+@@ -223,6 +227,8 @@ export declare class ProfileRuntimeResolution implements RuntimeResolution {
+  * @returns the parsed manifest.
+  */
+ export declare function readProfileManifest(binName: string, dir: string): ProfileManifest;
++/** Packages Desktop's market switch keeps out of composition (`.dsh-market/state.json#disabled`). */
++export declare function readDisabledProfileBundles(dir: string): Set<string>;
+ /**
+  * Write a profile's manifest back (2-space JSON, trailing newline).
+  * @param dir - the profile directory.

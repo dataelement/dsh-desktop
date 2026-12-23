@@ -92,6 +92,31 @@ describe('shell document and paths', () => {
     expect(readDesktopHostEvent({ type: 'fatal', message: 'stopped', diagnostic: 'activate failed' })).toEqual({
       type: 'fatal', message: 'stopped', diagnostic: 'activate failed'
     })
+    expect(readDesktopHostEvent({
+      type: 'fatal',
+      message: 'stopped',
+      pluginFailures: [{ stage: 'apply', packageName: 'my-bundle', message: 'boom', chain: [] }]
+    })).toMatchObject({ pluginFailures: [{ packageName: 'my-bundle' }] })
+    expect(readDesktopHostEvent({
+      type: 'ready',
+      url: 'http://127.0.0.1:9/',
+      pluginFailures: [{ secret: true }]
+    })).toMatchObject({ type: 'ready', url: 'http://127.0.0.1:9/' })
+    expect(readDesktopHostEvent({
+      type: 'ready',
+      url: 'http://127.0.0.1:9/',
+      pluginFailures: [{ secret: true }]
+    })).not.toHaveProperty('pluginFailures')
+    expect(readDesktopHostEvent({
+      type: 'fatal',
+      message: 'stopped',
+      pluginFailures: [{ secret: true }, 'bad', { stage: 'import', packageName: 'kept-bundle', message: 'boom' }]
+    })).toEqual({
+      type: 'fatal',
+      message: 'stopped',
+      pluginFailures: [{ stage: 'import', packageName: 'kept-bundle', message: 'boom' }]
+    })
+    expect(readDesktopHostEvent({ type: 'plugin-status', pluginFailures: 'bad' })).toEqual({ type: 'plugin-status' })
     expect(readDesktopHostEvent({ type: 'starting', runId: 'not-a-uuid' })).toBeUndefined()
   })
 })
