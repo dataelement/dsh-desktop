@@ -12,6 +12,13 @@ export interface PluginStartupFailure {
   shipped?: boolean
 }
 
+/** Positive evidence only; disappearance from a failure snapshot is not activation. */
+export interface PluginActivation {
+  packageName: string
+  pluginVersion: string
+  entryId: string
+}
+
 export const PLUGIN_FAILURE_PREFIX = '[harness-node] plugin failures: '
 export const PLUGIN_RUNTIME_OWNER_PREFIX = '[dsh-plugin-runtime-owner] '
 export const PLUGIN_ISOLATION_BEGIN = '[dsh-plugin-isolation-begin]'
@@ -20,6 +27,17 @@ export const PLUGIN_ISOLATION_END = '[dsh-plugin-isolation-end]'
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const optionalString = (value: unknown) => value === undefined || typeof value === 'string'
+
+export function readPluginActivations(value: unknown): PluginActivation[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(item => {
+    if (!object(item)) return []
+    const { packageName, pluginVersion, entryId } = item
+    if (typeof packageName !== 'string' || !packageName || typeof pluginVersion !== 'string' || !pluginVersion
+      || typeof entryId !== 'string' || !entryId) return []
+    return [{ packageName, pluginVersion, entryId }]
+  })
+}
 
 function readOwner(value: unknown): PluginStartupFailure['owner'] | undefined {
   if (value === undefined) return undefined

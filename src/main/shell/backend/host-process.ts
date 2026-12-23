@@ -8,14 +8,10 @@ import {
 } from 'dsh-desktop-market-installer/windows-hide-console'
 import { desktopNodeEnvironment } from './node-environment'
 import { DesktopParentAuthentication } from './parent-authentication'
-import { readPluginStartupFailureList, type PluginStartupFailure } from '../../../shared/plugin-startup-failure'
+import { readPluginActivations, readPluginStartupFailureList, type PluginActivation, type PluginStartupFailure } from '../../../shared/plugin-startup-failure'
 
-interface ReadyEvent {
+interface ReadyEvent extends DesktopHostReady {
   readonly type: 'ready'
-  readonly url: string
-  readonly injections?: readonly unknown[]
-  readonly enabledPlugins?: readonly string[]
-  readonly pluginFailures?: readonly PluginStartupFailure[]
 }
 
 interface FatalEvent {
@@ -28,6 +24,7 @@ interface FatalEvent {
 interface PluginStatusEvent {
   readonly type: 'plugin-status'
   readonly pluginFailures?: readonly PluginStartupFailure[]
+  readonly pluginActivations?: readonly PluginActivation[]
 }
 
 interface PlatformSessionEvent {
@@ -89,6 +86,7 @@ export interface DesktopHostReady {
   readonly injections?: readonly unknown[]
   readonly enabledPlugins?: readonly string[]
   readonly pluginFailures?: readonly PluginStartupFailure[]
+  readonly pluginActivations?: readonly PluginActivation[]
 }
 
 /** The child exited, but task teardown did not finish successfully. */
@@ -140,7 +138,7 @@ export interface DesktopHostProcessOptions {
   onFailure?: (error: Error) => void
   onPlatformSession?: (session: PlatformSession | null) => void
   onPluginOperation?: (record: PluginOperationRecord) => void
-  onPluginStatus?: (failures: readonly PluginStartupFailure[]) => void
+  onPluginStatus?: (failures: readonly PluginStartupFailure[], recovered: readonly PluginActivation[]) => void
   /** Raw child output, before the harness log prefixes it. */
   onOutput?: (source: 'stdout' | 'stderr', chunk: string) => void
   /**
@@ -397,6 +395,7 @@ export class DesktopHostProcess {
           url: event.url,
           injections: event.injections,
           ...(event.enabledPlugins === undefined ? {} : { enabledPlugins: event.enabledPlugins }),
+          ...(event.pluginActivations === undefined ? {} : { pluginActivations: event.pluginActivations }),
           ...(event.pluginFailures === undefined ? {} : { pluginFailures: event.pluginFailures })
         })
       }).catch((error: Error) => { this.fail(error); child.kill('SIGTERM') })
@@ -407,7 +406,7 @@ export class DesktopHostProcess {
       else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
     } else if (event.type === 'plugin-status') {
       try {
-        this.options.onPluginStatus?.(event.pluginFailures ?? [])
+        this.options.onPluginStatus?.(event.pluginFailures ?? [], event.pluginActivations ?? [])
       } catch (error) {
         console.error('desktop plugin status listener failed', error)
       }
@@ -496,6 +495,7 @@ export function readDesktopHostEvent(message: unknown): DesktopHostEvent | undef
         url: candidate.url,
         injections: injections(candidate.injections),
         ...pluginIds(candidate.enabledPlugins),
+        ...activationField(candidate.pluginActivations),
         ...pluginFailuresField(candidate.pluginFailures)
       } : undefined
     case 'platform-session':
@@ -510,7 +510,7 @@ export function readDesktopHostEvent(message: unknown): DesktopHostEvent | undef
         }
         : undefined
     case 'plugin-status':
-      return { type: 'plugin-status', ...pluginFailuresField(candidate.pluginFailures) }
+      return { type: 'plugin-status', ...pluginFailuresField(candidate.pluginFailures), ...activationField(candidate.pluginActivations) }
     case 'update-tasks':
       return isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -557,6 +557,11 @@ function injections(value: unknown): readonly unknown[] | undefined {
 function pluginIds(value: unknown): { readonly enabledPlugins: readonly string[] } | Record<string, never> {
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return {}
   return { enabledPlugins: value }
+}
+
+function activationField(value: unknown) {
+  const pluginActivations = readPluginActivations(value)
+  return pluginActivations.length ? { pluginActivations } : {}
 }
 
 function pluginFailuresField(value: unknown): { readonly pluginFailures: readonly PluginStartupFailure[] } | Record<string, never> {

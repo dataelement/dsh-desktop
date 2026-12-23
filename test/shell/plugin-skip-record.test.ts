@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   activePluginSkips,
-  clearPluginHang,
+  clearActivatedSkips,
+  forgetUninstalledPlugin,
   notePluginHang,
   readPluginSkipRecords,
   rememberPluginSkip,
@@ -78,7 +79,7 @@ describe('plugin skip records', () => {
     expect((await notePluginHang(dshHome, 'one', '2', '4', 'row')).hangCount).toBe(1)
     const versions = new Map([['one', '2'], ['two', '1']])
     const [, , , , retry, active] = await Promise.all([
-      clearPluginHang(dshHome, 'one', 'row'),
+      clearActivatedSkips(dshHome, '4', [{ packageName: 'one', pluginVersion: '2', entryId: 'row' }]),
       notePluginHang(dshHome, 'obsolete', '1', '4'),
       notePluginHang(dshHome, 'two', '1', '4'),
       rememberRetriedPlugin(dshHome, 'one', '2', '4', 'row'),
@@ -95,7 +96,7 @@ describe('plugin skip records', () => {
     const dshHome = await home()
     await Promise.all([
       rememberRetriedPlugin(dshHome, 'one', '1', '4'), rememberRetriedPlugin(dshHome, 'two', '1', '4'),
-      clearPluginHang(dshHome, 'one'), rememberRetriedPlugin(dshHome, 'three', '1', '4')
+      clearActivatedSkips(dshHome, '4', [{ packageName: 'one', pluginVersion: '1', entryId: 'active' }]), rememberRetriedPlugin(dshHome, 'three', '1', '4')
     ])
     expect((await readPluginSkipRecords(dshHome)).map(row => row.packageName)).toEqual(['two', 'three'])
   })
@@ -111,7 +112,7 @@ describe('plugin skip records', () => {
     expect(await activePluginSkips(root, versions, '4')).toEqual([crash, keep])
     await Promise.all([rememberPluginSkip(root, { ...crash, packageName: 'three' }), rememberRetriedPlugin(root, 'one', '1', '4')])
     expect((await activePluginSkips(root, versions, '4')).map(row => row.packageName)).toEqual(['two', 'three'])
-    await clearPluginHang(root, 'one')
+    await forgetUninstalledPlugin(root, 'one')
     const saved = JSON.parse(await readFile(path, 'utf8'))
     expect(saved).toHaveLength(opaque.length + 2)
     expect(saved).toEqual(expect.arrayContaining([...opaque, keep, { ...crash, packageName: 'three' }]))
@@ -129,7 +130,7 @@ describe('plugin skip records', () => {
         expect(await readPluginSkipRecords(dshHome)).toEqual([])
         expect(await activePluginSkips(dshHome, new Map(), '4')).toEqual([])
         expect(report).toHaveBeenCalled()
-        await expect(clearPluginHang(dshHome, 'one')).rejects.toThrow('preserving')
+        await expect(forgetUninstalledPlugin(dshHome, 'one')).rejects.toThrow('preserving')
         await expect(rememberRetriedPlugin(dshHome, 'two', '1', '4')).rejects.toThrow('preserving')
         expect(await readFile(skips, 'utf8')).toBe(damaged)
         expect(await readFile(retries, 'utf8')).toBe('["one",42]')

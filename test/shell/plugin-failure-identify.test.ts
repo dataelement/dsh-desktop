@@ -45,18 +45,18 @@ it('records each hang once per Host and accepts retry only for the currently vis
   const send = () => {}
   for (let i = 0; i < 2; ++i) {
     expect(await controller.prepare(false)).toBe('[]')
-    await controller.publish([row], true, send)
-    await controller.publish([row], false, send)
+    await controller.publish([row], [], send)
+    await controller.publish([row], [], send)
     expect(await readPluginSkipRecords(dshHome)).toMatchObject([{ hangCount: i + 1 }])
   }
   expect(JSON.parse(await controller.prepare(false))).toEqual([{ packageName: 'demo', entryId: 'left:a' }])
   expect(controller.skippedPackages.has('demo')).toBe(false)
-  await controller.publish([{ ...row, stage: 'skipped' }], true, send)
+  await controller.publish([{ ...row, stage: 'skipped' }], [], send)
   expect(await controller.retry('demo', '1.0.0', 'right:a')).toBe('stale')
   expect(await controller.retry('demo', '2.0.0', row.entryId)).toBe('stale')
   expect(await controller.retry('demo', '1.0.0', row.entryId)).toBe('saved')
   expect(await controller.prepare(false)).toBe('[]')
-  await controller.publish([], true, send)
+  await controller.publish([], [{ ...row, pluginVersion: '1.0.0' }], send)
   expect(await readPluginSkipRecords(dshHome)).toEqual([])
 })
 
@@ -65,14 +65,49 @@ it('discards late status snapshots and never writes a normal Profile skip from S
   const normal = createPluginRecoveryController(dshHome, false, '4')
   const safe = createPluginRecoveryController(dshHome, true, '4')
   const failure = [{ stage: 'hang', packageName: 'demo' }]
-  const late = normal.publish(failure, false, () => { throw new Error('late send') })
+  const late = normal.publish(failure, [], () => { throw new Error('late send') })
   normal.invalidate()
   await late
   expect(normal.failures).toEqual([])
   expect(await safe.prepare(true)).toBe('[]')
-  await safe.publish(failure, true, () => {})
+  await safe.publish(failure, [], () => {})
   expect(await safe.retry('demo', '1.0.0')).toBe('stale')
   expect(await readPluginSkipRecords(dshHome)).toEqual([])
+})
+
+it('keeps a timeout after a late failure, disable or unrelated success; only the exact activation clears it', async () => {
+  const { dshHome } = await profileWithPlugin('demo', '[]\n')
+  const c = createPluginRecoveryController(dshHome, false, '4')
+  const row = { packageName: 'demo', pluginVersion: '1.0.0', entryId: 'left' }
+  const send = () => {}
+  await c.prepare(false)
+  await c.publish([{ ...row, stage: 'hang' }], [], send)
+  await c.publish([{ ...row, stage: 'apply' }], [], send)
+  await c.publish([], [], send)
+  await c.publish([], [{ ...row, entryId: 'right' }, { ...row, pluginVersion: '2' }], send)
+  expect(await readPluginSkipRecords(dshHome)).toMatchObject([{ hangCount: 1 }])
+  await c.prepare(false)
+  await c.publish([{ ...row, stage: 'hang' }], [], send)
+  expect(await readPluginSkipRecords(dshHome)).toMatchObject([{ hangCount: 2 }])
+  await Promise.all([c.publish([], [row], send), c.publish([], [], send)])
+  expect(await c.prepare(false)).toBe('[]')
+  expect(await readPluginSkipRecords(dshHome)).toEqual([])
+})
+
+it('a confirmed uninstall clears the next launch, not the immutable skip in this Host', async () => {
+  const { dshHome } = await profileWithPlugin('demo', '[]\n')
+  const c = createPluginRecoveryController(dshHome, false, '4')
+  for (let i = 0; i < 2; ++i) {
+    await c.prepare(false)
+    await c.publish([{ packageName: 'demo', stage: 'hang' }], [], () => {})
+  }
+  expect(await c.prepare(false)).not.toBe('[]')
+  await c.uninstalled('demo')
+  expect(c.skippedPackages.has('demo')).toBe(true)
+  await c.publish([{ packageName: 'demo', stage: 'skipped' }], [], () => {})
+  expect(c.failures).toMatchObject([{ stage: 'restart-required' }])
+  expect(await c.retry('demo', '1.0.0')).toBe('stale')
+  expect(await c.prepare(false)).toBe('[]')
 })
 
 describe('plugin failure identification', () => {

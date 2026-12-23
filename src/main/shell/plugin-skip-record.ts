@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { PluginActivation } from '../../shared/plugin-startup-failure'
 import { profilePackageJsonPath } from '../recovery/plugin-recovery'
 
 export interface PluginSkipRecord {
@@ -114,7 +115,9 @@ function updateSkips(dshHome: string, update: (records: PluginSkipRecord[]) => P
   return serial(async () => {
     const path = join(dshHome, FILE_NAME)
     const { records, opaque } = await loadRecords(path)
-    await replaceRecords(path, [...update(records), ...opaque])
+    const next = update(records)
+    if (next.length === records.length && next.every((record, i) => record === records[i])) return
+    await replaceRecords(path, [...next, ...opaque])
   })
 }
 
@@ -213,10 +216,19 @@ export async function notePluginHang(
   return next
 }
 
-export async function clearPluginHang(dshHome: string, packageName: string, entryId?: string): Promise<void> {
-  await updateSkips(dshHome, records => records.filter(record =>
-    !(record.packageName === packageName && (record.reason === 'hang' || record.reason === 'retry') && record.entryId === entryId)
+// Absence from a failure snapshot can mean disabled, removed or rolling back.
+// Only an ACTIVE instance in this exact version clears a timeout or retry.
+export function clearActivatedSkips(dshHome: string, dshVersion: string, active: readonly PluginActivation[]): Promise<void> {
+  return updateSkips(dshHome, records => records.filter(record =>
+    record.reason === 'crash' || record.dshVersion !== dshVersion || !active.some(row =>
+      row.packageName === record.packageName && row.pluginVersion === record.pluginVersion &&
+      (record.entryId === row.entryId || (record.reason === 'retry' && record.entryId === undefined))
+    )
   ))
+}
+
+export function forgetUninstalledPlugin(dshHome: string, name: string): Promise<void> {
+  return updateSkips(dshHome, records => records.filter(record => record.packageName !== name))
 }
 
 // Replacing a skip and recording its retry must be a single write. The old

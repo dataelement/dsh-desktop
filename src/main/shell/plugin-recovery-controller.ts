@@ -1,11 +1,11 @@
-import type { PluginStartupFailure } from '../../shared/plugin-startup-failure'
+import type { PluginActivation, PluginStartupFailure } from '../../shared/plugin-startup-failure'
 import { redactFatalText } from '../recovery/fatal-entry'
 import { isThirdPartyPackageName, listInstalledProfilePlugins } from '../recovery/plugin-recovery'
 import { DesktopHostFatalError } from './backend/host-process'
 import { crashUploadProfile } from './crash-upload'
 import { autoRestartPlugin, identifyStartupRecovery } from './plugin-failure-identify'
 import { installedPluginVersion } from './plugin-maintenance'
-import { activePluginSkips, clearPluginHang, notePluginHang, readPluginSkipRecords, rememberPluginSkip, rememberRetriedPlugin, skipEnvironment, tryPluginSkipWrite } from './plugin-skip-record'
+import { activePluginSkips, clearActivatedSkips, forgetUninstalledPlugin, notePluginHang, rememberPluginSkip, rememberRetriedPlugin, skipEnvironment, tryPluginSkipWrite } from './plugin-skip-record'
 
 const owner = (failure: PluginStartupFailure) => failure.owner?.packageName ?? failure.packageName
 
@@ -14,6 +14,7 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
   const profile = crashUploadProfile(safeMode)
   const versionOf = (name: string) => installedPluginVersion(dshHome, profile, name)
   const skipped = new Set<string>()
+  const removed = new Set<string>()
   const hangs = new Set<string>()
   let failures: readonly PluginStartupFailure[] = []
   let revision = 0
@@ -47,6 +48,7 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     failures = []
     hangs.clear()
     skipped.clear()
+    removed.clear()
     if (safeMode) return '[]'
     const installed = await listInstalledProfilePlugins(dshHome, profile)
     const versions = new Map<string, string>()
@@ -65,25 +67,30 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     return skipEnvironment(records)
   }
 
-  async function publish(rows: readonly PluginStartupFailure[], initial: boolean, send: (rows: readonly PluginStartupFailure[]) => void) {
+  async function publish(rows: readonly PluginStartupFailure[], active: readonly PluginActivation[], send: (rows: readonly PluginStartupFailure[]) => void) {
     const seq = ++revision
+    // Enqueue the evidence before any async enrichment; later status messages
+    // may supersede the UI snapshot but must not lose a confirmed recovery.
+    if (!safeMode && active.length) await tryPluginSkipWrite(() => clearActivatedSkips(dshHome, dshVersion, active))
     const versions = new Map<string, Promise<string | undefined>>()
     const enriched = await Promise.all(rows.map(async row => {
       const name = owner(row)
       const version = row.pluginVersion ?? row.owner?.version
       if (name && (!version || row.stage === 'hang') && !versions.has(name)) versions.set(name, versionOf(name))
-      return { ...row, pluginVersion: version ?? (name ? await versions.get(name) : undefined) }
+      const pluginVersion = version ?? (name ? await versions.get(name) : undefined)
+      // A same-version reinstall no longer has a persistent skip, but the
+      // current Host still owns its immutable launch mask until restart.
+      if (name && row.stage === 'skipped' && removed.has(name)) return { packageName: name, pluginVersion, stage: 'restart-required' }
+      return { ...row, pluginVersion }
     }))
     if (seq !== revision) return
     failures = enriched
     send(failures)
     if (safeMode) return
-    const hanging = new Set<string>()
     for (const row of enriched) {
       const name = owner(row)
       if (row.stage !== 'hang' || !name || row.shipped || !isThirdPartyPackageName(name)) continue
       const key = `${name}\0${row.entryId ?? ''}`
-      hanging.add(key)
       const version = await versions.get(name)
       if (seq !== revision) return
       if (!version || version !== row.pluginVersion || (row.owner?.version && version !== row.owner.version)) continue
@@ -92,17 +99,6 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
       hangs.add(attempt)
       await tryPluginSkipWrite(() => notePluginHang(dshHome, name, version, dshVersion, row.entryId))
     }
-    // An intermediate HMR removal is not a healthy launch or a successful retry.
-    if (!initial) return
-    for (const record of await readPluginSkipRecords(dshHome)) {
-      if (seq !== revision) return
-      const name = record.packageName
-      if (!name || record.reason === 'crash' || (record.hangCount ?? 0) >= 2) continue
-      const key = `${name}\0${record.entryId ?? ''}`
-      if (!hanging.has(key) && !skipped.has(key) && !skipped.has(name)) {
-        await tryPluginSkipWrite(() => clearPluginHang(dshHome, name, record.entryId))
-      }
-    }
   }
 
   return {
@@ -110,6 +106,11 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     get failures() { return failures },
     get skippedPackages(): ReadonlySet<string> { return skipped },
     invalidate() { revision++ },
+    async uninstalled(name: string) {
+      if (safeMode || !isThirdPartyPackageName(name)) return
+      if (pending?.packageName === name) pending = undefined
+      if (await tryPluginSkipWrite(() => forgetUninstalledPlugin(dshHome, name))) removed.add(name)
+    },
     starting() { mounted = false },
     async tryRestart(error: unknown, allowed: () => boolean, restart: (name: string) => Promise<boolean>) {
       if (safeMode || mounted || used) return false

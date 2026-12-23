@@ -1,5 +1,7 @@
 /** Version-sensitive Harness calls used by the desktop host. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
+import type { PluginActivation } from '../shared/plugin-startup-failure'
 import { acceptsDesktopCookie } from './authentication-provider'
 import type { QuitInspectionHost } from './quit-inspection'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -55,6 +57,50 @@ export function onPluginInventoryChange(ctx: Context, invalidate: (name?: string
     const deferred = operation.reason === 'install' && operation.application === 'restart-required'
     invalidate(operation.target, deferred ? operation.version : undefined)
   })
+}
+
+/** Patched Loader metadata is scoped to an Entry, not a package or its children. */
+interface DesktopEntry extends Entry {
+  readonly _dshOwner?: { packageName?: string; version?: string; shipped?: boolean }
+  readonly _dshEntryId?: string
+  readonly _dshInitGeneration?: number
+  readonly __dshStuck?: boolean
+  _dshLoadCurrent?(generation: number): boolean
+}
+
+function activeRow(entry: DesktopEntry): PluginActivation | undefined {
+  const { _dshOwner: owner, _dshEntryId: entryId, _dshInitGeneration: generation } = entry
+  if (entry.fiber?.state !== 2 || !owner?.packageName || owner.shipped !== false || !owner.version || !entryId
+    || generation === undefined || !entry._dshLoadCurrent?.(generation)) return undefined
+  return { packageName: owner.packageName, pluginVersion: owner.version, entryId }
+}
+
+/** Only a current, successfully activated instance can resolve a timeout.
+ * A timed-out import has no fiber yet, so pin its Loader generation as well. */
+export function watchPluginActivations(ctx: Context, recovered: (row: PluginActivation) => void) {
+  const pending = new WeakMap<Entry, number>()
+  ctx.on('internal/status', fiber => {
+    const entry: DesktopEntry | undefined = fiber.entry
+    if (!entry || fiber.state !== 2 || !pending.has(entry)) return
+    // A synchronous apply can emit ACTIVE before registry.plugin returns the fiber to the Loader.
+    queueMicrotask(() => {
+      if (entry.fiber?.ctx.fiber !== fiber || pending.get(entry) !== entry._dshInitGeneration) return
+      const row = activeRow(entry)
+      if (!row) return
+      pending.delete(entry)
+      recovered(row)
+    })
+  })
+  return {
+    observe(entries: readonly { entry?: DesktopEntry | undefined }[]) {
+      for (const { entry } of entries) {
+        if (entry?.__dshStuck && entry._dshInitGeneration !== undefined) pending.set(entry, entry._dshInitGeneration)
+      }
+    },
+    initial() {
+      return [...ctx.loader.entries()].flatMap(entry => activeRow(entry) ?? [])
+    }
+  }
 }
 
 /** Keep the patched 0.2.3-alpha.3 resolved-profile extension at the upstream boundary. */

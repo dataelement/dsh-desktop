@@ -4,7 +4,7 @@ import { withHostProfileUse } from './profile-use'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { localDragResource } from './file-drag'
 import { installOperationDiagnostics } from './operation-diagnostics'
-import { authenticateDesktopHost, enabledPluginIds, inactiveEntries, loadHostProfile, onPluginInventoryChange, pluginOperationHost, quitInspectionHost, readFailureBundles, runHostProfile } from './upstream-api'
+import { authenticateDesktopHost, enabledPluginIds, inactiveEntries, loadHostProfile, onPluginInventoryChange, pluginOperationHost, quitInspectionHost, readFailureBundles, runHostProfile, watchPluginActivations } from './upstream-api'
 import { createPluginFailureStatus, watchPluginFailures } from './plugin-failure-status'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -173,9 +173,13 @@ async function main(): Promise<void> {
     ...skippedLaunchFailures(process.env.DSH_DESKTOP_SKIP_PLUGINS),
     ...skippedBundleFailures(profile.skippedBundles)
   ], names => readFailureBundles(projectDir, names))
-  const collectFailures = async () => status.collect(
-    inactiveEntryFailures(await inactiveEntries(ctx, false))
-  )
+  let monitor: ReturnType<typeof watchPluginFailures> | undefined
+  const activations = watchPluginActivations(ctx, row => monitor?.activated(row))
+  const collectFailures = async () => {
+    const inactive = await inactiveEntries(ctx, false)
+    activations.observe(inactive)
+    return status.collect(inactiveEntryFailures(inactive))
+  }
   const pluginFailures = await collectFailures()
   sendIpc({
     type: 'ready',
@@ -183,12 +187,13 @@ async function main(): Promise<void> {
     injections,
     // Named Loader ids, with anonymous ids replaced by their module name.
     enabledPlugins,
+    pluginActivations: activations.initial(),
     ...(pluginFailures.length === 0 ? {} : { pluginFailures })
   })
-  const monitor = watchPluginFailures(status, pluginFailures, collectFailures, next => {
-    if (canPublish()) sendIpc({ type: 'plugin-status', ...(next.length === 0 ? {} : { pluginFailures: next }) })
+  monitor = watchPluginFailures(status, pluginFailures, collectFailures, (next, pluginActivations) => {
+    if (canPublish()) sendIpc({ type: 'plugin-status', pluginActivations, ...(next.length === 0 ? {} : { pluginFailures: next }) })
   })
-  ctx.effect(() => monitor.dispose)
+  ctx.effect(() => monitor?.dispose)
   onPluginInventoryChange(ctx, monitor.change)
 }
 

@@ -1084,12 +1084,14 @@ async function main(): Promise<void> {
         harnessLog.note(`[node] Harness process exited (code ${String(code)}, signal ${String(signal)})`)
       },
       onPluginOperation: record => {
-        // Even a successful remove can be an intermediate update step followed
-        // by rollback. Only reconcile records against a settled launch snapshot.
         operationJournal.enqueue(JSON.stringify(record))
+        const op = record.operation
+        if (desktopHost === host && op.phase === 'settled' && op.desktopUninstalled && op.target) {
+          void recovery.uninstalled(op.target)
+        }
       },
-      onPluginStatus: failures => {
-        if (desktopHost === host && !quitting) void recovery.publish(failures, false, notifyFailures).catch((error: unknown) => { console.error(error) })
+      onPluginStatus: (failures, recovered) => {
+        if (desktopHost === host && !quitting) void recovery.publish(failures, recovered, notifyFailures).catch((error: unknown) => { console.error(error) })
       }
     })
     desktopHost = host
@@ -1103,7 +1105,7 @@ async function main(): Promise<void> {
         const generation = bootSession.capture()
         recovery.starting()
         const ready = await host.start()
-        await recovery.publish(ready.pluginFailures ?? [], true, notifyFailures)
+        await recovery.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], notifyFailures)
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
         const cookie = await host.readyCookie()
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)

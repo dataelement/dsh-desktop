@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { enableDesktopTrialProfile } from '@deepseek-ai/dsh-app-boot'
 import { TYPERT } from '@deepseek-ai/dsh-plugin-manager/typert'
 import remote from '@deepseek-ai/dsh-plugin-manager/remote'
@@ -72,6 +73,67 @@ async function fixture({ installed = true, restartRequired = installed, replaced
 }
 
 describe('Plugin Manager deferred backend publication', () => {
+  function removals(manager) {
+    return manager.ownerContext.parallel.mock.calls
+      .filter(([event, op]) => event === 'plugin-manager/operation' && op.reason === 'remove' && op.phase === 'settled')
+      .map(([, operation]) => parsePluginOperationRecord({ operation, runId: operation.id, transportDropped: 0 }).operation)
+  }
+
+  it('marks only a committed standalone uninstall in the whitelisted operation record', async () => {
+    const { manager, home, dir } = await fixture({ installed: false, generationBackend: true })
+    manager.ctx = { loader: { entries: () => [] } }
+    const revoke = enableDesktopTrialProfile(dir)
+    try {
+      const installed = await manager.installBundle('demo-plugin@2.0.0', verified)
+      expect(installed.application).toBe('applied')
+      expect(await readDesired(home)).toHaveLength(1)
+      const removed = await manager.removeBundle('demo-plugin')
+      expect(removed).toMatchObject({ application: 'applied', changed: true })
+      expect(await readDesired(home)).toEqual([])
+      expect(removals(manager)).toMatchObject([{
+        stage: 'remove', target: 'demo-plugin', version: '2.0.0', application: 'applied', desktopUninstalled: true
+      }])
+    } finally { revoke() }
+  })
+
+  it('does not signal uninstall for update removal or the second removal before rollback', async () => {
+    const { manager, backend, dir } = await fixture()
+    const revoke = enableDesktopTrialProfile(dir)
+    try {
+      manager.ctx = { loader: { entries: () => [] } }
+      manager.listing = () => [{ name: 'demo-plugin', version: '1.0.0', availability: 'profile',
+        installed: true, enabled: false, removable: true, source: 'demo-plugin@1.0.0' }]
+      manager.registries = async () => ({ resolved: null, registry: 'https://registry.example.invalid/', fallbackRegistries: [] })
+      manager.askRegistries = async () => ({ answer: { dsh: { bundle: {} } } })
+      backend.remove = vi.fn(async () => {
+        await writeFile(join(dir, 'package.json'), '{"dependencies":{}}')
+        return { packageResult: { exitCode: 0 } }
+      })
+      manager.installBundle = vi.fn(async spec => {
+        await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { 'demo-plugin': spec } }))
+        return spec.endsWith('@2.0.0') ? { application: 'failed', stage: 'enable' } : { application: 'applied' }
+      })
+      expect(await manager.updateBundle('demo-plugin', '2.0.0')).toMatchObject({ result: { application: 'failed' }, restore: { application: 'applied' } })
+      expect(backend.remove).toHaveBeenCalledTimes(2)
+      expect(removals(manager).map(op => [op.application, op.changed, op.desktopUninstalled])).toEqual([
+        ['applied', true, undefined], ['applied', true, undefined]
+      ])
+    } finally { revoke() }
+  })
+
+  it.each(['failed', 'deselect'])('does not signal an uninstall on %s', async mode => {
+    const { manager, backend, dir } = await fixture()
+    const revoke = enableDesktopTrialProfile(dir)
+    try {
+      manager.ctx = { loader: { entries: () => [] } }
+      manager.listing = () => [{ name: 'demo-plugin', installed: mode === 'failed', enabled: true, removable: true }]
+      await manager.selectBundle('demo-plugin', true)
+      backend.remove = vi.fn(async () => ({ packageResult: { exitCode: 1, output: 'failed' } }))
+      expect(await manager.removeBundle('demo-plugin')).toMatchObject({ changed: true, application: mode === 'failed' ? 'failed' : 'applied' })
+      expect(removals(manager).map(op => op.desktopUninstalled)).toEqual([undefined])
+    } finally { revoke() }
+  })
+
   // The loader holds its launch skip list until restart. Exercise the real
   // update/installation transactions even when the backend itself could publish.
   it.each([

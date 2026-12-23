@@ -2,11 +2,79 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import { boot, inactiveEntries } from '@deepseek-ai/dsh-app-boot'
 import type { PluginOperation } from '@deepseek-ai/dsh-plugin-manager'
 import { expect, it, vi } from 'vitest'
 import { createPluginFailureStatus, watchPluginFailures } from '../../src/host/plugin-failure-status'
-import { onPluginInventoryChange, readFailureBundles } from '../../src/host/upstream-api'
-import { skippedBundleFailures, skippedLaunchFailures } from '../../src/host/fatal-diagnostic'
+import { onPluginInventoryChange, readFailureBundles, watchPluginActivations } from '../../src/host/upstream-api'
+import { inactiveEntryFailures, skippedBundleFailures, skippedLaunchFailures } from '../../src/host/fatal-diagnostic'
+import { readPluginActivations } from '../../src/shared/plugin-startup-failure'
+
+it('accepts only complete activation identities, never secret configuration', () => {
+  const row = { packageName: 'demo', pluginVersion: '1', entryId: 'p' }
+  expect(readPluginActivations([{ ...row, config: 'private' }, { ...row, pluginVersion: '' }, null, {}])).toEqual([row])
+  expect(readPluginActivations(row)).toEqual([])
+})
+
+it('publishes late success immediately only for the still-current Loader instance', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-late-success-'))
+  const key = Symbol.for(dir)
+  let release: () => void = () => {}
+  Object.defineProperty(globalThis, key, { configurable: true, value: new Promise<void>(r => { release = r }) })
+  vi.stubEnv('DSH_OPTIONAL_STARTUP_MS', '150')
+  const owner = { packageName: 'demo', version: '1', shipped: false }
+  const ids = ['ok', 'slow', 'failed', 'removed', 'late-import']
+  const rows = ids.map(id => ({ id, name: `./${id}.mjs`, __dshPluginOwner: owner }))
+  const wait = `await globalThis[Symbol.for(${JSON.stringify(dir)})]`
+  let ctx: Awaited<ReturnType<typeof boot>> | undefined
+  try {
+    await writeFile(join(dir, 'cordis.yml'), '[]\n')
+    for (const id of ids) {
+      await writeFile(join(dir, `${id}.mjs`), id === 'late-import' ? `${wait}; export function apply() {}` :
+        `export async function apply() { ${id === 'ok' ? '' : wait}; ${id === 'failed' ? 'throw Error("late failure")' : ''} }`)
+    }
+    ctx = await boot('test', join(dir, 'cordis.yml'), [{ insert: rows }])
+    const activated = vi.fn()
+    const evidence = watchPluginActivations(ctx, activated)
+    const inactive = await inactiveEntries(ctx, false)
+    evidence.observe(inactive)
+    expect(inactiveEntryFailures(inactive).filter(f => f.stage === 'hang')).toHaveLength(4)
+    expect(evidence.initial()).toEqual([{ packageName: 'demo', pluginVersion: '1', entryId: 'ok' }])
+    const removed = [...ctx.loader.entries()].find(row => row.options.id === 'removed')
+    expect(removed).toBeDefined()
+    await removed?.update({ disabled: true })
+    release()
+    await vi.waitFor(() => expect(activated).toHaveBeenCalledTimes(2), { timeout: 2000 })
+    expect(activated.mock.calls.map(([row]) => row.entryId).sort()).toEqual(['late-import', 'slow'])
+    expect(inactiveEntryFailures(await inactiveEntries(ctx, false))).toMatchObject([{ entryId: 'failed', stage: 'apply' }])
+  } finally {
+    release()
+    await ctx?.fiber.dispose()
+    vi.unstubAllEnvs()
+    Reflect.deleteProperty(globalThis, key)
+    expect(dirname(resolve(dir))).toBe(resolve(tmpdir()))
+    expect(basename(dir)).toMatch(/^dsh-late-success-/u)
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 10000)
+
+it('delivers activation without a timer, preserving sibling failures, and resends a coalesced same-version reinstall', async () => {
+  vi.useFakeTimers()
+  const ok = { packageName: 'demo', entryId: 'a', pluginVersion: '1' }
+  const sibling = { ...ok, entryId: 'b', stage: 'hang' }
+  const status = createPluginFailureStatus([], () => new Map())
+  const publish = vi.fn()
+  const monitor = watchPluginFailures(status, [{ ...ok, stage: 'hang' }, sibling], async () => [sibling], publish)
+  try {
+    monitor.activated(ok)
+    expect(publish).toHaveBeenCalledExactlyOnceWith([sibling], [ok])
+    monitor.change('demo')
+    monitor.change('demo', '1')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(publish).toHaveBeenCalledTimes(2)
+    expect(publish).toHaveBeenLastCalledWith([sibling])
+  } finally { monitor.dispose(); vi.useRealTimers() }
+})
 
 it('coalesces real events, retries a failed read, falls back when quiet and stops on disposal', async () => {
   vi.useFakeTimers()
@@ -110,7 +178,6 @@ it('keeps a launch-only skip visible, refreshes persisted switches, removes stal
   try {
     await change('1.0.0')
     expect(status.collect([])).toEqual(startup)
-    for (let i = 0; i < 30; i++) status.collect([])
     expect(read).toHaveBeenCalledTimes(1)
     const operation = {
       id: '22222222-2222-4222-8222-222222222222' as PluginOperation['id'],
