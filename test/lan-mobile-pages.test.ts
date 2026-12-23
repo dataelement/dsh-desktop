@@ -91,6 +91,16 @@ describe('LAN mobile page', () => {
     expect(html.indexOf('openSessionStream(id);await loadHistory(true)')).toBeGreaterThan(-1)
     expect(html).toContain('id="questionComposer" class="question-composer" hidden')
     expect(html).toContain("rpc('interaction.pending',{sessionId})")
+    expect(html).toContain("readRpc('approval.pending',sessionId)")
+    expect(html).toContain("readRpc('session.state',sessionId)")
+    expect(html).toContain('approval.ok?approval.value:pendingApproval')
+    expect(html).toContain('if(changed){approvalBusy=false;renderQuestionComposer()}')
+    expect(html).toContain('display.en||display.zh')
+    expect(html).toContain("rpc('approval.decide',{rpcId:current.rpcId")
+    expect(html).toContain("await rpc('approval.decide',{rpcId:current.rpcId,sessionId:current.sessionId,outcome});approvalBusy=false;renderQuestionComposer()")
+    expect(html).toContain('This task is waiting for approval. Wait a moment, or stop this turn.')
+    expect(html).toContain('Waiting for approval')
+    expect(html).toContain('Allow once')
     expect(html).toContain("rpc('interaction.answer',{rpcId:current.rpcId")
     expect(html).toContain("rpc('interaction.cancel',{rpcId:current.rpcId")
     expect(html).toContain("block.name==='ask_user_question'")
@@ -136,7 +146,7 @@ describe('LAN mobile page', () => {
     expect(html).toContain("optimisticPrompts=optimisticPrompts.filter(item=>(counts.get(item.text)||0)<item.targetCount)")
     expect(html).toContain('class=\"skeleton\"')
     expect(html).toContain(
-      'const delay=streamConnected?HISTORY_POLL_IDLE_CAP_MS:agentRunning||pendingQuestion?HISTORY_POLL_ACTIVE_MS:idlePollMs'
+      'const delay=streamConnected?HISTORY_POLL_IDLE_CAP_MS:agentRunning||pendingQuestion||pendingApproval||approvalHint?HISTORY_POLL_ACTIVE_MS:idlePollMs'
     )
     expect(html).toContain('HISTORY_POLL_ACTIVE_MS=250,HISTORY_POLL_IDLE_MS=750')
     // An idle chat left open must not keep refetching the whole history forever.
