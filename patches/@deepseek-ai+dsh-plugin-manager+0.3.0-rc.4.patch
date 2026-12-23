@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
-index e1f6673..bd30db2 100644
+index e1f6673..7cd9082 100644
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 @@ -9,7 +9,7 @@ import semver from "semver";
@@ -70,7 +70,7 @@ index e1f6673..bd30db2 100644
  	], {
  		cwd: dir,
  		env: {
-@@ -1915,6 +1932,20 @@ function refused(problem, reason) {
+@@ -1915,6 +1932,21 @@ function refused(problem, reason) {
  		reason
  	};
  }
@@ -79,19 +79,20 @@ index e1f6673..bd30db2 100644
 +// The desktop Loader keeps package and row skips for the entire Host lifetime.
 +// Remove once it can re-evaluate a skip against the replacement version live.
 +function skippedForDesktopLaunch(dir, name) {
-+	if (!isDesktopTrialProfile(dir)) return false;
++	if (!isDesktopTrialProfile(dir)) return;
 +	try {
 +		const skips = JSON.parse(process.env.DSH_DESKTOP_SKIP_PLUGINS ?? "[]");
-+		return Array.isArray(skips) && skips.some((row) => row?.packageName === name);
++		if (!Array.isArray(skips)) return;
++		const matches = skips.filter((row) => row?.packageName === name);
++		if (matches.length) return matches.every((row) => row.thisLaunch === true) ? "once" : "recorded";
 +	} catch {
 +		// Same as the Loader: malformed launch data does not identify a skip.
-+		return false;
 +	}
 +}
  /**
  * Why an update cannot replace a listed bundle, or what it replaces.
  * @param bundle The listed bundle, or undefined for a name the inventory does not list.
-@@ -2281,6 +2312,40 @@ let PluginManager = (() => {
+@@ -2281,6 +2313,40 @@ let PluginManager = (() => {
  		* URLs against its default registry unless they belong to a named registry, so a later removal names it again.
  		*/
  		installedFrom = /* @__PURE__ */ new Map();
@@ -132,7 +133,7 @@ index e1f6673..bd30db2 100644
  		ownerEntryId;
  		packageOperations = /* @__PURE__ */ new Set();
  		profile;
-@@ -2338,6 +2403,9 @@ let PluginManager = (() => {
+@@ -2338,6 +2404,9 @@ let PluginManager = (() => {
  				this.abort.abort();
  				await Promise.allSettled([...this.packageOperations]);
  			}, "plugin-manager: package cancellation");
@@ -142,7 +143,7 @@ index e1f6673..bd30db2 100644
  			ctx.effect(() => installPluginReference(ctx, {
  				listBundles: (names) => this.listBundles({ names }),
  				readInventory: () => readPluginInventory(ctx, (specifier, parentURL) => this.metaOf(specifier, parentURL)),
-@@ -2457,7 +2525,24 @@ let PluginManager = (() => {
+@@ -2457,7 +2526,24 @@ let PluginManager = (() => {
  		*   installation manifest cannot be read; Remote callers receive `gateway/internal`.
  		*/
  		listBundles(options) {
@@ -168,7 +169,7 @@ index e1f6673..bd30db2 100644
  		}
  		/** The `listBundles()` records, limited to `only` when given; each named record equals its full-listing record. */
  		listing(only) {
-@@ -2499,6 +2584,7 @@ let PluginManager = (() => {
+@@ -2499,6 +2585,7 @@ let PluginManager = (() => {
  			const selected = bundleSelection(manifest);
  			const recorded = manifest.dependencies ?? {};
  			const dependencies = Object.keys(recorded);
@@ -176,7 +177,7 @@ index e1f6673..bd30db2 100644
  			const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map((entry) => [entry.packageName, entry]));
  			const names = [...new Set([
  				...selected,
-@@ -2511,7 +2597,7 @@ let PluginManager = (() => {
+@@ -2511,7 +2598,7 @@ let PluginManager = (() => {
  			for (const name of names) {
  				const installed = dependencies.includes(name);
  				const optional = OPTIONAL_BUNDLES.includes(name);
@@ -185,7 +186,7 @@ index e1f6673..bd30db2 100644
  				const shipped = Object.hasOwn(installation.dependencies ?? {}, name);
  				const offered = catalog.get(name);
  				const official = optional || offered !== void 0;
-@@ -2582,7 +2668,10 @@ let PluginManager = (() => {
+@@ -2582,7 +2669,10 @@ let PluginManager = (() => {
  					const listingDiagnostic = listedByDefault === void 0 || typeof listedByDefault === "boolean" ? void 0 : "dsh.bundle.listedByDefault must be a boolean";
  					if (typeof listedByDefault === "boolean") listing = { listedByDefault };
  					const compatibility = evaluatePluginCompatibility(info, exemptions);
@@ -197,7 +198,7 @@ index e1f6673..bd30db2 100644
  					const dir = resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir);
  					const [metaName, metaBase] = [info.name ?? name, pathToFileURL(join(dir, "package.json")).href];
  					const read = offered?.meta ?? (this.ctx.get("pluginPackages") === void 0 ? readPluginMeta(metaName, metaBase) : this.metaOf(metaName, metaBase));
-@@ -2596,7 +2685,7 @@ let PluginManager = (() => {
+@@ -2596,7 +2686,7 @@ let PluginManager = (() => {
  					} catch (error) {
  						platformError = managementError(error);
  					}
@@ -206,7 +207,7 @@ index e1f6673..bd30db2 100644
  					const error = platformError ?? targetError;
  					bundles.push({
  						name,
-@@ -2903,6 +2992,9 @@ let PluginManager = (() => {
+@@ -2903,6 +2993,9 @@ let PluginManager = (() => {
  				const result = await settled("install", spec, this.installBundle(spec, {
  					saveExact,
  					enabled,
@@ -216,7 +217,7 @@ index e1f6673..bd30db2 100644
  					expected: {
  						name,
  						version
-@@ -2915,7 +3007,8 @@ let PluginManager = (() => {
+@@ -2915,7 +3008,8 @@ let PluginManager = (() => {
  					approvedBuilds: approved
  				};
  			};
@@ -226,7 +227,7 @@ index e1f6673..bd30db2 100644
  				const refusal = await approve();
  				if (refusal !== void 0) return refusedBefore(refusal);
  				announce("installing");
-@@ -2948,7 +3041,7 @@ let PluginManager = (() => {
+@@ -2948,7 +3042,7 @@ let PluginManager = (() => {
  			if (refusal !== void 0) return refusedBefore(refusal);
  			const previousRegistry = this.installedFrom.get(name);
  			announce("removing");
@@ -235,7 +236,7 @@ index e1f6673..bd30db2 100644
  			if (removal.application === "failed" || removal.application === "cancelled") return {
  				from,
  				to: version,
-@@ -2964,7 +3057,7 @@ let PluginManager = (() => {
+@@ -2964,7 +3058,7 @@ let PluginManager = (() => {
  				result
  			};
  			announce("restoring");
@@ -244,7 +245,7 @@ index e1f6673..bd30db2 100644
  			const previous = target.kind === "git" ? target.source : `${name}@${from}`;
  			return {
  				from,
-@@ -3183,8 +3276,11 @@ let PluginManager = (() => {
+@@ -3183,9 +3277,19 @@ let PluginManager = (() => {
  		* @returns Persisted and runtime outcomes.
  		*/
  		setBundleEnabled(name, enabled) {
@@ -255,9 +256,17 @@ index e1f6673..bd30db2 100644
 +				await this.selectBundle(name, enabled, () => this.validateBundleSwitch(name, enabled));
 +				await this.recordBundleSwitch(name, enabled);
  				Object.assign(result, enabled ? await this.publishAndReload(this.bundleRows(name).map((row) => row.id)) : await this.reload());
++				// Healthy siblings still recompose, but enabling cannot override a launch skip.
++				const skip = enabled && skippedForDesktopLaunch(this.profile.dir, name);
++				if (skip) {
++					const next = skip === "once" ? "Restart Harness to load the skipped entries." : "For a saved skip, choose Retry in the Desktop notice before restarting Harness.";
++					result.warnings = [...result.warnings ?? [], `${name}: ${next}`];
++					return "restart-required";
++				}
  			}), {
  				stage: "enable",
-@@ -3207,7 +3303,14 @@ let PluginManager = (() => {
+ 				target: name,
+@@ -3207,7 +3311,14 @@ let PluginManager = (() => {
  		* @returns Package-manager diagnostics, the registries asked, and the observed activation outcome.
  		*/
  		installBundle(spec, options) {
@@ -272,7 +281,7 @@ index e1f6673..bd30db2 100644
  			const control = {
  				abort: new AbortController(),
  				phase: "installing",
-@@ -3223,24 +3326,67 @@ let PluginManager = (() => {
+@@ -3223,24 +3334,67 @@ let PluginManager = (() => {
  				});
  			};
  			const result = this.change(async (result) => {
@@ -345,7 +354,7 @@ index e1f6673..bd30db2 100644
  						timeoutMs: this.githubConnectionTimeoutMs,
  						outputBytes: this.outputBytes,
  						signal,
-@@ -3269,7 +3415,7 @@ let PluginManager = (() => {
+@@ -3269,7 +3423,7 @@ let PluginManager = (() => {
  						});
  						throw new Error(connectionFailure.output);
  					}
@@ -354,7 +363,7 @@ index e1f6673..bd30db2 100644
  						timeoutMs: this.gitTransportTimeoutMs,
  						signal,
  						...env
-@@ -3283,8 +3429,6 @@ let PluginManager = (() => {
+@@ -3283,8 +3437,6 @@ let PluginManager = (() => {
  					}
  					if (stopped()) throw new InstallCancelledError();
  					const plan = registryPlan(options?.registry, await this.registries());
@@ -363,7 +372,7 @@ index e1f6673..bd30db2 100644
  					for (const [index, registry] of plan.entries()) {
  						if (index > 0) await this.restoreFiles(files);
  						if (stopped()) throw new InstallCancelledError();
-@@ -3316,10 +3460,17 @@ let PluginManager = (() => {
+@@ -3316,10 +3468,17 @@ let PluginManager = (() => {
  					}
  					/* v8 ignore next -- the plan is never empty, so a run always settled */
  					if (run === void 0) throw new Error("no registry was asked");
@@ -382,7 +391,7 @@ index e1f6673..bd30db2 100644
  							result.pendingBuilds = await recordPendingBuilds(this.profile.dir, run.output);
  						} catch (error) {
  							this.ownerContext.logger.warn("Could not read pending build approvals after pnpm failed", error);
-@@ -3327,55 +3478,111 @@ let PluginManager = (() => {
+@@ -3327,55 +3486,111 @@ let PluginManager = (() => {
  						throw new Error(run.output);
  					}
  					const after = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
@@ -517,7 +526,7 @@ index e1f6673..bd30db2 100644
  		}
  		/** Stop an installation this manager owns and wait until its files are back.
  		* @param requestId The id the installation was started with.
-@@ -3400,33 +3607,38 @@ let PluginManager = (() => {
+@@ -3400,33 +3615,38 @@ let PluginManager = (() => {
  		* @param name Installed dependency or selected bundle name.
  		* @returns Removal diagnostics and the remaining profile state.
  		*/
@@ -564,7 +573,7 @@ index e1f6673..bd30db2 100644
  		}
  		/** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */
  		declaredRows(name, info) {
-@@ -3465,6 +3677,46 @@ let PluginManager = (() => {
+@@ -3465,6 +3685,46 @@ let PluginManager = (() => {
  				overrides: [...new Set(patches.flatMap((item) => item.insert === void 0 && typeof item.id === "string" && !declared.has(item.id) ? [item.id] : []))]
  			};
  		}
@@ -611,7 +620,7 @@ index e1f6673..bd30db2 100644
  		/** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
  		async runPnpm(args, signal, requestId, expected) {
  			const jobId = randomUUID();
-@@ -3543,22 +3795,26 @@ let PluginManager = (() => {
+@@ -3543,22 +3803,26 @@ let PluginManager = (() => {
  			for (const [path, content] of files) if (content === void 0) await rm(path, { force: true });
  			else await writeFileAtomic(path, content, { mode: 384 });
  		}
@@ -642,7 +651,7 @@ index e1f6673..bd30db2 100644
  			const bundles = enabled ? [...previous, ...previous.includes(name) ? [] : [name]] : previous.filter((item) => item !== name);
  			if (JSON.stringify(previous) === JSON.stringify(bundles)) return;
  			manifest.dsh = {
-@@ -3571,10 +3827,10 @@ let PluginManager = (() => {
+@@ -3571,10 +3835,10 @@ let PluginManager = (() => {
  			await saveManifest(this.profile.dir, manifest);
  			if (enabled) this.protectsManager(name);
  		}
@@ -656,7 +665,7 @@ index e1f6673..bd30db2 100644
  		}
  		protectsManager(name) {
  			if (this.managementBundles.has(name)) return true;
-@@ -3637,7 +3893,8 @@ let PluginManager = (() => {
+@@ -3637,7 +3901,8 @@ let PluginManager = (() => {
  				restartReason: restart
  			};
  		}
@@ -666,7 +675,7 @@ index e1f6673..bd30db2 100644
  			const id = randomUUID();
  			const target = identity === void 0 ? this.operationTarget(reason, request.target) : identity.target;
  			const version = identity === void 0 ? this.operationVersion(reason, reason === "plugin" ? request.target : target) : identity.version;
-@@ -3679,7 +3936,12 @@ let PluginManager = (() => {
+@@ -3679,7 +3944,12 @@ let PluginManager = (() => {
  						}
  					}
  					if (result.application !== "restart-required") delete result.restartReason;
@@ -680,7 +689,7 @@ index e1f6673..bd30db2 100644
  					this.metas.clear();
  					this.ownerContext.emit("plugin-manager/changed", { reason });
  					return result;
-@@ -3702,6 +3964,8 @@ let PluginManager = (() => {
+@@ -3702,6 +3972,8 @@ let PluginManager = (() => {
  				target: settled.bundle === void 0 ? facts.target : installOperationTarget(settled.bundle),
  				application: settled.application,
  				changed: settled.changed,

@@ -93,7 +93,7 @@ it('reports only the still-live task when a loader wait expires', async () => {
 
 // HMR stops the plugins of changed files while holding its transaction lock. A stuck
 // row's fiber never settles, so waiting on it used to hold every later plugin operation.
-it('requires a restart instead of hot-replacing a stuck plugin or blocking another transaction', async () => {
+it('requires restart before stopping any plugin in a batch containing a stuck row', async () => {
   const previous = process.env.DSH_OPTIONAL_STARTUP_MS
   // Boot releases the stuck row after this budget; stopPlanned's own bound uses it
   // too, so a regression that waits on the stuck fiber shows up as a long stop below.
@@ -102,7 +102,7 @@ it('requires a restart instead of hot-replacing a stuck plugin or blocking anoth
   temporary.push(directory)
   try {
     await writeFile(join(directory, 'cordis.yml'), '[]\n')
-    await writeFile(join(directory, 'ok.mjs'), 'export function apply() {}\n')
+    await writeFile(join(directory, 'ok.mjs'), `export function apply(ctx) { ctx.provide('hmrHealthy', () => 'ready') }`)
     await writeFile(join(directory, 'hang.mjs'), 'export async function apply() { await new Promise(() => {}) }\n')
     const ctx = await boot('hmr-test', join(directory, 'cordis.yml'), [{
       insert: [{ id: 'ok', name: './ok.mjs' }, { id: 's', name: './hang.mjs' }]
@@ -111,13 +111,16 @@ it('requires a restart instead of hot-replacing a stuck plugin or blocking anoth
     expect(isStuck(entry)).toBe(true)
     const fiber = entry?.fiber?.ctx.fiber
     expect(fiber).toBeDefined()
+    const healthy = entryOf(ctx, 'ok')?.fiber?.ctx.fiber
+    const readService = () => Reflect.get(ctx, 'hmrHealthy')?.()
+    expect(readService()).toBe('ready')
     process.env.DSH_OPTIONAL_STARTUP_MS = '10000'
     const { harness, planReplacement, evict } = await reconcileHarness(ctx, directory, {
       pending: [],
       manifests: new Set(),
       evicted: new Set(),
-      plugins: new Set([fiber?.runtime?.callback]),
-      fibers: new Set([fiber])
+      plugins: new Set([healthy?.runtime?.callback, fiber?.runtime?.callback]),
+      fibers: new Set([healthy, fiber])
     })
     const started = Date.now()
     for (let i = 0; i < 2; i++) {
@@ -130,7 +133,9 @@ it('requires a restart instead of hot-replacing a stuck plugin or blocking anoth
     expect(Date.now() - started).toBeLessThan(5_000)
     const callback = fiber?.runtime?.callback
     expect(callback).toBeDefined()
-    if (callback !== undefined) expect(ctx.registry.has(callback)).toBe(false)
+    expect(readService()).toBe('ready')
+    expect(entryOf(ctx, 'ok')?.fiber?.ctx.fiber).toBe(healthy)
+    if (callback !== undefined) expect(ctx.registry.has(callback)).toBe(true)
     await Promise.race([ctx.fiber.dispose(), new Promise(resolve => setTimeout(resolve, 2_000))])
   } finally {
     if (previous === undefined) delete process.env.DSH_OPTIONAL_STARTUP_MS
