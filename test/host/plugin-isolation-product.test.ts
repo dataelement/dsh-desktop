@@ -94,6 +94,7 @@ it('clears a hand-written row after a real Host timeout and late activation', as
   const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
   const directory = join(home, 'profiles', 'desktop')
   const plugin = join(directory, 'node_modules', 'hand-plugin')
+  const signal = join(home, 'hand-plugin.ready')
   const controller = createPluginRecoveryController(home, false, '4')
   try {
     await mkdir(plugin, { recursive: true })
@@ -102,7 +103,7 @@ it('clears a hand-written row after a real Host timeout and late activation', as
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
     }))
     await writeFile(join(directory, 'cordis.yml'), '[]\n')
-    await writeFile(join(directory, 'cordis.patch.yml'), [
+    await writeFile(join(directory, 'cordis.patch.yml'), [COMPUTER_USE_OFF_PATCH.trimEnd(),
       '- insert:',
       '    - id: hand-plugin-row',
       '      name: hand-plugin',
@@ -111,11 +112,15 @@ it('clears a hand-written row after a real Host timeout and late activation', as
     await writeFile(join(plugin, 'package.json'), JSON.stringify({
       name: 'hand-plugin', version: '1.0.0', type: 'module', exports: './index.mjs'
     }))
-    await writeFile(join(plugin, 'index.mjs'), 'await new Promise(resolve => setTimeout(resolve, 2_500)); export function apply() {}\n')
+    await writeFile(join(plugin, 'index.mjs'), [
+      "import { access } from 'node:fs/promises'",
+      "while (true) { try { await access(process.env.HAND_PLUGIN_SIGNAL); break } catch { await new Promise(resolve => setTimeout(resolve, 10)) } }",
+      'export function apply() {}', ''
+    ].join('\n'))
     const patch = await writeDesktopProductPatch(home)
-    let recovered: Promise<void> | undefined
-    let releaseRecovered: (() => void) | undefined
-    recovered = new Promise(resolve => { releaseRecovered = resolve })
+    let resolveRecovered: (() => void) | undefined
+    const recovered = new Promise<void>(resolve => { resolveRecovered = resolve })
+    let lastRows: readonly { entryId?: string }[] = []
     const host = new DesktopHostProcess({
       node: createRequire(import.meta.url)('electron') as string,
       entry: hostBundle,
@@ -126,11 +131,16 @@ it('clears a hand-written row after a real Host timeout and late activation', as
       environment: {
         DSH_DESKTOP_PATCH_FILE: patch,
         DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(false),
-        DSH_OPTIONAL_STARTUP_MS: '100'
+        DSH_OPTIONAL_STARTUP_MS: '100',
+        HAND_PLUGIN_SIGNAL: signal
       },
       onPluginStatus: (rows, active) => {
-        void controller.publish(rows, active, () => {})
-          .then(() => releaseRecovered?.())
+        void controller.publish(rows, active, () => {}).then(() => {
+          if (active.some(row => row.entryId === 'hand-plugin-row')) {
+            lastRows = rows
+            resolveRecovered?.()
+          }
+        })
       }
     })
     try {
@@ -138,8 +148,11 @@ it('clears a hand-written row after a real Host timeout and late activation', as
       await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
       expect(ready.pluginFailures).toEqual(expect.arrayContaining([expect.objectContaining({ entryId: 'hand-plugin-row', stage: 'hang' })]))
       await controller.enterWorkspace()
+      expect(await readPluginSkipRecords(home)).toEqual([expect.objectContaining({ packageName: 'hand-plugin', entryId: 'hand-plugin-row', hangCount: 1 })])
+      await writeFile(signal, '')
       await Promise.race([recovered, new Promise((_, reject) => setTimeout(() => reject(new Error('late activation not reported')), 3_000))])
       expect(await readPluginSkipRecords(home)).toEqual([])
+      expect(lastRows.some(row => row.entryId === 'hand-plugin-row')).toBe(false)
     } finally {
       await host.stop()
     }
