@@ -131,10 +131,15 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
       if (record) await tryPluginSkipWrite(() => rememberPluginSkip(dshHome, { ...record, dshVersion, reason: 'crash' }))
       return true
     },
-    async retry(name: string, version: string, entryId?: string) {
-      if (safeMode || !isThirdPartyPackageName(name) || !(await listInstalledProfilePlugins(dshHome, profile)).includes(name)
-        || await versionOf(name) !== version || !failures.some(row => !row.shipped && owner(row) === name && row.entryId === entryId
-          && row.pluginVersion === version && row.stage !== 'restart-required' && row.message !== 'skipped for this launch')) return 'stale'
+    async retry(name: string, version: string, entryId?: string, confirmSkip?: () => Promise<boolean>) {
+      const target = () => failures.find(row => !row.shipped && owner(row) === name && row.entryId === entryId
+        && row.pluginVersion === version && row.stage !== 'restart-required' && row.message !== 'skipped for this launch')
+      const stage = target()?.stage
+      if (safeMode || !stage || !isThirdPartyPackageName(name)) return 'stale'
+      if (stage === 'skipped' && !(await confirmSkip?.())) return 'cancelled'
+      // The plugin may have changed while the native confirmation was open.
+      if (!(await listInstalledProfilePlugins(dshHome, profile)).includes(name)
+        || await versionOf(name) !== version || target()?.stage !== stage) return 'stale'
       if (!await tryPluginSkipWrite(() => rememberRetriedPlugin(dshHome, name, version, dshVersion, entryId))) return 'failed'
       if (pending?.packageName === name) pending = undefined
       return 'saved'

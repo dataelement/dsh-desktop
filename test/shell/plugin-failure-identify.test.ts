@@ -53,7 +53,16 @@ it('records each hang once per Host and accepts retry only for the currently vis
   await controller.publish([{ ...row, stage: 'skipped' }], [], send)
   expect(await controller.retry('demo', '1.0.0', 'right:a')).toBe('stale')
   expect(await controller.retry('demo', '2.0.0', row.entryId)).toBe('stale')
-  expect(await controller.retry('demo', '1.0.0', row.entryId)).toBe('saved')
+  const before = await readPluginSkipRecords(dshHome)
+  expect(await controller.retry('demo', '1.0.0', row.entryId, async () => false)).toBe('cancelled')
+  expect(await readPluginSkipRecords(dshHome)).toEqual(before)
+  expect(await controller.retry('demo', '1.0.0', row.entryId, async () => {
+    await controller.publish([], [], send)
+    return true
+  })).toBe('stale')
+  expect(await readPluginSkipRecords(dshHome)).toEqual(before)
+  await controller.publish([{ ...row, stage: 'skipped' }], [], send)
+  expect(await controller.retry('demo', '1.0.0', row.entryId, async () => true)).toBe('saved')
   expect(await controller.prepare(false)).toBe('[]')
   await controller.publish([], [{ ...row, pluginVersion: '1.0.0' }], send)
   expect(await readPluginSkipRecords(dshHome)).toEqual([])

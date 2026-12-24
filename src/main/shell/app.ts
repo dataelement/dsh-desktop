@@ -81,6 +81,7 @@ import { DESKTOP_PROFILE } from './safe-mode-page'
 import { isStartupRecoveryPageUrl, loadStartupRecoveryPlan, readStartupRecoveryNavigation, recordStartupRepairRound } from './startup-recovery'
 import { readWebBootFailure } from './plugin-failure-identify'
 import { createPluginRecoveryController } from './plugin-recovery-controller'
+import { pluginRetryMessages } from './plugin-retry-messages'
 import { isThirdPartyPackageName } from '../recovery/plugin-recovery'
 import { runStartupRecovery } from './startup-recovery-session'
 import { createStartupRecoveryGate, presentWebBootFailure } from './startup-recovery-gate'
@@ -1382,32 +1383,39 @@ async function main(): Promise<void> {
     assertMain(event)
     if (typeof packageName !== 'string' || typeof version !== 'string' || !version
       || (entryId !== undefined && (typeof entryId !== 'string' || !entryId))) return { ok: false }
-    const result = await recovery.retry(packageName, version, entryId)
+    const result = await recovery.retry(packageName, version, entryId, async () => {
+      const text = pluginRetryMessages(menuLocale, packageName)
+      const choice = await dialog.showMessageBox(window, {
+        type: 'question', message: text.question, detail: text.risk,
+        buttons: [text.retry, text.cancel], defaultId: 1, cancelId: 1, noLink: true
+      })
+      return choice.response === 0
+    })
+    if (result === 'cancelled') return { ok: false, cancelled: true }
     if (result === 'stale') return { ok: false }
-    const chinese = legacyLocale(menuLocale) === 'zh'
     if (result === 'failed') {
+      const text = pluginRetryMessages(menuLocale, packageName)
       await dialog.showMessageBox(window, {
         type: 'warning',
-        message: chinese ? `无法取消跳过 ${packageName}` : `Could not clear the skip for ${packageName}`,
-        detail: chinese ? '跳过记录没有写成功，下次启动仍会跳过该插件。' : 'The skip record was not updated, so the next launch will still skip this plugin.',
-        buttons: [chinese ? '关闭' : 'Close']
+        message: text.failed, detail: text.failureDetail, buttons: [text.close]
       })
       return { ok: false }
     }
     const inspection = desktopHost === undefined ? 'unknown' as const : await desktopHost.inspectQuit().catch(() => 'unknown' as const)
     const busy = inspection === 'unknown' || inspection.activeTasks || inspection.scheduledTasks
+    const text = pluginRetryMessages(menuLocale, packageName)
     const choice = await dialog.showMessageBox(window, {
       type: busy ? 'warning' : 'question',
-      message: chinese ? `已取消跳过 ${packageName}` : `Retry is ready for ${packageName}`,
-      detail: busy
-        ? (chinese ? '立即重启会中断正在运行或定时的任务。' : 'Restarting now will interrupt running or scheduled tasks.')
-        : (chinese ? '要现在重启以重新加载该插件，还是下次启动时再生效？' : 'Restart now to reload this plugin, or wait until the next launch?'),
-      buttons: chinese ? ['立即重启', '下次启动时生效'] : ['Restart now', 'Next launch'],
+      message: text.saved, detail: busy ? text.busy : text.when,
+      buttons: [text.restart, text.later],
       defaultId: 1,
       cancelId: 1,
       noLink: true
     })
-    if (choice.response === 0) return { ok: await restartDesktop() }
+    if (choice.response === 0) {
+      const restarted = await restartDesktop()
+      return restarted ? { ok: true } : { ok: false, retrySaved: true }
+    }
     return { ok: true }
   })
   restartDesktop = async () => {

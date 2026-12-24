@@ -409,7 +409,7 @@ window.__ModuleLoader__.load({
         confirmRestart: '立即重启 Harness？正在运行的任务可能会中断。',
         restartRequired: '插件已安装，重启 Harness 后生效。',
         stale: '插件状态已变化，请查看插件详情。',
-        disabled: '已停用。', later: '操作已保存，重启后生效。',
+        disabled: '已停用。', later: '操作已保存，重启后生效。', restartFailed: '重试设置已保存，但未能立即重启。请稍后手动重启 Harness。',
         unavailable: '操作未完成，请查看插件详情或日志。'
       },
       en: {
@@ -420,7 +420,7 @@ window.__ModuleLoader__.load({
         confirmRestart: 'Restart Harness now? This may interrupt running tasks.',
         restartRequired: 'Plugin installed. Restart Harness to apply the change.',
         stale: 'The plugin changed. Check its details.',
-        disabled: 'Disabled.', later: 'Saved. Restart to apply the change.',
+        disabled: 'Disabled.', later: 'Saved. Restart to apply the change.', restartFailed: 'The retry was saved, but Harness could not restart now. Restart Harness manually later.',
         unavailable: 'Action not completed. Check plugin details or logs.'
       }
     }
@@ -446,6 +446,8 @@ window.__ModuleLoader__.load({
         if (action === 'retry' || action === 'logs' || action === 'restart') {
           if (action === 'restart' && !window.confirm(t('confirmRestart'))) return
           const reply = await (action === 'retry' ? bridge.retry(name, version, row.entryId) : action === 'logs' ? bridge.openLog() : window.dshDesktop.restartHarness())
+          if (action === 'retry' && reply?.cancelled) return
+          if (action === 'retry' && reply?.retrySaved) return 'restartFailed'
           return !reply?.ok ? 'unavailable' : action === 'retry' ? 'later' : undefined
         }
         if (action !== 'disable' || !row.thirdParty || row.status === 'once') return 'unavailable'

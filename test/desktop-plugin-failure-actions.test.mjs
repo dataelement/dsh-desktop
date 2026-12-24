@@ -250,6 +250,36 @@ it('keeps skipped rows actionable after dismiss, separates failures, and hides a
   expect(unsubscribe).toHaveBeenCalledOnce()
 })
 
+it.each([false, true])('preserves a skipped row until retry is confirmed (compact: %s)', async compact => {
+  const { click, confirm, bridge, container, restartHarness } = await fixture([{ ...row, entryId: 'bad' }])
+  if (compact) await click('关闭')
+  const before = container.textContent
+  bridge.retry.mockResolvedValueOnce({ ok: false, cancelled: true })
+  await click('重试')
+  expect(confirm).not.toHaveBeenCalled()
+  expect(bridge.retry).toHaveBeenCalledExactlyOnceWith('demo', '1', 'bad')
+  expect(container.textContent).toBe(before)
+  await click('重试')
+  expect(bridge.retry).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('操作已保存，重启后生效')
+  expect(restartHarness).not.toHaveBeenCalled()
+})
+
+it.each(['failed', 'timeout'])('does not ask to clear a skip for a %s row', async status => {
+  const { click, confirm, bridge } = await fixture([{ ...row, status }])
+  await click('重试')
+  expect(confirm).not.toHaveBeenCalled()
+  expect(bridge.retry).toHaveBeenCalledOnce()
+})
+
+it('keeps the saved retry receipt distinct when immediate restart fails', async () => {
+  const { click, bridge, container } = await fixture([row])
+  bridge.retry.mockResolvedValueOnce({ ok: false, retrySaved: true })
+  await click('重试')
+  expect(container.textContent).toContain('重试设置已保存')
+  expect(container.textContent).not.toContain('操作未完成')
+})
+
 it('does not mount or query anything without the ordinary desktop bridge', async () => {
   const { slot, manager, bridge } = await fixture([], 'en', true)
   expect(slot).toBeUndefined()
