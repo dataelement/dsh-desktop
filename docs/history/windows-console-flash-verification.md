@@ -1,6 +1,6 @@
 # Windows 控制台闪现实测记录
 
-设计来源：[修订 1](windows-console-flash-design-r1.md)。上游归档与下游固定提交 `fe62892d08d137007622afce6b79daa50e6709cb` 的 Git blob 同为 `25b187ff489d404fd1cdacb36c2a99527050904f`。
+设计来源：[修订 1](../design/windows-console-flash-design-r1.md)。上游归档与下游固定提交 `fe62892d08d137007622afce6b79daa50e6709cb` 的 Git blob 同为 `25b187ff489d404fd1cdacb36c2a99527050904f`。
 
 ## Windows 已执行检查
 

@@ -10,7 +10,7 @@
 
 - 工作树 `.worktrees/dsh-desktop-v012-ppt-template-review`，分支 `codex/v012-ppt-template-review`。
 - PR 基线为远端 `V0.12.0@8c9a9851073fd989c5896be56229343b60b3f05c`；本次修改已迁移到该基线，使用锁定的 Harness `0.2.0-rc.2`。
-- 已验收的独立开发包基于 `a3116aeb28daa3764852b8391b03edb9b3685f2f` / Harness `0.1.7-rc.2`。用户确认本地测试通过；PR 基线的自动化兼容验证单独记录在 `docs/STATUS.md`。
+- 已验收的独立开发包基于 `a3116aeb28daa3764852b8391b03edb9b3685f2f` / Harness `0.1.7-rc.2`。用户确认本地测试通过；PR 基线的自动化兼容验证单独记录在 `docs/history/STATUS.md`。
 - 范围：PPTX 转自定义 PPT 模板；Word/Excel 沿用用户确定的后续安排。
 
 ## 审查发现与已实施修复
@@ -65,9 +65,9 @@
 ## 验证记录
 
 - 新增 `test/pptx-conversion-coverage.test.mjs` 17 项跨类型行为回归；与已有几何、图片、继承测试合计 53 项通过。
-- 新增 Host 未知图形占位的预览、保存、读回及原稿保留回归。完整仓库回归、类型、构建和包内验证结果在 `docs/STATUS.md` 与本机交付证据追加。
+- 新增 Host 未知图形占位的预览、保存、读回及原稿保留回归。完整仓库回归、类型、构建和包内验证结果在 `docs/history/STATUS.md` 与本机交付证据追加。
 - 本轮最终：174 文件／1620 项完整回归、类型、构建、目标架构与打包门禁 PASS；包内六页跨类型样本完成 Office/PDFium 预览，裁剪色块像素核对 PASS；三份原稿共81页完成包内转换、检查和可编辑导出。81页全量原稿视觉对照属于独立后续门禁。
-- 独立开发包的实际客户端流程：用户反馈 `PASS`，2026-10-09 授权提交 PR。Windows 与 PowerPoint/WPS 编辑保存重开：`NOT_RUN`。最新 Harness 基线的验证结果见 `docs/STATUS.md`。
+- 独立开发包的实际客户端流程：用户反馈 `PASS`，2026-10-09 授权提交 PR。Windows 与 PowerPoint/WPS 编辑保存重开：`NOT_RUN`。最新 Harness 基线的验证结果见 `docs/history/STATUS.md`。
 - 2026-10-10 大文件上传与单行操作栏：186 文件／1719 项完整回归、类型、生产构建与 macOS arm64 打包门禁 PASS。超过 64 MiB 的合成 PPTX 经认证 HTTP 分片、预览、保存、重启服务和再次导出，8 张原图及源文件完整保留；新版真实 Host UI 验收待用户测试。
 
 ## 规范参考
