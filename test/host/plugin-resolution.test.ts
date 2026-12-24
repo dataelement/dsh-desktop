@@ -1,3 +1,5 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -8,7 +10,6 @@ import { DESKTOP_SAFE_PRODUCT_PATCH, writeDesktopProductPatch } from '../../src/
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
 import { repairProfileCorePackages } from '../../src/main/profile/profile-core-repair'
 import { COMPUTER_USE_OFF_PATCH } from './pin-computer-use-off'
-import { listComputerUseHelperPids, stopNewComputerUseHelpers } from './stop-computer-use-helpers'
 
 const require = createRequire(import.meta.url)
 const electron = require('electron') as string
@@ -34,8 +35,7 @@ it('loads the installation bundles on the new host', async () => {
   else expect(result.enabledPlugins).toContain('include:ui-cua')
 }, 120_000)
 
-it('loads native Computer Use plugins when the profile does not write the switch', async () => {
-  const helpersBefore = await listComputerUseHelperPids()
+it('loads native Computer Use plugins when the profile does not write the switch', async ({ onTestFinished }) => {
   const home = await temporaryHome()
   const profile = join(home, 'profiles', 'desktop')
   await mkdir(profile, { recursive: true })
@@ -57,8 +57,20 @@ it('loads native Computer Use plugins when the profile does not write the switch
     environment: { DSH_DESKTOP_PATCH_FILE: await writeDesktopProductPatch(home) },
     primaryRuntime: join(home, 'unused-runtime')
   })
+  let started = false
+  let reader: ChildProcessWithoutNullStreams
   try {
     const ready = await host.start()
+    started = true
+    // Start after Host boot: the previous global PID diff would kill this unrelated log reader.
+    reader = spawn(process.execPath, ['-e', 'process.stdin.resume()', 'dsh-cua-native.log'], { windowsHide: true })
+    await once(reader, 'spawn')
+    onTestFinished(async () => {
+      if (reader.exitCode !== null || reader.signalCode !== null) return
+      const closed = once(reader, 'close')
+      reader.stdin.end()
+      await closed
+    })
     const ids = ready.enabledPlugins ?? []
     if (process.platform === 'linux') {
       expect(ids).not.toContain('include:ui-cua')
@@ -79,27 +91,23 @@ it('loads native Computer Use plugins when the profile does not write the switch
       : error instanceof Error ? error.message : String(error)
     throw new Error(diagnostic)
   } finally {
-    await host.stop().catch(() => undefined)
-    await stopNewComputerUseHelpers(helpersBefore)
+    await host.stop(started)
   }
+  expect(reader.exitCode).toBeNull()
+  expect(reader.signalCode).toBeNull()
 }, 120_000)
 
 it('migrates a profile that still selects the retired Computer Use bundle', async () => {
-  const helpersBefore = await listComputerUseHelperPids()
   const home = await temporaryHome()
-  try {
-    const result = await boot(home, { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
-    expect(result.ok, result.diagnostic).toBe(true)
-    const manifest = JSON.parse(await readFile(join(home, 'profiles', 'desktop', 'package.json'), 'utf8')) as {
-      dsh?: { profile?: { bundles?: string[] } }
-    }
-    expect(manifest.dsh?.profile?.bundles ?? []).not.toContain('@deepseek-ai/dsh-cua-bundle')
-    const patch = await readFile(join(home, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8')
-    expect(patch).toContain("id: ui-cua")
-    expect(patch).toContain('enabled: true')
-  } finally {
-    await stopNewComputerUseHelpers(helpersBefore)
+  const result = await boot(home, { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
+  expect(result.ok, result.diagnostic).toBe(true)
+  const manifest = JSON.parse(await readFile(join(home, 'profiles', 'desktop', 'package.json'), 'utf8')) as {
+    dsh?: { profile?: { bundles?: string[] } }
   }
+  expect(manifest.dsh?.profile?.bundles ?? []).not.toContain('@deepseek-ai/dsh-cua-bundle')
+  const patch = await readFile(join(home, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8')
+  expect(patch).toContain("id: ui-cua")
+  expect(patch).toContain('enabled: true')
 }, 120_000)
 
 it('keeps the installation schedule when a profile contains an incompatible same-name package', async () => {
@@ -322,8 +330,10 @@ async function boot(home: string, input: { marker?: string, plugin?: string, bun
     },
     primaryRuntime: join(home, 'unused-runtime')
   })
+  let started = false
   try {
     const ready = await host.start()
+    started = true
     return {
       ok: true,
       diagnostic: JSON.stringify({ injections: ready.injections, pluginFailures: ready.pluginFailures ?? [] }),
@@ -336,6 +346,7 @@ async function boot(home: string, input: { marker?: string, plugin?: string, bun
       : error instanceof Error ? error.message : String(error)
     return { ok: false, diagnostic }
   } finally {
-    await host.stop().catch(() => undefined)
+    // Let this Host dispose its own plugins. Negative boot cases cannot acknowledge shutdown.
+    await host.stop(started)
   }
 }
