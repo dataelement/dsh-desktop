@@ -12,6 +12,7 @@ export function pluginFailureNotices(value: unknown) {
       : failure.stage === 'hang' || /^(fiber state \d+|pending|startup timed out)$/u.test(failure.message ?? '') ? 'timeout' : 'failed'
     return [{
       name, status, version: failure.pluginVersion ?? failure.owner?.version,
+      ...(failure.isolationOnly ? { isolationOnly: true } : {}),
       ...(failure.shipped || !failure.entryId ? {} : { entryId: failure.entryId }),
       thirdParty: !failure.shipped && !name.startsWith('@deepseek-ai/')
     }]

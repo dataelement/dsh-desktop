@@ -296,7 +296,7 @@ export function skippedLaunchFailures(
     if (!Array.isArray(parsed)) return []
     return parsed.flatMap(item => {
       if (item === null || typeof item !== 'object' || Array.isArray(item)) return []
-      const row = item as { packageName?: unknown; entryId?: unknown; thisLaunch?: unknown }
+      const row = item as { packageName?: unknown; entryId?: unknown; thisLaunch?: unknown; isolationOnly?: unknown }
       if (typeof row.packageName !== 'string' || row.packageName.length === 0) return []
       return [{
         stage: 'skipped',
@@ -304,6 +304,7 @@ export function skippedLaunchFailures(
         owner: { packageName: row.packageName },
         chain: [],
         message: row.thisLaunch === true ? 'skipped for this launch' : 'skipped until retry',
+        ...(row.isolationOnly === true ? { isolationOnly: true } : {}),
         ...(typeof row.entryId === 'string' && row.entryId.length > 0 ? { entryId: row.entryId } : {})
       }]
     })

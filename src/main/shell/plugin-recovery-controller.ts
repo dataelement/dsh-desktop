@@ -5,6 +5,7 @@ import { DesktopHostFatalError } from './backend/host-process'
 import { crashUploadProfile } from './crash-upload'
 import { autoRestartPlugin, identifyStartupRecovery } from './plugin-failure-identify'
 import { installedPluginVersion } from './plugin-maintenance'
+import { handwrittenIsolationRows } from './plugin-isolation'
 import { activePluginSkips, clearActivatedSkips, forgetUninstalledPlugin, notePluginHang, rememberPluginSkip, rememberRetriedPlugin, skipEnvironment, tryPluginSkipWrite } from './plugin-skip-record'
 
 const owner = (failure: PluginStartupFailure) => failure.owner?.packageName ?? failure.packageName
@@ -50,21 +51,32 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     skipped.clear()
     removed.clear()
     if (safeMode) return '[]'
-    const installed = await listInstalledProfilePlugins(dshHome, profile)
+    const managed = new Set(await listInstalledProfilePlugins(dshHome, profile))
+    const manual = await handwrittenIsolationRows(dshHome, profile)
+    for (const name of managed) manual.delete(name)
     const versions = new Map<string, string>()
-    for (const name of installed) {
+    for (const name of [...managed, ...manual.keys()]) {
       const version = await versionOf(name)
       if (version) versions.set(name, version)
     }
-    if (pending && versions.get(pending.packageName) !== pending.pluginVersion) pending = undefined
-    const records = await activePluginSkips(dshHome, versions, dshVersion, profile)
+    if (pending && (!managed.has(pending.packageName) || versions.get(pending.packageName) !== pending.pluginVersion)) pending = undefined
+    const records = (await activePluginSkips(dshHome, versions, dshVersion, profile)).filter(record => {
+      const name = record.packageName
+      return name && (managed.has(name) || (record.reason === 'hang' && record.entryId && manual.get(name)?.has(record.entryId)))
+    })
     if (pending) records.push(pending)
-    if (skipAll) records.push(...installed.map(packageName => ({ packageName, thisLaunch: true })))
+    if (skipAll) {
+      records.push(...Array.from(managed, packageName => ({ packageName, thisLaunch: true })))
+      for (const [packageName, ids] of manual) {
+        if (!versions.has(packageName)) continue
+        for (const entryId of ids) records.push({ packageName, entryId, thisLaunch: true })
+      }
+    }
     for (const { packageName, entryId, reason } of records) {
       if (!packageName) continue
       skipped.add(!entryId || reason === 'crash' ? packageName : `${packageName}\0${entryId}`)
     }
-    return skipEnvironment(records)
+    return skipEnvironment(records, manual)
   }
 
   async function publish(rows: readonly PluginStartupFailure[], active: readonly PluginActivation[], send: (rows: readonly PluginStartupFailure[]) => void) {
@@ -72,6 +84,10 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     // Enqueue the evidence before any async enrichment; later status messages
     // may supersede the UI snapshot but must not lose a confirmed recovery.
     if (!safeMode && active.length) await tryPluginSkipWrite(() => clearActivatedSkips(dshHome, dshVersion, active))
+    const candidates = rows.filter(row => !row.shipped && isThirdPartyPackageName(owner(row) ?? ''))
+    const managed = new Set(candidates.length && !safeMode ? await listInstalledProfilePlugins(dshHome, profile) : [])
+    const manual = !safeMode && candidates.some(row => !managed.has(owner(row) ?? ''))
+      ? await handwrittenIsolationRows(dshHome, profile) : new Map<string, Set<string>>()
     const versions = new Map<string, Promise<string | undefined>>()
     const enriched = await Promise.all(rows.map(async row => {
       const name = owner(row)
@@ -81,7 +97,8 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
       // A same-version reinstall no longer has a persistent skip, but the
       // current Host still owns its immutable launch mask until restart.
       if (name && row.stage === 'skipped' && removed.has(name)) return { packageName: name, pluginVersion, stage: 'restart-required' }
-      return { ...row, pluginVersion }
+      const isolationOnly = name && !row.shipped && !managed.has(name) && manual.has(name)
+      return { ...row, pluginVersion, ...(isolationOnly ? { isolationOnly: true } : {}) }
     }))
     if (seq !== revision) return
     failures = enriched
@@ -90,6 +107,7 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
     for (const row of enriched) {
       const name = owner(row)
       if (row.stage !== 'hang' || !name || row.shipped || !isThirdPartyPackageName(name)) continue
+      if (!managed.has(name) && (!row.entryId || !manual.get(name)?.has(row.entryId))) continue
       const key = `${name}\0${row.entryId ?? ''}`
       const version = await versions.get(name)
       if (seq !== revision) return
@@ -138,8 +156,9 @@ export function createPluginRecoveryController(dshHome: string, safeMode: boolea
       if (safeMode || !stage || !isThirdPartyPackageName(name)) return 'stale'
       if (stage === 'skipped' && !(await confirmSkip?.())) return 'cancelled'
       // The plugin may have changed while the native confirmation was open.
-      if (!(await listInstalledProfilePlugins(dshHome, profile)).includes(name)
-        || await versionOf(name) !== version || target()?.stage !== stage) return 'stale'
+      const managed = (await listInstalledProfilePlugins(dshHome, profile)).includes(name)
+      if (!managed && (!entryId || !(await handwrittenIsolationRows(dshHome, profile)).get(name)?.has(entryId))) return 'stale'
+      if (await versionOf(name) !== version || target()?.stage !== stage) return 'stale'
       if (!await tryPluginSkipWrite(() => rememberRetriedPlugin(dshHome, name, version, dshVersion, entryId))) return 'failed'
       if (pending?.packageName === name) pending = undefined
       return 'saved'

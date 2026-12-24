@@ -10,6 +10,7 @@ describe('desktop plugin notice bridge', () => {
     expect(pluginFailureNotices([
       { stage: 'skipped', owner: { packageName: 'a', packageDir: '/private', version: '1' }, message: 'skipped until retry' },
       { stage: 'skipped', packageName: 'b', message: 'skipped for this launch' },
+      { stage: 'skipped', packageName: 'manual', entryId: 'left', isolationOnly: true },
       { stage: 'restart-required', packageName: 'updated', pluginVersion: '2' },
       { stage: 'import', packageName: 'c', message: 'private details', chain: [{ packageName: 'd', baseUrl: '/private' }] },
       { stage: 'hang', packageName: 'e', shipped: true, entryId: 'llm', message: 'fiber state 1' },
@@ -17,6 +18,7 @@ describe('desktop plugin notice bridge', () => {
     ])).toEqual([
       { name: 'a', version: '1', status: 'skipped', thirdParty: true },
       { name: 'b', status: 'once', thirdParty: true },
+      { name: 'manual', status: 'skipped', entryId: 'left', thirdParty: true, isolationOnly: true },
       { name: 'updated', version: '2', status: 'restartRequired', thirdParty: true },
       { name: 'c', status: 'failed', thirdParty: true },
       { name: 'e', status: 'timeout', thirdParty: false }

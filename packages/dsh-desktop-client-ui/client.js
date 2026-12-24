@@ -506,7 +506,9 @@ window.__ModuleLoader__.load({
       const receipt = stale ? '' : feedback
       const restart = restartRequired || receipt === 'later'
       const done = restart || receipt === 'disabled'
-      const actions = row.status === 'client' ? ['retryPage', 'logs'] : row.status === 'once' ? [] : restart ? ['restart', 'details'] : !row.thirdParty ? ['restart', 'logs']
+      const actions = row.status === 'client' ? ['retryPage', 'logs'] : row.status === 'once' ? []
+        : row.isolationOnly ? [restart ? 'restart' : 'retry', 'logs']
+        : restart ? ['restart', 'details'] : !row.thirdParty ? ['restart', 'logs']
         : done || detached ? ['details', 'logs']
           : compact ? ['retry', 'details'] : ['retry', 'update', 'disable', 'logs']
       const result = done || detached

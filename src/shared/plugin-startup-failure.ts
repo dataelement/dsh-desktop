@@ -10,6 +10,7 @@ export interface PluginStartupFailure {
   modifiedBy?: string[]
   pluginVersion?: string
   shipped?: boolean
+  isolationOnly?: boolean
 }
 
 /** Positive evidence only; disappearance from a failure snapshot is not activation. */
@@ -83,6 +84,7 @@ export function readPluginStartupFailure(value: unknown): PluginStartupFailure |
     ...(typeof value.required === 'boolean' ? { required: value.required } : {}),
     ...(modifiedBy === undefined || modifiedBy.length === 0 ? {} : { modifiedBy }),
     ...(typeof value.pluginVersion === 'string' ? { pluginVersion: value.pluginVersion } : {}),
+    ...(value.isolationOnly === true ? { isolationOnly: true } : {}),
     ...(typeof value.shipped === 'boolean' ? { shipped: value.shipped } : {})
   }
   if (failure.packageName === undefined && failure.entryId === undefined && failure.owner?.packageName === undefined

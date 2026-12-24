@@ -105,6 +105,16 @@ async function fixture(rows = [row], locale = 'zh', safeMode = false, cordis) {
   return { manager, bridge, openBundle, confirm, click, container, unsubscribe, publish, slot, restartHarness, reload, entries, sync, subscriptions, logError, mountManager }
 }
 
+it('offers row retry but no bundle mutation or navigation for isolation-only entries', async () => {
+  const { manager, bridge, click, container } = await fixture([{ ...row, isolationOnly: true, entryId: 'manual' }])
+  expect(container.textContent).not.toMatch(/停用|详情|更新/)
+  await click('重试')
+  expect(bridge.retry).toHaveBeenCalledWith('demo', '1', 'manual')
+  expect(container.textContent).not.toMatch(/停用|详情|更新/)
+  expect(manager.listBundles).not.toHaveBeenCalled()
+  expect(manager.setBundleEnabled).not.toHaveBeenCalled()
+})
+
 it('disables through the scoped manager in a real Cordis context', async () => {
   const { manager, click, container, confirm } = await fixture([row], 'zh', false, { present: true })
   await click('停用')

@@ -160,11 +160,12 @@ export async function activePluginSkips(
   })
 }
 
-export function skipEnvironment(records: readonly PluginSkipRecord[]): string {
+export function skipEnvironment(records: readonly PluginSkipRecord[], manual?: ReadonlyMap<string, ReadonlySet<string>>): string {
   // Ignore legacy wholePackage hints. Only App Boot knows whether the current
   // bundle actually disables a required entry and needs a wider skip.
   return JSON.stringify(records.map(record => ({
     packageName: record.packageName,
+    ...(record.packageName && record.entryId && manual?.get(record.packageName)?.has(record.entryId) ? { isolationOnly: true } : {}),
     ...(record.entryId === undefined || record.reason === 'crash' ? {} : { entryId: record.entryId }),
     ...(record.thisLaunch === true ? { thisLaunch: true } : {})
   })))

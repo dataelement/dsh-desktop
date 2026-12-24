@@ -90,7 +90,7 @@ it('isolates a Computer Use runtime group import without losing the web-app bund
   expect(ready.enabledPlugins).toContain('include:session-controller')
 }, 45_000)
 
-it('clears a hand-written row after a real Host timeout and late activation', async () => {
+it('clears late activation and skips a repeatedly stuck hand-written row until retry', async () => {
   const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
   const directory = join(home, 'profiles', 'desktop')
   const plugin = join(directory, 'node_modules', 'hand-plugin')
@@ -121,7 +121,7 @@ it('clears a hand-written row after a real Host timeout and late activation', as
     let resolveRecovered: (() => void) | undefined
     const recovered = new Promise<void>(resolve => { resolveRecovered = resolve })
     let lastRows: readonly { entryId?: string }[] = []
-    const host = new DesktopHostProcess({
+    const createHost = async (skipAll = false) => new DesktopHostProcess({
       node: createRequire(import.meta.url)('electron') as string,
       entry: hostBundle,
       runtimeDir: resolve(import.meta.dirname, '../..'),
@@ -130,7 +130,7 @@ it('clears a hand-written row after a real Host timeout and late activation', as
       profile: 'desktop',
       environment: {
         DSH_DESKTOP_PATCH_FILE: patch,
-        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(false),
+        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(skipAll),
         DSH_OPTIONAL_STARTUP_MS: '100',
         HAND_PLUGIN_SIGNAL: signal
       },
@@ -143,6 +143,17 @@ it('clears a hand-written row after a real Host timeout and late activation', as
         })
       }
     })
+    const run = async (skipAll = false) => {
+      const child = await createHost(skipAll)
+      try {
+        const ready = await child.start()
+        await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
+        return ready
+      } finally {
+        await child.stop()
+      }
+    }
+    const host = await createHost()
     try {
       const ready = await host.start()
       await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
@@ -156,7 +167,22 @@ it('clears a hand-written row after a real Host timeout and late activation', as
     } finally {
       await host.stop()
     }
+    await rm(signal)
+    const row = { packageName: 'hand-plugin', entryId: 'hand-plugin-row' }
+    expect((await run(true)).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
+    expect(await readPluginSkipRecords(home)).toEqual([])
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(controller.failures).toContainEqual(expect.objectContaining({ ...row, stage: 'hang', isolationOnly: true }))
+    }
+    const skipped = await run()
+    expect(skipped.pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', isolationOnly: true }))
+    expect(skipped.pluginFailures?.some(item => item.entryId === row.entryId && item.stage === 'hang')).toBe(false)
+    expect(await controller.retry(row.packageName, '1.0.0', row.entryId, async () => true)).toBe('saved')
+    await writeFile(signal, '')
+    expect((await run()).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
+    expect(await readPluginSkipRecords(home)).toEqual([])
   } finally {
     await rm(home, { recursive: true, force: true })
   }
-}, 30_000)
+}, 90_000)

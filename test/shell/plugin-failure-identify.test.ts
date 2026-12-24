@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { autoRestartPlugin, identifyStartupRecovery, readWebBootFailure, type PluginFailureIdentifyOptions } from '../../src/main/shell/plugin-failure-identify'
 import { createPluginRecoveryController } from '../../src/main/shell/plugin-recovery-controller'
+import { listInstalledProfilePlugins } from '../../src/main/recovery/plugin-recovery'
 import { DesktopHostFatalError } from '../../src/main/shell/backend/host-process'
 import { readPluginSkipRecords } from '../../src/main/shell/plugin-skip-record'
 import { PLUGIN_ISOLATION_BEGIN, PLUGIN_ISOLATION_END, PLUGIN_RUNTIME_OWNER_PREFIX } from '../../src/shared/plugin-startup-failure'
@@ -36,6 +37,31 @@ async function profileWithPlugin(name: string, patch: string): Promise<{ dshHome
   await writeFile(join(pluginDir, 'cordis.patch.yml'), patch)
   return { dshHome, pluginDir }
 }
+
+it('isolates explicit Profile inserts without making dependencies market-managed', async () => {
+  const { dshHome, pluginDir } = await profileWithPlugin('demo', '[]')
+  const dir = join(pluginDir, '../..')
+  const patch = join(dir, 'cordis.patch.yml')
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { demo: '1.0.0', library: '1' } }))
+  await writeFile(patch, '- insert:\n    - { id: first, name: demo }\n    - { id: second, name: demo }\n    - { id: absent, name: unknown }\n- { id: config, name: library }\n')
+  const c = createPluginRecoveryController(dshHome, false, '4')
+  const first = { packageName: 'demo', entryId: 'first', isolationOnly: true }
+  expect(JSON.parse(await c.prepare(true))).toEqual([{ ...first, thisLaunch: true }, { ...first, entryId: 'second', thisLaunch: true }])
+  expect(await listInstalledProfilePlugins(dshHome, 'desktop')).toEqual([])
+  expect(await listInstalledProfilePlugins(dshHome, 'desktop', 'switchable')).not.toContain('demo')
+  for (let i = 0; i < 2; i++) {
+    expect(await c.prepare(false)).toBe('[]')
+    await c.publish([{ packageName: 'demo', entryId: 'first', stage: 'hang' }], [], () => {})
+  }
+  expect(JSON.parse(await c.prepare(false))).toEqual([first])
+  await c.publish([{ ...first, stage: 'skipped' }], [], () => {})
+  expect(await c.retry('demo', '1.0.0', 'first', async () => {
+    await writeFile(patch, '- insert: [{ id: second, name: demo }]')
+    return true
+  })).toBe('stale')
+  expect(await c.prepare(false)).toBe('[]')
+  expect(await createPluginRecoveryController(dshHome, true, '4').prepare(true)).toBe('[]')
+})
 
 it('records each hang once per Host and accepts retry only for the currently visible version and row', async () => {
   const { dshHome } = await profileWithPlugin('demo', '[]\n')

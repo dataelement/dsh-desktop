@@ -65,7 +65,8 @@ export function createPluginFailureStatus(
         if (!original) return failure.stage !== 'skipped' || !bundles.has(name)
         const current = bundles.get(name)
         if (!current || (original.installed && !current.installed)) return false
-        if (!current.enabled && (original.enabled || failure.stage === 'skipped')) return false
+        // A hand-written insert has no bundle switch, even when selected at launch.
+        if (!current.enabled && (original.enabled || (failure.stage === 'skipped' && !failure.isolationOnly))) return false
         const version = failure.owner?.version ?? failure.pluginVersion ?? original.version
         // A selected bundle can resolve through profiles/node_modules without
         // a local dependency. Missing local metadata is not proof of an update.
@@ -77,7 +78,8 @@ export function createPluginFailureStatus(
       })
       for (const [name, version] of pending) {
         if (!visible.some(row => owner(row) === name)) {
-          visible.push({ packageName: name, pluginVersion: version, stage: 'restart-required' })
+          const isolationOnly = failures.some(row => owner(row) === name && row.isolationOnly)
+          visible.push({ packageName: name, pluginVersion: version, stage: 'restart-required', ...(isolationOnly ? { isolationOnly } : {}) })
         }
       }
       return visible
