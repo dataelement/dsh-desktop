@@ -27,10 +27,13 @@ __pycache__/
 /artifacts/
 
 # Local-only design docs
-docs/plugin-management.zh.md
-docs/default-capabilities.zh.md
-docs/mobile-connection-latency.zh.md
-docs/history/harness-0.2.2-rc.4-rc.5-test-cases.md
+docs/design/plugin-management.zh.md
+docs/design/default-capabilities.zh.md
+docs/design/mobile-connection-latency.zh.md
+
+# Case files stay local and are not committed
+docs/cases/*
+!docs/cases/README.md
 
 # Local pnpm content store
 /.pnpm-store/

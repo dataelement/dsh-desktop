@@ -4,7 +4,7 @@
 
 ## 发布状态（2026-09-08 更新）
 
-下述命名调整、模板清理与扩展、版式精修和校验反馈优化，已通过 [PR #328](https://github.com/dataelement/dsh-desktop/pull/328) 和 [PR #332](https://github.com/dataelement/dsh-desktop/pull/332) 合并，并包含在 [0.8.0-rc.3](https://github.com/dataelement/dsh-desktop/releases/tag/0.8.0-rc.3) 中。当前维护说明见 [PPT runtime README](../packages/ppt-runtime/README.md)。以下测试数字和未验证项保留为各阶段的历史记录。
+下述命名调整、模板清理与扩展、版式精修和校验反馈优化，已通过 [PR #328](https://github.com/dataelement/dsh-desktop/pull/328) 和 [PR #332](https://github.com/dataelement/dsh-desktop/pull/332) 合并，并包含在 [0.8.0-rc.3](https://github.com/dataelement/dsh-desktop/releases/tag/0.8.0-rc.3) 中。当前维护说明见 [PPT runtime README](../../packages/ppt-runtime/README.md)。以下测试数字和未验证项保留为各阶段的历史记录。
 
 ## 后续：命名与十套模板接入
 

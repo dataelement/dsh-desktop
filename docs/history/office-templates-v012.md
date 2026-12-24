@@ -101,7 +101,7 @@ Word 预览统一使用官方 Kit 导出的 PDF 页面。公文红色抬头旁�
 
 会议纪要案例重做为两页：第 1 页呈现会议信息、已定事项和议题记录，第 2 页呈现行动项、待决事项与跟进方式。正文 11pt、主标题 23pt、一级标题 14pt，页边距约 2cm；表格使用浅色表头、细灰边框和自动行高。
 
-`meeting-recap` 沿用原用户归档的 MIT 许可，本版正文与校验器按 DSH 当前需求重写。归档此前被称为“Kimi 185”，现有记录能确认归档与 PR 迁入链路，官方作者身份待核实；公文 Skill 来自 WorkBuddy。详情见 [来源记录](office-template-sources.md)。
+`meeting-recap` 沿用原用户归档的 MIT 许可，本版正文与校验器按 DSH 当前需求重写。归档此前被称为“Kimi 185”，现有记录能确认归档与 PR 迁入链路，官方作者身份待核实；公文 Skill 来自 WorkBuddy。详情见 [来源记录](../office-template-sources.md)。
 
 验证状态记录在 [STATUS](STATUS.md)。真实模型摘要质量由用户在 DSH 使用会议原文验证。
 
@@ -132,7 +132,7 @@ Word 卡片使用浅蓝背景，Excel 使用浅绿背景，前景文档带圆角
 
 `dsh-desktop-office` 保留官方 `office-docx`、`office-xlsx`、`office-pptx`，通过独立的 `dsh-desktop-office-business` provider 加入业务方法。客户端使用公开 Slots、Locale、Connection；Host 在已鉴权的 Connection 通道注册精确 Office 路由。模板目录保留完整 SHA-256 与版本，预览和选择都校验当前版本。
 
-Agent 每一步从当前会话恢复格式和案例上下文，覆盖压缩、恢复及任务中途选择。`office_template` 工具校验所选版本、当前工作区写入策略和调用取消信号，通过官方 Sandbox/Subprocess 执行固定资源复制器，在工作区创建独立目录。复制完成核对文件哈希，并记录审计事件。Word 案例返回稳定段落和原生文字样式 ID，后续通过 `office_template_write` 填写内容并沿用源件版式；官方 Skill 负责内容复核与渲染，`present` 在准入前验证当前 DOCX 字节。Excel 由官方 Skill、安装级 Python 和 Kit 制作与复核。详见 [Word 制作与交付](office-runtime.md#word-原生模板制作与交付)。
+Agent 每一步从当前会话恢复格式和案例上下文，覆盖压缩、恢复及任务中途选择。`office_template` 工具校验所选版本、当前工作区写入策略和调用取消信号，通过官方 Sandbox/Subprocess 执行固定资源复制器，在工作区创建独立目录。复制完成核对文件哈希，并记录审计事件。Word 案例返回稳定段落和原生文字样式 ID，后续通过 `office_template_write` 填写内容并沿用源件版式；官方 Skill 负责内容复核与渲染，`present` 在准入前验证当前 DOCX 字节。Excel 由官方 Skill、安装级 Python 和 Kit 制作与复核。详见 [Word 制作与交付](../office-runtime.md#word-原生模板制作与交付)。
 
 模板预览由相同的官方 Kit 重算、渲染原生文件后生成，全部资源放在安装目录的 `office-runtime/templates`；业务 Skill 放在 `office-runtime/business-skills`。dev、build、pretest、package 统一调用 `office:prepare`；生成的预览、清单和缓存位于忽略的 `.build`。Git 维护原始输入、生成器、客户端、Host 和测试。
 
