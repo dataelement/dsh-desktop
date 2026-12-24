@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -61,14 +61,12 @@ describe('plugin skip records', () => {
   it('replaces rather than truncates the previous snapshot', async () => {
     const dshHome = await home()
     const previous = await notePluginHang(dshHome, 'one', '1', '4')
-    const before = await open(join(dshHome, 'desktop-plugin-skips.json'), 'r')
-    try {
-      await notePluginHang(dshHome, 'two', '1', '4')
-      expect(JSON.parse(await before.readFile('utf8'))).toEqual([previous])
-      expect(await readPluginSkipRecords(dshHome)).toHaveLength(2)
-    } finally {
-      await before.close()
-    }
+    // A hard link exposes in-place writes without blocking replacement on Windows.
+    const before = join(dshHome, 'previous.json')
+    await link(join(dshHome, 'desktop-plugin-skips.json'), before)
+    const next = await notePluginHang(dshHome, 'two', '1', '4')
+    expect(JSON.parse(await readFile(before, 'utf8'))).toEqual([previous])
+    expect(await readPluginSkipRecords(dshHome)).toEqual([previous, next])
   })
 
   it('orders hang increments, clears, version pruning and a failed manual retry', async () => {
@@ -214,11 +212,15 @@ describe('plugin skip records', () => {
 
   it('does not throw when a skip record cannot be written', async () => {
     const dshHome = await home()
-    await chmod(dshHome, 0o555)
+    // Windows allows creating files in a read-only directory.
+    const path = join(dshHome, 'desktop-plugin-skips.json')
+    await writeFile(path, '[]')
+    await chmod(path, 0o444)
     try {
       await expect(tryPluginSkipWrite(() => notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar'))).resolves.toBe(false)
+      expect(await readFile(path, 'utf8')).toBe('[]')
     } finally {
-      await chmod(dshHome, 0o755)
+      await chmod(path, 0o644)
     }
   })
 
