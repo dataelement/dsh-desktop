@@ -121,8 +121,8 @@ function runtimeRequirements(projectDir, platform, arch) {
     native(name, directory + current.bundle + '/DSH Computer Use.app/Contents/MacOS/dsh-cua-native', true)
   } else if (platform === 'win32') {
     // The published helper is framework-dependent. The gate names its executable, protocol, config and sidecars.
-    const { officialWindowsPayloadFiles } = require('../cua-windows/official-payload.cjs')
-    for (const file of officialWindowsPayloadFiles) {
+    const { runtimeWindowsPayloadFiles } = require('../cua-windows/official-payload.cjs')
+    for (const file of runtimeWindowsPayloadFiles) {
       native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/' + file, file.endsWith('.exe'))
     }
   }

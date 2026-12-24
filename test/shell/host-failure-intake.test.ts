@@ -1,8 +1,53 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DesktopBackendController, type DesktopBackendHost } from '../../src/main/shell/backend/backend-controller'
+import { DesktopBootSession, retainDesktopBoot } from '../../src/main/shell/backend/boot-session'
+import { handleDesktopHostFailure } from '../../src/main/shell/stability-session'
 import { continueAfterHostStartup, createHostFailureIntake } from '../../src/main/shell/host-failure-intake'
 
 describe('host failure intake', () => {
+  it.each([true, false])('continues cold startup exactly once only if the replacement is ready (%s)', async succeeds => {
+    const boot = new DesktopBootSession()
+    const presented: unknown[] = []
+    const first = new Error('crashed plugin')
+    const second = new Error('replacement failed')
+    let attempts = 0
+    const controller = new DesktopBackendController(() => ({
+      start: async () => {
+        if (++attempts === 1) throw first
+        if (!succeeds) throw second
+        boot.publish(boot.capture(), { url: 'http://127.0.0.1:3456/', cookie: 'private', injections: ['replacement'] })
+      },
+      stop: async () => undefined
+    }), state => {
+      retainDesktopBoot(boot, state.phase)
+      if (state.phase === 'error') intake.enqueue(state.failure)
+    })
+    const start = (): Promise<void> => boot.track(controller.start(async () => undefined))
+    const intake = createHostFailureIntake({
+      quitting: () => false,
+      handle: failure => handleDesktopHostFailure(failure, {
+        safeMode: false, quitting: () => false, recoverConfiguration: async () => 'continue',
+        restartHost: async () => { throw new Error('unexpected configuration repair') },
+        tryAutoRestart: async error => {
+          if (error !== first) return false
+          await start().catch(error => { expect(error).toBe(second) })
+          return true
+        },
+        presentPluginRecovery: async error => { presented.push(error); return true },
+        reportFatal: async error => { presented.push(error) }
+      }),
+      degrade: async error => { presented.push(error) }
+    })
+    const navigate = vi.fn()
+    if (await continueAfterHostStartup(start(), { intake, ready: () => controller.state.phase === 'ready' })) {
+      navigate(await boot.readBoot())
+    }
+    expect(attempts).toBe(2)
+    expect(presented).toEqual(succeeds ? [] : [second])
+    expect(navigate).toHaveBeenCalledTimes(succeeds ? 1 : 0)
+    if (succeeds) expect(navigate).toHaveBeenCalledWith({ injections: ['replacement'], streamBaseUrl: 'http://127.0.0.1:3456' })
+  })
+
   it('presents one published startup failure and does not continue normal startup', async () => {
     const failure = new Error('host failed')
     const presented: unknown[] = []
@@ -16,9 +61,10 @@ describe('host failure intake', () => {
       state => { if (state.phase === 'error') intake.enqueue(state.failure) }
     )
     let continued = false
-    const started = await continueAfterHostStartup(controller.start(async () => {}))
+    const started = await continueAfterHostStartup(controller.start(async () => {}), {
+      intake, ready: () => controller.state.phase === 'ready'
+    })
     if (started) continued = true
-    await intake.whenIdle()
     expect(started).toBe(false)
     expect(continued).toBe(false)
     expect(presented).toEqual([failure])
@@ -37,8 +83,9 @@ describe('host failure intake', () => {
       () => rejectingHost(new Error('unused')),
       state => { if (state.phase === 'error') intake.enqueue(state.failure) }
     )
-    const started = await continueAfterHostStartup(controller.start(async () => { throw failure }))
-    await intake.whenIdle()
+    const started = await continueAfterHostStartup(controller.start(async () => { throw failure }), {
+      intake, ready: () => controller.state.phase === 'ready'
+    })
     expect(started).toBe(false)
     expect(presented).toEqual([failure])
   })
@@ -176,8 +223,9 @@ describe('host failure intake', () => {
       () => rejectingHost(new Error('unused')),
       state => { if (state.phase === 'error') intake.enqueue(state.failure) }
     )
-    const started = await continueAfterHostStartup(controller.start(async () => { throw undefined }))
-    await intake.whenIdle()
+    const started = await continueAfterHostStartup(controller.start(async () => { throw undefined }), {
+      intake, ready: () => controller.state.phase === 'ready'
+    })
     expect(started).toBe(false)
     expect(presented).toEqual([undefined])
     expect(intake.enqueue(undefined)).toBe(false)

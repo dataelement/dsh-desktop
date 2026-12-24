@@ -3,7 +3,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, protocol, session } from 'electron'
-import { DesktopHostProcess } from '../../src/main/shell/backend/host-process'
+import { DesktopHostFatalError, DesktopHostProcess } from '../../src/main/shell/backend/host-process'
+import { DesktopBackendController } from '../../src/main/shell/backend/backend-controller'
+import { continueAfterHostStartup, createHostFailureIntake } from '../../src/main/shell/host-failure-intake'
+import { createPluginRecoveryController } from '../../src/main/shell/plugin-recovery-controller'
+import { readPluginSkipRecords } from '../../src/main/shell/plugin-skip-record'
+import { COMPUTER_USE_OFF_PATCH } from '../host/pin-computer-use-off'
 import { DesktopBootSession } from '../../src/main/shell/backend/boot-session'
 import { dispatchAppDocument } from '../../src/main/shell/window/web-document'
 import { assertDesktopSender, DESKTOP_IPC, SCHEME } from '../../src/main/shell/window/ipc'
@@ -47,13 +52,22 @@ ipcMain.handle(DESKTOP_IPC.boot, event => {
   assertDesktopSender(event, ['app'])
   assert.equal(event.sender.id, window?.webContents.id)
   assert.equal(event.senderFrame, event.sender.mainFrame)
-  return boot.readBoot()
+  return boot.readBoot().then(payload => ({ ...payload, generation: boot.capture() }))
 })
 ipcMain.handle(DESKTOP_IPC.bootFailed, (event, message: unknown) => {
   assertDesktopSender(event, ['app'])
   errors.push(typeof message === 'string' ? message : 'Non-text boot failure')
 })
+ipcMain.handle(DESKTOP_IPC.pluginFailures, () => [])
+let mountedGeneration: unknown
+let recovery: ReturnType<typeof createPluginRecoveryController> | undefined
+ipcMain.handle(DESKTOP_IPC.enterWorkspace, async (_event, generation: unknown) => {
+  if (generation !== boot.capture()) return { ok: false }
+  mountedGeneration = generation
+  return { ok: recovery ? await recovery.enterWorkspace() : true }
+})
 async function mount(mode: string, safe: boolean): Promise<void> {
+  mountedGeneration = undefined
   window = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: {
     preload: join(root ?? '', 'out', 'preload', 'app.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,
     additionalArguments: safe ? [SAFE_MODE_RENDERER_FLAG] : []
@@ -66,9 +80,31 @@ async function mount(mode: string, safe: boolean): Promise<void> {
   await window.loadURL('dsh-app://app/')
   const result: { cookie: string; serializedBoot: string; loaderMode: string; composerCount: number; mobile: string } = await window.webContents.executeJavaScript("new Promise((resolve, reject) => { const deadline = Date.now() + 35000; const timer = setInterval(async () => { const inputs = [...document.querySelectorAll('[data-composer-card] [data-composer-input][role=\"textbox\"][aria-multiline=\"true\"]')].filter(element => { const rect = element.getBoundingClientRect(); return element.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}) && rect.width > 100 && rect.height > 20 && rect.top >= 0 && rect.bottom <= innerHeight }); if (window.__ModuleLoader__?.mode !== 'queue' && inputs.length === 1) { clearInterval(timer); resolve({cookie:document.cookie, serializedBoot:JSON.stringify(await dshDesktopBoot.ready()), loaderMode:window.__ModuleLoader__?.mode, composerCount:inputs.length, mobile:typeof dshDesktop.openMobilePairing}) } else if (Date.now() > deadline) { clearInterval(timer); reject(new Error('Composer/bootstrap did not mount: ' + document.body.innerText.slice(0,1000))) } }, 100) })")
   assert.equal(result.composerCount, 1)
+  assert.equal(mountedGeneration, boot.capture(), 'Workspace must confirm the current Host generation')
   assert.equal(result.loaderMode, 'live')
   assert.equal(result.cookie.length === 0, true, 'Renderer cookie jar must stay empty')
   assert.equal(result.mobile, safe ? 'undefined' : 'function')
+  if (mode === 'crash-recovery') {
+    // The update event is synthetic; the sandboxed bridge, real overlay slot and
+    // rendered buttons must agree on the action available before a fresh Host.
+    window.webContents.send(DESKTOP_IPC.pluginFailuresChanged, [{ packageName: crasher, pluginVersion: '2.0.0', stage: 'restart-required' }])
+    const buttons: string[] = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+      const deadline = Date.now() + 5000
+      const timer = setInterval(() => {
+        const panel = document.querySelector('#dsh-desktop-plugin-failure-notice')
+        if (panel?.textContent.includes('desktop-fixture-crash')) {
+          clearInterval(timer)
+          resolve([...panel.querySelectorAll('button')].map(button => button.textContent))
+        } else if (Date.now() > deadline) {
+          clearInterval(timer)
+          reject(new Error('Restart notice missing from workspace'))
+        }
+      }, 50)
+    })`)
+    assert.ok(buttons.some(text => text === '重启' || text === 'Restart'), JSON.stringify(buttons))
+    assert.equal(buttons.length, 3)
+    console.log('PASS restart-notice')
+  }
   const cookie = boot.ready?.cookie
   assert.ok(cookie)
   assert.equal(result.serializedBoot.includes(cookie.slice(cookie.indexOf('=') + 1)), false)
@@ -76,30 +112,75 @@ async function mount(mode: string, safe: boolean): Promise<void> {
   assert.deepEqual(errors, [])
   console.log('PASS ' + mode + ' bootstrap-active composer-visible cookie-main-only')
 }
-async function start(safe: boolean): Promise<void> {
+const crasher = 'desktop-fixture-crash'
+async function start(safe: boolean, attemptSkip?: string): Promise<void> {
   safeMode = safe
   const generation = boot.suspend()
   const profile = safe ? await ensureSafeModeProfile(home, 'desktop') : join(home, 'profiles', 'desktop')
   if (!safe) {
     await mkdir(profile, { recursive: true })
-    await writeFile(join(profile, 'package.json'), JSON.stringify({ name: 'dsh-profile-desktop', private: true, dependencies: {}, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } } }))
+    const crashTest = attemptSkip !== undefined
+    if (crashTest) {
+      const plugin = join(profile, 'node_modules', crasher)
+      await mkdir(plugin, { recursive: true })
+      await writeFile(join(plugin, 'package.json'), JSON.stringify({ name: crasher, version: '1.0.0', type: 'module', exports: './index.js', dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
+      await writeFile(join(plugin, 'cordis.patch.yml'), `- insert:\n    - id: crash-on-start\n      name: ${crasher}\n`)
+      await writeFile(join(plugin, 'index.js'), `export function apply() { setTimeout(() => { throw new Error('fixture timer crash') }, 10); return new Promise(() => {}) }`)
+    }
+    await writeFile(join(profile, 'package.json'), JSON.stringify({ name: 'dsh-profile-desktop', private: true,
+      dependencies: crashTest ? { [crasher]: '1.0.0' } : {},
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...(crashTest ? [crasher] : [])] } } }))
     await writeFile(join(profile, 'cordis.yml'), '[]\n')
-    await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+    await writeFile(join(profile, 'cordis.patch.yml'), COMPUTER_USE_OFF_PATCH)
   }
   const current = new DesktopHostProcess({ node: process.execPath, entry: join(root ?? '', 'out/main/host.js'), runtimeDir: root ?? '', projectDir: profile,
     dshHome: home, profile: safe ? SAFE_MODE_PROFILE : 'desktop', primaryRuntime: join(temporary ?? '', 'unused-runtime'),
-    environment: { DSH_DESKTOP_PATCH_FILE: await writeDesktopProductPatch(home, safe ? 'safe' : 'desktop') }
+    environment: { DSH_DESKTOP_PATCH_FILE: await writeDesktopProductPatch(home, safe ? 'safe' : 'desktop'), DSH_DESKTOP_SKIP_PLUGINS: attemptSkip ?? '[]' }
   })
   host = current
   const attempt = (async () => {
     const ready = await current.start()
+    if (attemptSkip !== undefined) assert.ok(ready.pluginFailures?.some(f => f.packageName === crasher && f.stage === 'skipped'))
     assert.equal(new URL(ready.url).search, '')
     assert.equal((await fetch(ready.url)).status, 401)
     const cookie = await current.readyCookie()
     boot.publish(generation, { url: ready.url, injections: ready.injections ?? [], cookie })
   })()
-  boot.track(attempt)
+  if (attemptSkip === undefined) boot.track(attempt)
   await attempt
+}
+async function recoverColdStart(): Promise<void> {
+  const plugins = createPluginRecoveryController(home, false, 'fixture')
+  recovery = plugins
+  let attempts = 0
+  const controller = new DesktopBackendController(() => ({
+    start: async () => { attempts++; plugins.starting(); await start(false, await plugins.prepare(false)) },
+    stop: async () => { await host?.stop() }
+  }), state => { if (state.phase === 'error') intake.enqueue(state.failure) })
+  const launch = (): Promise<void> => boot.track(controller.start(async () => undefined))
+  const intake = createHostFailureIntake({
+    quitting: () => false,
+    handle: async failure => {
+      assert.equal(attempts, 1)
+      assert.ok(failure instanceof DesktopHostFatalError)
+      assert.match(failure.diagnostic ?? '', /fixture timer crash/u)
+      const report = plugins.identify(failure)
+      assert.equal(plugins.identify(failure), report)
+      assert.ok(await plugins.tryRestart(failure, () => true, async plugin => {
+        assert.equal(plugin, crasher)
+        await launch()
+        return true
+      }))
+      assert.equal(await plugins.tryRestart(failure, () => true, async () => true), false)
+    },
+    degrade: async (_failure, error) => { errors.push(String(error)) }
+  })
+  assert.ok(await continueAfterHostStartup(launch(), { intake, ready: () => controller.state.phase === 'ready' }), errors.join('\n'))
+  assert.equal(attempts, 2)
+  assert.deepEqual(await readPluginSkipRecords(home), [])
+  await mount('crash-recovery', false)
+  assert.deepEqual(await readPluginSkipRecords(home), [{ packageName: crasher, pluginVersion: '1.0.0', dshVersion: 'fixture', reason: 'crash' }])
+  recovery = undefined
 }
 async function run(): Promise<void> {
   await app.whenReady()
@@ -135,6 +216,10 @@ async function run(): Promise<void> {
   assert.equal((await fetch(current.url, { headers: { cookie: old.cookie } })).status, 401)
   console.log('PASS credential-rotation')
   await mount('restart', false)
+  window?.destroy()
+  boot.suspend()
+  await host?.stop()
+  await recoverColdStart()
   window?.destroy()
   boot.suspend()
   await host?.stop()

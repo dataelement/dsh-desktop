@@ -70,6 +70,9 @@ export interface PluginRecoveryViewModel {
   roundAction?: string
   rollbackLabel?: string
   rollbackUnavailableReason?: string
+  /** Native shell navigation only. Legacy pages use their existing Agent bridge. */
+  primaryAction?: 'auto-process' | 'skip-third-party' | 'safe-mode' | 'quit'
+  showSafeMode?: boolean
 }
 
 interface FailureDescription {

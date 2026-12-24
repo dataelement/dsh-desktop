@@ -119,5 +119,7 @@ test('managed inventory classification survives the public Remote codec', async 
   const end = bundle.indexOf('let ', start + 4)
   const schema = vm.runInNewContext(bundle.slice(start, end) + '; _deepseek_ai_dsh_plugin_manager_pluginManager_listBundles_result$schema()', { zod: { z } })
   expect(schema.parse(values).find(row => row.managedSource)).toBeDefined()
+  expect(schema.parse([{ ...row, compatibilityWarning: 'old peers' }])[0].compatibilityWarning).toBe('old peers')
+  expect(schema.safeParse([{ ...row, compatibilityWarning: true }]).success).toBe(false)
   expect(schema.safeParse([{ ...row, managedSource: 'forged' }]).success).toBe(false)
 })
