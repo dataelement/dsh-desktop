@@ -9,7 +9,6 @@
     "sampleFile": "example.docx",
     "revision": "20261012.1",
     "category": "会议纪要",
-    "businessSkill": "meeting-recap",
     "source": "curated/meeting-minutes",
     "previewPages": null
   },
@@ -23,8 +22,7 @@
     "category": "调研分析",
     "source": "legacy/coffee-market",
     "previewPages": null,
-    "titleEn": "Coffee market research",
-    "businessSkill": "research-writer"
+    "titleEn": "Coffee market research"
   },
   {
     "id": "equity-research",
@@ -37,8 +35,7 @@
     "source": "legacy/equity-research",
     "sampleFile": "example.docx",
     "previewPages": null,
-    "titleEn": "Company research report",
-    "businessSkill": "research-writer"
+    "titleEn": "Company research report"
   },
   {
     "id": "government-notice",
@@ -165,8 +162,7 @@
         "aspectRatio": 1.3708272859216255
       }
     ],
-    "titleEn": "Annual business and customers",
-    "businessSkill": "saas-metrics-coach"
+    "titleEn": "Annual business and customers"
   },
   {
     "id": "port-cargo",
@@ -206,7 +202,6 @@
     ],
     "titleEn": "Port cargo and operations",
     "businessSkills": [
-      "dataset-health-audit",
       "data-viz-gen"
     ]
   },
@@ -243,7 +238,6 @@
     ],
     "titleEn": "Bioassay and batch quality",
     "businessSkills": [
-      "dataset-health-audit",
       "data-viz-gen"
     ]
   }

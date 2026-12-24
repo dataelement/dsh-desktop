@@ -211,7 +211,8 @@ it('publishes seven curated native cases with complete preview hashes', async ()
   expect([...new Set(items.filter(item => item.mode === 'word').map(item => item.category))]).toEqual(['公文写作', '会议纪要', '调研分析'])
   expect(items.filter(item => item.mode === 'excel').map(item => item.id)).toEqual(['annual-business', 'port-cargo', 'bio-assay'])
   for (const id of ['work-summary', 'work-daily', 'project-proposal', 'budget-expenses', 'project-tracker', 'sales-report']) await expect(library.prepare(id)).rejects.toThrow()
-  expect(library.entry('meeting-minutes')).toMatchObject({ pages: 3, businessSkill: 'meeting-recap' })
+  expect(library.entry('meeting-minutes')).toMatchObject({ pages: 3 })
+  expect(library.entry('meeting-minutes').businessSkill).toBeUndefined()
   for (const item of items) {
     const entry = library.entry(item.id)
     for (const file of Object.keys(entry.files)) expect(digest(await library.asset(item.id, file))).toBe(entry.files[file])
@@ -268,10 +269,11 @@ it('keeps business providers separate from the official Office provider', async 
   let provider
   registerBusinessSkills({ skills: { registerProvider(factory) { provider = factory() } } })
   expect(provider.name).toBe('dsh-desktop-office-business')
-  expect((await provider.list()).map(item => item.name)).toEqual(['gov-doc-writing', 'meeting-recap', 'work-report-writer', 'research-writer', 'saas-metrics-coach', 'dataset-health-audit', 'data-viz-gen'])
-  const skill = await provider.get({ name: 'meeting-recap' })
+  expect((await provider.list()).map(item => item.name)).toEqual(['gov-doc-writing', 'data-viz-gen'])
+  const skill = await provider.get({ name: 'gov-doc-writing' })
   expect(skill.content).toContain('office')
   expect(skill.content).toContain('当前用户材料提供事实')
+  expect(await provider.get({ name: 'meeting-recap' })).toBeUndefined()
 })
 
 it('expires the prior meeting case revision and lets the session choose the reviewed version', async () => {
@@ -342,13 +344,12 @@ it('binds the reviewed meeting to built-in business and Office skills and copies
   } } }, library, f.modes)
   const result = await hook({ agent: { id, session: { header: { cwd: f.root }, surface: { nodes: new Set() } } },
     signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
-  expect(loaded).toEqual(['office', 'meeting-recap'])
+  expect(loaded).toEqual(['office'])
   expect(result.messages[0].content[0].text).toContain('office_template(template_id="meeting-minutes")')
   const prepared = await library.prepare(item.id, { id: item.id, mode: item.mode, revision: item.revision })
   const directory = `office-templates/meeting-minutes-${randomUUID()}`
   await materialize(f.root, { directory, files: prepared.files })
   expect(await readFile(join(f.root, directory, 'example.docx'))).toEqual(await readFile(resolve('packages/dsh-desktop-office/sources/curated/meeting-minutes/example.docx')))
-  expect(prepared.guide).toContain('meeting-recap')
 })
 
 it('requires the session write policy before starting the sandbox worker', async () => {
