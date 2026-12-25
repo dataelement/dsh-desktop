@@ -63,7 +63,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation'
 import { SidebarBrowserGuests } from '../sidebar-browser'
 import { SIDEBAR_BROWSER_IPC } from '../../shared/sidebar-browser'
 import { officeLaunchPaths, resolvePrimaryRuntime } from './office-launch'
-import { isSplashPageUrl } from './splash-page'
+import { isSplashPageUrl, openAfterSplash } from './splash-page'
 import { HarnessRestartSessions, resumeHarnessRestart, runHarnessRestart, type HarnessRestartSteps } from './harness-restart'
 import { isWebImportPageUrl, offerWebHomeImport, readWebImportAction, type WebImportChoice } from './web-import-offer'
 import { resolveDesktopPaths } from './paths'
@@ -1361,7 +1361,8 @@ async function main(): Promise<void> {
         if (!harnessRestarts.isCurrent(id)) return false
         const url = harnessRestarts.resumeUrl(id)
         if (url === undefined) return false
-        return loadDesktopPage(window, url)
+        return openAfterSplash(window, splashPage, () => loadDesktopPage(window, url),
+          () => quitting || stability.blocksNavigation() || !harnessRestarts.isCurrent(id))
       },
       recoverDocument: () => {
         if (!quitting && !stability.blocksNavigation()) stability.processRecovery.start('window')
@@ -1621,7 +1622,8 @@ async function main(): Promise<void> {
   if (mobileBridge !== undefined) {
     void mobileBridge.start().catch((error: unknown) => { console.error(error) })
   }
-  const opened = await loadDesktopPage(window, `${SCHEME}://app/`)
+  const opened = await openAfterSplash(window, splashPage, () => loadDesktopPage(window, `${SCHEME}://app/`),
+    () => quitting || stability.blocksNavigation())
   if (!opened) {
     if (!quitting && !stability.blocksNavigation()) stability.processRecovery.start('window')
     return
