@@ -33,7 +33,7 @@ it('checks app navigation and guest keyboard focus in real Electron with isolate
     cleanExit = result.status === 0 && result.error === undefined && result.signal === null
     expect(result.error, evidence).toBeUndefined()
     expect(result.status, evidence).toBe(0)
-    for (const name of ['electron-44-navigation-api', 'about-navigation', 'guest-focus', 'iframe-recovery', 'origin-scope', 'cleanup-fallback']) {
+    for (const name of ['splash-history', 'electron-44-navigation-api', 'about-navigation', 'guest-focus', 'iframe-recovery', 'origin-scope', 'cleanup-fallback']) {
       expect(result.stdout, evidence).toContain(`PASS ${name}`)
     }
   } finally {
