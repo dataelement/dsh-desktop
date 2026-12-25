@@ -17,6 +17,7 @@ describe('enterprise entry', () => {
     expect(aboutUsesPage('dsh-app://app/index.html', 'dsh-app')).toBe(true)
     expect(aboutUsesPage('file:///tmp/splash.html', 'dsh-app')).toBe(false)
     expect(externalUrlToOpen(ENTERPRISE_URL)).toBe(ENTERPRISE_URL)
+    expect(ENTERPRISE_URL).toBe('https://dshdesktop.com/zh/enterprise/?utm_source=dsh_desktop&utm_medium=app&utm_content=native_menu')
     expect(externalUrlToOpen('javascript:alert(1)')).toBeUndefined()
     expect(externalUrlToOpen('not a url')).toBeUndefined()
   })

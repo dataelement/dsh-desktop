@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
 
     const React = require('react')
-    const { BrandWordmark, MenuItemButton, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    const { BrandWordmark, Menu, MenuItemButton, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
 
     // Small presentation-only primitives shared by PPT and native Office templates.
@@ -207,83 +207,118 @@ window.__ModuleLoader__.load({
     }
 
     const ENTERPRISE_NS = 'dsh-desktop-enterprise-entry'
+    const enterpriseUrl = source => 'https://dshdesktop.com/zh/enterprise/?utm_source=dsh_desktop&utm_medium=app&utm_content=' + source
     function EnterpriseEntry({ t }) {
       return React.createElement('a', {
-        href: 'https://dshdesktop.com/zh/enterprise/', target: '_blank', rel: 'noopener noreferrer',
+        href: enterpriseUrl('settings'), target: '_blank', rel: 'noopener noreferrer',
         'data-dsh-enterprise-entry': true
       }, t('learnMore'), React.createElement('span', { 'aria-hidden': true }, ' ↗'))
     }
 
     const REPAIR_NS = 'dsh-desktop-repair'
-    function DesktopUtilityActions({ t, wide }) {
-      const [busy, setBusy] = React.useState(false)
-      // Internal messages are translated at render time; external diagnostics
-      // remain verbatim instead of becoming a stale translated state string.
+    const launcherPaths = {
+      gear: 'M9.5 3L10 2H14L15 5L17 6L20 5.8L22 9.3L20 11V13L22 15L20 18.4L17 18L15 19L14 22H10L9 19L7 18L4 18.4L2 15L4 13V11L2 9L4 5.8L7 6L9 5Z M15.3 12A3.3 3.3 0 1 1 8.7 12A3.3 3.3 0 1 1 15.3 12Z',
+      phone: 'M9 2.5H15Q17 2.5 17 4.5V19.5Q17 21.5 15 21.5H9Q7 21.5 7 19.5V4.5Q7 2.5 9 2.5ZM10.8 18.5H13.2',
+      repair: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.91 7.91a2.12 2.12 0 0 1-3-3l7.91-7.91a6 6 0 0 1 7.94-7.94z',
+      team: 'M3 21H21M5 21V3H15V21M15 8H20V21M8 7H9M11 7H12M8 11H9M11 11H12M8 15H9M11 15H12M9 21V18H11V21',
+      external: 'M6 18L18 6M7 6H18V17'
+    }
+    function launcherIcon(name, size = 17) {
+      return React.createElement('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true
+      }, React.createElement('path', { d: launcherPaths[name] }))
+    }
+    function DesktopLauncher({ t, menuText, wide, openSettings, settingsOpen }) {
+      const h = React.createElement
+      const bridge = window.dshDesktop
+      const [expanded, setExpanded] = React.useState(false)
+      const [busy, setBusy] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [connected, setConnected] = React.useState(false)
-      const mounted = React.useRef(true)
+      const mounted = React.useRef(false)
       React.useEffect(() => {
         mounted.current = true
-        const bridge = window.dshDesktop
-        const unsubscribe = bridge?.onMobileStatus?.(status => {
-          if (mounted.current) setConnected(status.connected === true)
+        // A delayed snapshot must not roll back a newer status notification.
+        let pending = true
+        const unsubscribe = bridge.onMobileStatus?.(status => {
+          if (!mounted.current) return
+          pending = false
+          setConnected(status.connected === true)
+          setError(current => current?.key === 'phoneFailed' ? null : current)
         })
-        void bridge?.getMobileStatus?.().then(status => {
-          if (mounted.current) setConnected(status.connected === true)
-        }).catch(() => { if (mounted.current) setError({ key: 'phoneFailed', source: 'phone' }) })
-        return () => { mounted.current = false; unsubscribe?.() }
-      }, [t])
-      const bridge = window.dshDesktop
-      if (!bridge) return null
-      const open = async (operation, source) => {
+        void bridge.getMobileStatus?.().then(status => {
+          if (pending) setConnected(status.connected === true)
+        }).catch(() => {
+          if (pending) setError(current => current ?? { key: 'phoneFailed', source: 'phone' })
+        })
+        return () => {
+          mounted.current = false
+          pending = false
+          unsubscribe?.()
+        }
+      }, [bridge])
+      React.useEffect(() => {
+        if (settingsOpen) setExpanded(false)
+      }, [settingsOpen])
+      const close = () => setExpanded(false)
+      const run = async (source, operation) => {
         if (busy) return
-        setBusy(true); setError(null)
+        close()
+        setBusy(source)
+        setError(null)
         try {
           const result = await operation()
           if (mounted.current && result?.ok === false) {
             setError(typeof result.error === 'string' && result.error !== ''
               ? { diagnostic: result.error, source }
-              : { key: 'failed', source })
+              : { key: source === 'phone' ? 'phoneOpenFailed' : 'failed', source })
           }
         } catch (reason) {
           if (mounted.current) setError({ diagnostic: reason instanceof Error ? reason.message : String(reason), source })
-        } finally { if (mounted.current) setBusy(false) }
+        } finally {
+          if (mounted.current) setBusy(null)
+        }
       }
-      const icon = (kind) => React.createElement('svg', {
-        width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true
-      }, kind === 'phone'
-        ? React.createElement(React.Fragment, null,
-          React.createElement('rect', { x: 7, y: 2.75, width: 10, height: 18.5, rx: 2.25 }),
-          React.createElement('path', { d: 'M10.2 5.5h3.6M10.5 18.35h3' }))
-        : React.createElement('path', { d: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.91 7.91a2.12 2.12 0 0 1-3-3l7.91-7.91a6 6 0 0 1 7.94-7.94z' }))
-      const message = error == null ? undefined : (error.key ? t(error.key) : error.diagnostic)
-      const phoneShown = typeof bridge.openMobilePairing === 'function' && (wide || connected)
-      // A collapsed rail is 36px wide. Keep the sentence off that column and on the
-      // button that failed, when that button is still rendered.
-      const narrowHint = (source, fallback) => {
-        if (wide || error == null || error.source !== source) return fallback
-        if (source === 'phone' && !phoneShown) return fallback
-        return message || fallback
-      }
-      return React.createElement('div', {
-        'data-dsh-desktop-utilities': true, 'data-wide': wide, ...(wide && message ? { 'data-has-error': true } : {})
-      },
-        React.createElement('div', { 'data-dsh-desktop-utility-actions': true },
-          typeof bridge.openRepairAgent === 'function' && React.createElement(Tooltip, {
-            label: narrowHint('repair', t(busy ? 'opening' : 'description')), side: 'top', align: 'end',
-            portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0
-          }, React.createElement('button', {
-            type: 'button', disabled: busy,
-            'aria-label': t(busy ? 'opening' : 'open'), 'aria-description': t('description'), 'data-dsh-repair-entry': true,
-            onClick: () => { void open(() => bridge.openRepairAgent(), 'repair') }
-          }, icon('repair'))),
-          phoneShown && React.createElement('button', {
-            type: 'button', disabled: busy, title: narrowHint('phone', t(connected ? 'phoneManage' : 'phone')),
-            'aria-label': t(connected ? 'phoneManage' : 'phone'), 'data-dsh-mobile-entry': true,
-            onClick: () => { void open(() => bridge.openMobilePairing(), 'phone') }
-          }, icon('phone'), connected && React.createElement('span', { 'data-connected': true, 'aria-hidden': true }))),
-        wide && message && React.createElement('span', { role: 'alert', 'data-dsh-utility-error': true }, message))
+      // Internal errors follow language changes. Keep external diagnostics verbatim.
+      const message = error && (error.key ? t(error.key) : error.diagnostic)
+      const label = menuText('settings')
+      const anchor = h(Tooltip, { label: message || label, side: 'top', portal: true },
+        h('button', {
+          type: 'button', 'data-dsh-settings-trigger': true, 'aria-label': label,
+          'aria-haspopup': 'menu', 'aria-expanded': expanded,
+          'aria-description': message || (connected ? t('phoneManage') : undefined),
+          onClick: () => setExpanded(value => !value),
+          onKeyDown: event => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            setExpanded(true)
+          }
+        }, launcherIcon('gear', 20), connected && h('span', { 'data-connected': true, 'aria-hidden': true })))
+      return h('div', { 'data-dsh-desktop-utilities': true, 'data-wide': wide },
+        h(Menu, {
+          anchor, open: expanded, onClose: close, portal: true, side: 'top', align: 'start',
+          autoFocus: true, listClassName: 'dsh-desktop-launcher-menu'
+        },
+        h(MenuItemButton, { icon: launcherIcon('gear'), onSelect: () => { close(); openSettings() } }, label),
+        typeof bridge.openMobilePairing === 'function' && h(MenuItemButton, {
+          icon: launcherIcon('phone'), disabled: Boolean(busy),
+          onSelect: () => { void run('phone', () => bridge.openMobilePairing()) }
+        }, h('span', { 'data-dsh-mobile-entry': true, title: error?.source === 'phone' ? message : undefined },
+          t(connected ? 'phoneManage' : 'phone'), connected && h('small', null, menuText('connected')))),
+        typeof bridge.openRepairAgent === 'function' && h(MenuItemButton, {
+          icon: launcherIcon('repair'), disabled: Boolean(busy),
+          onSelect: () => { void run('repair', () => bridge.openRepairAgent()) }
+        }, h('span', { 'data-dsh-repair-entry': true, title: error?.source === 'repair' ? message : t('description') },
+          t(busy === 'repair' ? 'opening' : 'open'))),
+        h(MenuItemButton, {
+          icon: launcherIcon('team'), separatorBefore: true,
+          onSelect: () => {
+            close()
+            window.open(enterpriseUrl('menu'), '_blank', 'noopener,noreferrer')
+          }
+        }, h('span', { 'data-dsh-team-entry': true }, menuText('learnMore'), launcherIcon('external', 14)))),
+        wide && message && !expanded && h('span', { role: 'alert', 'data-dsh-utility-error': true }, message))
     }
 
     // The session-scope slot supplies Harness's public editor actions. Capture the
@@ -309,20 +344,25 @@ window.__ModuleLoader__.load({
       }, [session.sessionId, inputActions])
       return null
     }
-    function applyRepair(ctx) {
+    function applyRepair(ctx, menuText) {
       ctx.effect(() => ctx.locale.register(REPAIR_NS, {
-        zh: { open: '进入维修模式', description: '维修 Agent：协助排查和修复问题。点击进入修复模式，描述问题后发送。', opening: '正在打开维修…', failed: '无法打开维修会话，请重试', phone: '连接手机', phoneManage: '管理手机连接', phoneFailed: '无法读取手机连接状态' },
-        en: { open: 'Enter repair mode', description: 'Repair Agent helps diagnose and resolve problems. Click to enter repair mode, describe the issue, and send when ready.', opening: 'Opening repair…', failed: 'Could not open repair. Please retry.', phone: 'Connect phone', phoneManage: 'Manage phone connection', phoneFailed: 'Could not read phone connection status.' },
-        ja: {"open": "修復モードに入る", "description": "修復 Agent が問題の診断と解決を支援します。修復モードに入り、問題を説明して送信してください。", "opening": "修復を開いています…", "failed": "修復を開けません。もう一度お試しください。", "phone": "スマートフォンを接続", "phoneManage": "スマートフォン接続を管理", "phoneFailed": "接続状態を取得できません。"},
-        es: {"open": "Entrar en modo de reparación", "description": "El agente de reparación ayuda a diagnosticar y resolver problemas. Entre, describa el problema y envíelo cuando esté listo.", "opening": "Abriendo reparación…", "failed": "No se pudo abrir la reparación. Inténtelo de nuevo.", "phone": "Conectar teléfono", "phoneManage": "Administrar conexión del teléfono", "phoneFailed": "No se pudo consultar el estado de conexión."},
-        fr: {"open": "Passer en mode réparation", "description": "L’agent de réparation aide à diagnostiquer et résoudre les problèmes. Entrez, décrivez le problème et envoyez-le.", "opening": "Ouverture de la réparation…", "failed": "Impossible d’ouvrir la réparation. Réessayez.", "phone": "Connecter un téléphone", "phoneManage": "Gérer la connexion du téléphone", "phoneFailed": "Impossible de lire l’état de connexion."},
-        de: {"open": "Reparaturmodus öffnen", "description": "Der Reparatur-Agent hilft bei Diagnose und Fehlerbehebung. Öffnen Sie den Modus, beschreiben Sie das Problem und senden Sie es ab.", "opening": "Reparatur wird geöffnet…", "failed": "Reparatur konnte nicht geöffnet werden. Bitte erneut versuchen.", "phone": "Telefon verbinden", "phoneManage": "Telefonverbindung verwalten", "phoneFailed": "Verbindungsstatus konnte nicht gelesen werden."},
-        ru: {"open": "Открыть режим восстановления", "description": "Агент восстановления помогает выявлять и устранять проблемы. Откройте режим, опишите проблему и отправьте сообщение.", "opening": "Открытие восстановления…", "failed": "Не удалось открыть восстановление. Повторите попытку.", "phone": "Подключить телефон", "phoneManage": "Управлять подключением телефона", "phoneFailed": "Не удалось получить состояние подключения."},
-        pt: {"open": "Entrar no modo de reparo", "description": "O agente de reparo ajuda a diagnosticar e resolver problemas. Entre no modo, descreva o problema e envie quando estiver pronto.", "opening": "Abrindo reparo…", "failed": "Não foi possível abrir o reparo. Tente novamente.", "phone": "Conectar telefone", "phoneManage": "Gerenciar conexão do telefone", "phoneFailed": "Não foi possível consultar o estado da conexão."}
+        zh: { open: '维修模式', description: '维修 Agent：协助排查和修复问题。点击进入修复模式，描述问题后发送。', opening: '正在打开维修…', failed: '无法打开维修会话，请重试', phone: '连接手机', phoneManage: '管理手机连接', phoneFailed: '无法读取手机连接状态', phoneOpenFailed: '无法打开手机连接，请重试' },
+        en: { open: 'Repair mode', description: 'Repair Agent helps diagnose and resolve problems. Click to enter repair mode, describe the issue, and send when ready.', opening: 'Opening repair…', failed: 'Could not open repair. Please retry.', phone: 'Connect phone', phoneManage: 'Manage phone connection', phoneFailed: 'Could not read phone connection status.', phoneOpenFailed: 'Could not open phone pairing. Please retry.' },
+        ja: {"open": "修復モードに入る", "description": "修復 Agent が問題の診断と解決を支援します。修復モードに入り、問題を説明して送信してください。", "opening": "修復を開いています…", "failed": "修復を開けません。もう一度お試しください。", "phone": "スマートフォンを接続", "phoneManage": "スマートフォン接続を管理", "phoneFailed": "接続状態を取得できません。", phoneOpenFailed: 'スマートフォン接続を開けません。もう一度お試しください。' },
+        es: {"open": "Entrar en modo de reparación", "description": "El agente de reparación ayuda a diagnosticar y resolver problemas. Entre, describa el problema y envíelo cuando esté listo.", "opening": "Abriendo reparación…", "failed": "No se pudo abrir la reparación. Inténtelo de nuevo.", "phone": "Conectar teléfono", "phoneManage": "Administrar conexión del teléfono", "phoneFailed": "No se pudo consultar el estado de conexión.", phoneOpenFailed: 'No se pudo abrir la conexión con el teléfono. Vuelve a intentarlo.' },
+        fr: {"open": "Passer en mode réparation", "description": "L’agent de réparation aide à diagnostiquer et résoudre les problèmes. Entrez, décrivez le problème et envoyez-le.", "opening": "Ouverture de la réparation…", "failed": "Impossible d’ouvrir la réparation. Réessayez.", "phone": "Connecter un téléphone", "phoneManage": "Gérer la connexion du téléphone", "phoneFailed": "Impossible de lire l’état de connexion.", phoneOpenFailed: 'Impossible d’ouvrir la connexion au téléphone. Réessayez.' },
+        de: {"open": "Reparaturmodus öffnen", "description": "Der Reparatur-Agent hilft bei Diagnose und Fehlerbehebung. Öffnen Sie den Modus, beschreiben Sie das Problem und senden Sie es ab.", "opening": "Reparatur wird geöffnet…", "failed": "Reparatur konnte nicht geöffnet werden. Bitte erneut versuchen.", "phone": "Telefon verbinden", "phoneManage": "Telefonverbindung verwalten", "phoneFailed": "Verbindungsstatus konnte nicht gelesen werden.", phoneOpenFailed: 'Die Telefonverbindung konnte nicht geöffnet werden. Bitte erneut versuchen.' },
+        ru: {"open": "Открыть режим восстановления", "description": "Агент восстановления помогает выявлять и устранять проблемы. Откройте режим, опишите проблему и отправьте сообщение.", "opening": "Открытие восстановления…", "failed": "Не удалось открыть восстановление. Повторите попытку.", "phone": "Подключить телефон", "phoneManage": "Управлять подключением телефона", "phoneFailed": "Не удалось получить состояние подключения.", phoneOpenFailed: 'Не удалось открыть подключение телефона. Повторите попытку.' },
+        pt: {"open": "Entrar no modo de reparo", "description": "O agente de reparo ajuda a diagnosticar e resolver problemas. Entre no modo, descreva o problema e envie quando estiver pronto.", "opening": "Abrindo reparo…", "failed": "Não foi possível abrir o reparo. Tente novamente.", "phone": "Conectar telefone", "phoneManage": "Gerenciar conexão do telefone", "phoneFailed": "Não foi possível consultar o estado da conexão.", phoneOpenFailed: 'Não foi possível abrir a conexão com o celular. Tente novamente.' }
       }))
       const bridge = window.dshDesktop
       if (typeof bridge?.getRepairDraft === 'function') ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'desktop-repair-draft' }, RepairDraft))
-      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('settings.launcher.action', () => ctx.slots.register({ name: 'settings.launcher.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
+      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') {
+        ctx.slots.inject('settings.launcher', () => ctx.slots.register({
+          name: 'settings.launcher', locale: REPAIR_NS,
+          inject: () => ({ t: ctx.locale.bind(REPAIR_NS), menuText })
+        }, DesktopLauncher))
+      }
     }
 
     // Ordinary http(s) clicks inside a conversation follow Settings → General → link opening.
@@ -626,17 +666,21 @@ window.__ModuleLoader__.load({
         '--dsw-alias-bg-layer-2': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'color-mix(in srgb, var(--dsw-static-neutral-bluish-850), white 2%)' }
       }))
       installConfiguredLinkClicks(ctx)
-      applyRepair(ctx)
       installPluginFailureNotice(ctx)
       ctx.effect(() => ctx.locale.register(ACTIONS_NS, actionMessages))
       const actionText = ctx.locale.bind(ACTIONS_NS)
       ctx.effect(() => ctx.locale.register(ENTERPRISE_NS, {
-        zh: { learnMore: '了解企业版' }, en: { learnMore: 'Explore Enterprise' },
-        ja: { learnMore: 'エンタープライズ版について' }, es: { learnMore: 'Conocer la edición empresarial' },
-        fr: { learnMore: 'Découvrir la version entreprise' }, de: { learnMore: 'Enterprise-Version entdecken' },
-        ru: { learnMore: 'Корпоративная версия' }, pt: { learnMore: 'Conhecer a versão empresarial' }
+        zh: { settings: '设置', connected: '已连接', learnMore: '团队部署与支持' },
+        en: { settings: 'Settings', connected: 'Connected', learnMore: 'Team deployment and support' },
+        ja: { settings: '設定', connected: '接続済み', learnMore: 'チーム向け導入とサポート' },
+        es: { settings: 'Configuración', connected: 'Conectado', learnMore: 'Implementación y soporte para equipos' },
+        fr: { settings: 'Paramètres', connected: 'Connecté', learnMore: 'Déploiement et assistance aux équipes' },
+        de: { settings: 'Einstellungen', connected: 'Verbunden', learnMore: 'Bereitstellung und Support für Teams' },
+        ru: { settings: 'Настройки', connected: 'Подключено', learnMore: 'Внедрение и поддержка для команд' },
+        pt: { settings: 'Configurações', connected: 'Conectado', learnMore: 'Implantação e suporte para equipes' }
       }))
       const enterpriseText = ctx.locale.bind(ENTERPRISE_NS)
+      applyRepair(ctx, enterpriseText)
       ctx.slots.inject('settings.sidebar.footer', () => ctx.slots.register({
         name: 'settings.sidebar.footer', id: 'desktop-enterprise-entry', locale: ENTERPRISE_NS,
         inject: () => ({ t: enterpriseText })
@@ -682,33 +726,39 @@ window.__ModuleLoader__.load({
           [data-dsh-enterprise-entry]:hover { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-interactive-bg-hover); }
           [data-dsh-enterprise-entry]:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px; }
           :root { --dsh-page-title-top-spacing:56px; }
-          /* Utilities own their button layout; leave other contributions unconstrained. */
+          /* Leave the shell's connection, update and third-party action slots intact. */
           [data-dsh-desktop-utilities] {
-            display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:4px;
-            flex:none; min-width:0; max-width:100%;
+            display:flex; align-items:center; flex:1 1 auto; min-width:0; min-height:40px;
+            position:relative; -webkit-app-region:no-drag;
           }
-          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; align-items:center; padding-inline:0; }
-          [data-dsh-desktop-utilities] button {
-            box-sizing:border-box; appearance:none; -webkit-appearance:none;
-            display:inline-flex; align-items:center; justify-content:center; flex:none;
-            width:32px; height:32px; padding:0; border:0; border-radius:8px;
-            background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; cursor:pointer;
+          [data-dsh-desktop-utilities][data-wide="false"] { flex:none; justify-content:center; }
+          [data-dsh-settings-trigger] {
+            display:inline-flex; align-items:center; justify-content:center; position:relative;
+            width:36px; height:36px; padding:0; border:0; border-radius:8px; cursor:pointer;
+            background:transparent; color:var(--dsw-alias-label-secondary);
           }
-          [data-dsh-desktop-utilities] button:hover:not(:disabled) {
-            background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary);
+          [data-dsh-settings-trigger]:hover, [data-dsh-settings-trigger][aria-expanded=true] {
+            background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary);
           }
-          [data-dsh-desktop-utilities] button:focus-visible {
-            outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px;
+          [data-dsh-settings-trigger]:focus-visible {
+            outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-2px;
           }
-          [data-dsh-desktop-utilities] button:disabled { opacity:.5; cursor:wait; }
-          [data-dsh-desktop-utility-actions] { display:flex; align-items:center; gap:4px; flex:none; }
-          [data-dsh-desktop-utilities][data-wide="false"] [data-dsh-desktop-utility-actions] { flex-direction:column; }
-          [data-dsh-desktop-utilities][data-wide="true"][data-has-error] {
-            flex-direction:column; align-items:flex-end;
+          [data-dsh-settings-trigger] [data-connected] {
+            width:7px; height:7px; border-radius:50%; position:absolute; top:5px; right:5px;
+            background:var(--dsw-alias-state-success-primary);
+          }
+          .dsh-desktop-launcher-menu { min-width:min(224px, calc(100vw - 24px)); }
+          .dsh-desktop-launcher-menu [data-dsh-team-entry], .dsh-desktop-launcher-menu [data-dsh-mobile-entry] {
+            display:flex; align-items:center; gap:12px;
+          }
+          .dsh-desktop-launcher-menu [data-dsh-team-entry] { font-size:13px; color:var(--dsw-alias-label-secondary); }
+          .dsh-desktop-launcher-menu [data-dsh-team-entry] svg, .dsh-desktop-launcher-menu [data-dsh-mobile-entry] small {
+            margin-left:auto; flex:none; color:var(--dsw-alias-label-secondary);
           }
           [data-dsh-utility-error] {
-            min-width:0; max-width:11rem; overflow-wrap:anywhere; font-size:12px; line-height:1.4;
-            color:var(--dsw-alias-label-primary);
+            position:absolute; bottom:100%; left:0; width:max-content; max-width:11rem;
+            overflow-wrap:anywhere; white-space:normal; font-size:12px; line-height:1.4; padding:6px 8px;
+            border-radius:8px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary);
           }
           /* Top-level page titles align with the sidebar brand row. Keep
              conversation chrome and detail/dialog headers in their own layout. */

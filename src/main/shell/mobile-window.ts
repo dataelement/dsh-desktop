@@ -1,8 +1,9 @@
-import { BrowserWindow, dialog, nativeTheme } from 'electron'
+import { BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import type { DesktopLocale } from '../../shared/desktop-locale'
 import { desktopDailyText } from '../../shared/desktop-daily-messages'
 import { updateText } from '../../shared/desktop-update-messages'
 import { LanMobileBridge } from '../mobile/lan-mobile-bridge'
+import { MOBILE_ENTERPRISE_URL } from '../mobile/lan-mobile-pages'
 import { secureWindow } from '../security'
 import { shouldOpenInternetTunnel } from './mobile-pairing'
 
@@ -61,14 +62,19 @@ async function openMobilePairing(options: MobilePairingOptions): Promise<Browser
   const desktopUrl = options.bridge.createDesktopUrl()
   if (desktopUrl === undefined) return undefined
   const window = new BrowserWindow({
-    width: 500,
-    height: 640,
+    width: 660,
+    height: process.platform === 'darwin' ? 424 : 460,
     minWidth: 380,
-    minHeight: 540,
+    minHeight: 380,
+    fullscreenable: false,
+    ...(process.platform === 'darwin' ? {
+      titleBarStyle: 'hiddenInset' as const,
+      trafficLightPosition: { x: 17, y: 16 }
+    } : {}),
     title: pairingTitle(options.locale),
     ...(options.iconPath === undefined ? {} : { icon: options.iconPath }),
     ...(parent === undefined ? {} : { parent }),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141416' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d1d20' : '#fafafc',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -77,6 +83,15 @@ async function openMobilePairing(options: MobilePairingOptions): Promise<Browser
     }
   })
   secureWindow(window)
+  // A pairing URL can contain credentials. Only open the fixed public link externally.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === MOBILE_ENTERPRISE_URL) {
+      void shell.openExternal(MOBILE_ENTERPRISE_URL).catch((error: unknown) => {
+        console.error('[mobile-pairing] Failed to open enterprise page:', error)
+      })
+    }
+    return { action: 'deny' }
+  })
   window.show()
   window.focus()
   // Start without awaiting before requesting HTML, so the first page already

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MOBILE_ENTERPRISE_URL } from '../../src/main/mobile/lan-mobile-pages'
 import { presentMobilePairing } from '../../src/main/shell/mobile-window'
 
 const native = vi.hoisted(() => {
@@ -10,12 +11,14 @@ const native = vi.hoisted(() => {
     destroy: ReturnType<typeof vi.fn<() => void>>
     isDestroyed: () => boolean
   }> = []
-  return { windows, events: [] as string[], load: async () => {}, notice: vi.fn(async () => ({ response: 0 })) }
+  const setWindowOpenHandler = vi.fn<(handler: (details: { url: string }) => { action: string }) => void>()
+  return { windows, setWindowOpenHandler, openExternal: vi.fn(async () => {}), events: [] as string[], load: async () => {}, notice: vi.fn(async () => ({ response: 0 })) }
 })
 vi.mock('electron', () => ({
   BrowserWindow: vi.fn(function () {
     const window = {
       destroyed: false,
+      webContents: { setWindowOpenHandler: native.setWindowOpenHandler },
       loadURL: vi.fn(async () => { native.events.push('load'); await native.load() }),
       show: vi.fn(() => { native.events.push('show') }),
       focus: vi.fn(),
@@ -25,6 +28,7 @@ vi.mock('electron', () => ({
     native.windows.push(window)
     return window
   }),
+  shell: { openExternal: native.openExternal },
   dialog: { showMessageBox: native.notice }, nativeTheme: { shouldUseDarkColors: false }
 }))
 vi.mock('../../src/main/security', () => ({ secureWindow: vi.fn() }))
@@ -62,9 +66,21 @@ describe('formal shell mobile window', () => {
     expect(native.events).toEqual(['show', 'tunnel', 'load'])
     expect(value.toggleTunnel).toHaveBeenCalledWith(true)
     const { BrowserWindow } = await import('electron')
-    expect(BrowserWindow).toHaveBeenCalledWith(expect.objectContaining({ width: 500, height: 640, minWidth: 380, minHeight: 540,
+    expect(BrowserWindow).toHaveBeenCalledWith(expect.objectContaining({ width: 660,
+      height: process.platform === 'darwin' ? 424 : 460, minWidth: 380, minHeight: 380,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } }))
     tunnel.resolve()
+  })
+
+  it('opens only the public enterprise destination and never passes pairing data to the system browser', async () => {
+    await presentMobilePairing(options(bridge()))
+    const open = native.setWindowOpenHandler.mock.calls[0]![0]
+    for (const url of ['http://127.0.0.1/desktop?k=secret', MOBILE_ENTERPRISE_URL + '?token=secret', 'https://example.com/']) {
+      expect(open({ url })).toEqual({ action: 'deny' })
+    }
+    expect(native.openExternal).not.toHaveBeenCalled()
+    expect(open({ url: MOBILE_ENTERPRISE_URL })).toEqual({ action: 'deny' })
+    expect(native.openExternal).toHaveBeenCalledExactlyOnceWith(MOBILE_ENTERPRISE_URL)
   })
 
   it('reuses an existing window without rotating its bootstrap URL or connection mode', async () => {
