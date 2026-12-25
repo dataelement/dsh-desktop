@@ -73,7 +73,7 @@ flowchart TD
   MOBILE --> WEB
 ```
 
-现行启动顺序见 [architecture.md](architecture.md) 和 [parallel-page-boot.md](parallel-page-boot.md)：固定应用身份和 `userData`，取得单实例锁，先显示启动页，把 `profiles/web` 复制到 `profiles/desktop`，再由 `src/host/index.ts` 在随机回环端口启动 Host。应用页是 `dsh-app://app/`。Main 认证后通过窄 IPC 注入启动数据。Cookie 不出现在页面 URL 里。
+现行启动顺序见 [architecture.md](../architecture.md) 和 [parallel-page-boot.md](../parallel-page-boot.md)：固定应用身份和 `userData`，取得单实例锁，先显示启动页，把 `profiles/web` 复制到 `profiles/desktop`，再由 `src/host/index.ts` 在随机回环端口启动 Host。应用页是 `dsh-app://app/`。Main 认证后通过窄 IPC 注入启动数据。Cookie 不出现在页面 URL 里。
 
 持久化根是 Electron `userData` 下的 `harness/`。正式 profile 名叫 `desktop`。`profiles/web` 留下给旧版本读取。第三方插件可以安装成不可变 generation，也可以留在 pnpm 共享树里。Safe Mode 使用同一 `DSH_HOME` 下的 `desktop-safe-mode`，只放官方核心 bundle，不删除正常 profile。
 
@@ -489,7 +489,7 @@ Electron userData/                       正式版 dsh-desktop，开发版 dsh-d
 
 ### 6.1 现状
 
-规范目前分三层：根目录 `AGENTS.md` 放通用规则；`src/main`、`src/preload`、`packages`、`patches`、`build` 各有目录级 `AGENTS.md`；`docs/` 里的 [代码规范设计说明](code-standards.md)、[Patch 与 Plugin 规范](patch-plugin-contract.md)、[源码与构建产物规范](source-build-contract.md) 解释取舍。规则单处维护、放在最深的适用目录，这个原则继续沿用。
+规范目前分三层：根目录 `AGENTS.md` 放通用规则；`src/main`、`src/preload`、`packages`、`patches`、`build` 各有目录级 `AGENTS.md`；`docs/` 里的 [代码规范设计说明](../code-standards.md)、[Patch 与 Plugin 规范](../patch-plugin-contract.md)、[源码与构建产物规范](../source-build-contract.md) 解释取舍。规则单处维护、放在最深的适用目录，这个原则继续沿用。
 
 和迁移有关的缺口：
 
@@ -530,8 +530,8 @@ Electron userData/                       正式版 dsh-desktop，开发版 dsh-d
 
 ### 阶段 0：基准和最小移植
 
-- 官方基线定为 tag `dsh-v0.2.2-rc.1`（`66491b05`，2026-11-04）。两层 `package.json` 版本都是 `0.2.2-rc.1`，等于要发布的 `@deepseek-ai/dsh` 版本。本项目从 `main`（`8504fd59`，`v0.13.2`）切出升级分支，把直接依赖从 `0.2.2-alpha.2` 升到 `0.2.2-rc.1`。37 个补丁已重放。typecheck、构建、完整测试和临时目录里的普通 profile、Safe Mode 启动已在 macOS 通过，见 [Harness 0.2.2-rc.1 升级记录](history/harness-0.2.2-rc.1-upgrade.md)。Windows 还没验。最小壳已在 macOS 上移植，并打出未安装的目录包。
-- 仓库外的官方 Desktop 已在 macOS arm64 上按官方方式构建并启动，观察记在 [upstream-reference/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db.md](upstream-reference/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db.md)。官方源码没有进入本仓库。Windows 上的同一对照还没做。
+- 官方基线定为 tag `dsh-v0.2.2-rc.1`（`66491b05`，2026-11-04）。两层 `package.json` 版本都是 `0.2.2-rc.1`，等于要发布的 `@deepseek-ai/dsh` 版本。本项目从 `main`（`8504fd59`，`v0.13.2`）切出升级分支，把直接依赖从 `0.2.2-alpha.2` 升到 `0.2.2-rc.1`。37 个补丁已重放。typecheck、构建、完整测试和临时目录里的普通 profile、Safe Mode 启动已在 macOS 通过，见 [Harness 0.2.2-rc.1 升级记录](../history/harness-0.2.2-rc.1-upgrade.md)。Windows 还没验。最小壳已在 macOS 上移植，并打出未安装的目录包。
+- 仓库外的官方 Desktop 已在 macOS arm64 上按官方方式构建并启动，观察记在 [upstream-reference/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db.md](../upstream-reference/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db.md)。官方源码没有进入本仓库。Windows 上的同一对照还没做。
 - 来源基线在仓库根的 `upstream-baseline.json`，只含元数据。`scripts/upstream-diff.mjs` 把两个提交的 `apps/desktop/src` 与 `apps/desktop-host/src` 拉到被忽略的 `.upstream-cache/`，按模块列出改动；未登记的新文件让脚本失败。`scripts/check-upstream-baseline.mjs` 核对 `dshVersion` 与锁文件里的 `@deepseek-ai/dsh`，并确认已登记路径存在。测试在 `test/upstream/baseline.test.ts`。
 - 上游 MIT 声明在 `THIRD_PARTY_NOTICES.md`。`package.json` 的 `extraResources` 会把它放进安装包，开发包配置继承同一份列表。macOS arm64 目录包的 `Contents/Resources/THIRD_PARTY_NOTICES.md` 已核对存在。
 - 正式包构建入口已切到 `electron.vite.config.ts`。`npm run build` 把新壳打进 `out/main/index.js`，应用身份沿用 `io.dsh.desktop` / `DSH Desktop`，用户数据目录固定为 `dsh-desktop`。`electron.vite.shell.config.ts` 和 `electron-builder.shell.cjs` 仍保留独立测试身份 `io.dsh.desktop.shell`。electron-vite 仍提示 `renderer config is missing`。
@@ -571,7 +571,7 @@ Electron userData/                       正式版 dsh-desktop，开发版 dsh-d
 
 ### 阶段 3：恢复和产品功能
 
-功能对照、使用路径和测试命令见 [相对官方 Desktop 的增量与改动](phase3-product-delta.zh.md)。这份说明同时包括阶段 1 的数据目录、阶段 2 的加载，以及仍留在旧壳的行为。
+功能对照、使用路径和测试命令见 [相对官方 Desktop 的增量与改动](../history/phase3-product-delta.zh.md)。这份说明同时包括阶段 1 的数据目录、阶段 2 的加载，以及仍留在旧壳的行为。
 
 - 已建 `src/main/recovery/fatal-entry.ts`。新壳把致命失败写到调用方传入的 `DSH_HOME/fatal-report.json`，抹掉 `token` 查询参数，再显示一条短提示。不移植官方 `DesktopFatalRecovery`。进程退出前会等这份报告写完。
 - 两个 `startup-config-recovery.ts` 仍分开：纯判断在 `recovery/`，原生对话框在 `src/main/startup-config-recovery.ts`。正式壳在 Host 失败时调用它。合成进一个带 Electron 的文件会让不碰窗口的测试带上 Electron，所以这次不合。

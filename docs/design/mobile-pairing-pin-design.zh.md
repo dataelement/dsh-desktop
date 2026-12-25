@@ -2,7 +2,7 @@
 
 > 状态：已实现（2026-09-14）。
 > 范围：把桌面「允许 / 拒绝」改成按连接模式授权；Cloudflare 保活；免费 Pinggy 过期体验做诚实。配对中转见文末附录，**不在本次实现**。
-> 相关代码：[`src/main/mobile/lan-mobile-bridge.ts`](../src/main/mobile/lan-mobile-bridge.ts)、[`src/main/mobile/lan-mobile-pages.ts`](../src/main/mobile/lan-mobile-pages.ts)、[`src/main/shell/app.ts`](../src/main/shell/app.ts)。
+> 相关代码：[`src/main/mobile/lan-mobile-bridge.ts`](../../src/main/mobile/lan-mobile-bridge.ts)、[`src/main/mobile/lan-mobile-pages.ts`](../../src/main/mobile/lan-mobile-pages.ts)、[`src/main/shell/app.ts`](../../src/main/shell/app.ts)。
 
 ## 1. 结论摘要
 
@@ -190,12 +190,12 @@ pairingPinStore?: {
 
 ## 11. 测试与文档同步（实现时）
 
-- [`test/lan-mobile-bridge.test.ts`](../test/lan-mobile-bridge.test.ts) `pairBridge()`：LAN 路径改为 `GET /pair?token=` 即拿到 Cookie。隧道用例注入内存 `pairingPinStore`，再 `POST /pair/verify`
+- [`test/lan-mobile-bridge.test.ts`](../../test/lan-mobile-bridge.test.ts) `pairBridge()`：LAN 路径改为 `GET /pair?token=` 即拿到 Cookie。隧道用例注入内存 `pairingPinStore`，再 `POST /pair/verify`
 - 补：LAN 扫码即连、LAN `/reconnect` 不发会话、隧道错误 PIN / 限流 / 重置、隧道重连输入 PIN
 - 补：默认未同意时 PIN 不落盘且 5 分钟过期需重扫；`/desktop/pin/consent` 置 true 生成长效 PIN 并落盘、置 false 清除并回临时模式
-- [`test/lan-mobile-pages.test.ts`](../test/lan-mobile-pages.test.ts)、[`test/lan-mobile-tunnel.test.ts`](../test/lan-mobile-tunnel.test.ts)：去掉批准断言
+- [`test/lan-mobile-pages.test.ts`](../../test/lan-mobile-pages.test.ts)、[`test/lan-mobile-tunnel.test.ts`](../../test/lan-mobile-tunnel.test.ts)：去掉批准断言
 - 补：Cloudflare / Pinggy 进程退出后 `tunnelActive` 转 false，**不**自动重开、**不**触发 `onReconnectRequested`；`/api/status` 带 `tunnelProvider` 与剩余时间
-- [`README.zh.md`](../README.zh.md)、[`README.md`](../README.md)、[`docs/architecture.md`](architecture.md)：WiFi 扫码即连；隧道默认 5 分钟临时 PIN，用户同意后才生成长效 PIN（隐私说明）；Cloudflare 为长连接主路径，免费 Pinggy 约 60 分钟需重连/重扫（Cloudflare 不可用者的说明）
+- [`README.zh.md`](../../README.zh.md)、[`README.md`](../../README.md)、[`docs/architecture.md`](../architecture.md)：WiFi 扫码即连；隧道默认 5 分钟临时 PIN，用户同意后才生成长效 PIN（隐私说明）；Cloudflare 为长连接主路径，免费 Pinggy 约 60 分钟需重连/重扫（Cloudflare 不可用者的说明）
 
 ## 12. 本次不改动的范围
 
