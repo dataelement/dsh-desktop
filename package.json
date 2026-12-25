@@ -456,6 +456,10 @@
         "to": "splash.html"
       },
       {
+        "from": "build/desktop-dialog.html",
+        "to": "desktop-dialog.html"
+      },
+      {
         "from": "build/startup-whale.gif",
         "to": "startup-whale.gif"
       },

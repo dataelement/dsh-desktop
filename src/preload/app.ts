@@ -45,6 +45,13 @@ if (webImportDocument) {
   })
 }
 
+ipcRenderer.on('desktop:dialog-visibility', (_event, open: unknown) => {
+  const visible = open === true
+  document.documentElement?.toggleAttribute('data-dsh-desktop-dialog-open', visible)
+  // Workbench overlays still key off the previous About attribute.
+  document.documentElement?.toggleAttribute('data-dsh-about-open', visible)
+})
+
 if (appDocument) {
   contextBridge.exposeInMainWorld('__DSH_PRODUCT_NAME__', preloadProductName(process.argv))
   installAppNavigationGuard(window)
@@ -70,7 +77,7 @@ if (appDocument) {
   setupDesktopStoragePersistence()
   // The custom-scheme preload runs before documentElement exists. Mounting the
   // update card at that moment throws and drops the rest of this bridge.
-  const mountUpdateUi = () => { mountDesktopUpdateUi() }
+  const mountUpdateUi = () => { mountDesktopUpdateUi({ surface: 'notice' }) }
   if (document.documentElement) mountUpdateUi()
   else document.addEventListener('DOMContentLoaded', mountUpdateUi, { once: true })
   if (!isSafeModeRenderer(process.argv)) mountPluginFailureNotice()

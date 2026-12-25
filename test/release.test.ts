@@ -221,6 +221,10 @@ describe('GitHub release contract', () => {
       to: 'splash.html'
     })
     expect(packageJson.build.extraResources).toContainEqual({
+      from: 'build/desktop-dialog.html',
+      to: 'desktop-dialog.html'
+    })
+    expect(packageJson.build.extraResources).toContainEqual({
       from: 'build/startup-whale.gif',
       to: 'startup-whale.gif'
     })
@@ -376,6 +380,7 @@ describe('GitHub release contract', () => {
     expect(officialVite).toContain("resolve('src/main/shell/app.ts')")
     expect(officialVite).toContain("resolve('src/host/index.ts')")
     expect(officialVite).toContain("resolve('src/preload/app.ts')")
+    expect(officialVite).toContain("resolve('src/preload/desktop-dialog.ts')")
     expect(officialVite).not.toContain('src/main/index.ts')
     expect(officialVite).not.toContain('src/preload/index.ts')
     expect(officialVite).not.toContain('electron.vite.shell.config.ts')
