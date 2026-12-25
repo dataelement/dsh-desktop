@@ -37,6 +37,7 @@ const errors: string[] = []
 let window: BrowserWindow | undefined
 let host: DesktopHostProcess | undefined
 let safeMode = false
+let failingHost: DesktopHostProcess | undefined
 const watchdog = setTimeout(() => { console.error('Native authentication UI deadline exceeded'); app.exit(2) }, 140_000)
 ipcMain.on('dsh:storage-load-sync', event => { event.returnValue = {} })
 ipcMain.on('dsh:storage-sync', () => undefined)
@@ -144,11 +145,49 @@ async function start(safe: boolean, attemptSkip?: string): Promise<void> {
     assert.equal(new URL(ready.url).search, '')
     assert.equal((await fetch(ready.url)).status, 401)
     const cookie = await current.readyCookie()
-    boot.publish(generation, { url: ready.url, injections: ready.injections ?? [], cookie })
+    boot.publish(generation, {
+      url: ready.url, injections: ready.injections ?? [], cookie,
+      refreshInjections: () => (failingHost ?? current).refreshBootInjections()
+    })
   })()
   if (attemptSkip === undefined) boot.track(attempt)
   await attempt
 }
+async function verifyRetry(owner: BrowserWindow): Promise<void> {
+  // The fixture ignores the first refresh and explicitly rejects the second.
+  const child = new DesktopHostProcess({ node: process.execPath, entry: join(root ?? '', 'test/host/fixtures/host-child.mjs'),
+    runtimeDir: home, projectDir: home, dshHome: home, environment: { FIXTURE_MODE: 'refresh-errors' } })
+  try {
+    await child.start()
+    failingHost = child
+    // Navigate from a settled document, not while the previous renderer is registering plugins.
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    await owner.loadURL('dsh-app://app/')
+    await waitForVisible(owner, '[data-dsh-boot] #dsh-boot-retry button')
+    assert.equal(await owner.webContents.executeJavaScript('document.querySelector("dialog[open]") === null && document.querySelector("[data-dsh-boot-spinner]").hidden'), true)
+    await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry button").click()')
+    await waitForVisible(owner, '#dsh-boot-retry button')
+    failingHost = undefined
+    await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry button").click()')
+    await waitForVisible(owner, '[data-composer-card] [data-composer-input][role="textbox"]')
+    assert.equal(await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry") === null'), true)
+    assert.deepEqual(errors, [])
+    console.log('PASS refresh-retry')
+  } finally {
+    failingHost = undefined
+    await child.stop()
+  }
+}
+
+async function waitForVisible(owner: BrowserWindow, selector: string): Promise<void> {
+  const deadline = Date.now() + 20000
+  while (Date.now() < deadline) {
+    if (await owner.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})`)) return
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error('Not visible: ' + selector)
+}
+
 async function recoverColdStart(): Promise<void> {
   const plugins = createPluginRecoveryController(home, false, 'fixture')
   recovery = plugins
@@ -198,6 +237,8 @@ async function run(): Promise<void> {
   })
   await start(false)
   await mount('normal', false)
+  assert.ok(window)
+  await verifyRetry(window)
   const old = boot.ready
   assert.ok(old)
   const staleGeneration = boot.capture()

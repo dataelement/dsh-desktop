@@ -164,7 +164,19 @@ async function main(): Promise<void> {
   installOperationDiagnostics(pluginOperationHost(ctx), async record => {
     await send({ type: 'plugin-operation', record })
   }, 32, runId)
-  const injections = await authenticateDesktopHost(ctx, secret)
+  const collectInjections = await authenticateDesktopHost(ctx, secret)
+  const injections = collectInjections()
+  process.on('message', (message: unknown) => {
+    if (typeof message !== 'object' || message === null || !('type' in message) || message.type !== 'boot-injections'
+      || !('requestId' in message) || typeof message.requestId !== 'number' || !Number.isSafeInteger(message.requestId)
+      || message.requestId <= 0 || !canPublish()) return
+    const requestId = message.requestId
+    try {
+      sendIpc({ type: 'boot-injections', requestId, injections: collectInjections() })
+    } catch {
+      sendIpc({ type: 'boot-injections', requestId, error: 'Desktop boot injections unavailable' })
+    }
+  })
   if (!canPublish()) return
   const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
   const enabledPlugins = await enabledPluginIds(ctx)

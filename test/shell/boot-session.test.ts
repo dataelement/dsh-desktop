@@ -4,6 +4,57 @@ import { DesktopBootSession, retainDesktopBoot, type DesktopBootReady } from '..
 import { dispatchAppDocument } from '../../src/main/shell/window/web-document'
 
 describe('desktop boot session', () => {
+  it('refreshes the active theme on repair navigation and every subsequent reload', async () => {
+    const session = new DesktopBootSession()
+    let preference = 'light'
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['system']),
+      refreshInjections: async () => [preference]
+    })
+    await expect(session.readBoot()).resolves.toMatchObject({ injections: ['system'] })
+    for (const theme of ['light', 'dark', 'system']) {
+      preference = theme
+      await expect(session.readBoot()).resolves.toMatchObject({ injections: [theme] })
+    }
+  })
+
+  it('rejects a refresh that completes after a Host restart and keeps concurrent reloads current', async () => {
+    const session = new DesktopBootSession()
+    let release: (() => void) | undefined
+    const pending = new Promise<readonly unknown[]>(resolve => { release = () => resolve(['stale']) })
+    const generation = session.capture()
+    session.publish(generation, { ...bootReady('4010', ['light']), refreshInjections: () => pending })
+    await session.readBoot()
+    const reload = session.readBoot()
+    await new Promise(resolve => { setImmediate(resolve) })
+    const replacement = session.suspend()
+    session.publish(replacement, bootReady('4011', ['dark']))
+    release?.()
+    await expect(reload).rejects.toThrow('Desktop Host is unavailable')
+    await expect(Promise.all([session.readBoot(), session.readBoot()])).resolves.toEqual([
+      { injections: ['dark'], streamBaseUrl: 'http://127.0.0.1:4011' },
+      { injections: ['dark'], streamBaseUrl: 'http://127.0.0.1:4011' }
+    ])
+  })
+
+  it('never replays startup colors or a retired Host response after a failed refresh', async () => {
+    const session = new DesktopBootSession()
+    let fail = true
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['dark']),
+      refreshInjections: async () => {
+        if (fail) throw new Error('refresh failed')
+        session.publish(session.suspend(), bootReady('4011', ['light']))
+        return ['dark']
+      }
+    })
+    await session.readBoot()
+    await expect(session.readBoot()).resolves.toEqual({ retryRefresh: true })
+    fail = false
+    await expect(session.readBoot()).rejects.toThrow('Desktop Host is unavailable')
+    await expect(session.readBoot()).resolves.toMatchObject({ injections: ['light'] })
+  })
+
   it('returns the ready generation and drops it when that start is no longer ready', async () => {
     const session = new DesktopBootSession()
     const first = session.suspend()

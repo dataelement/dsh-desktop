@@ -1138,7 +1138,10 @@ async function main(): Promise<void> {
         const cookie = await host.readyCookie()
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
-        bootSession.publish(generation, { url: ready.url, injections: ready.injections, cookie })
+        bootSession.publish(generation, {
+          url: ready.url, injections: ready.injections, cookie,
+          refreshInjections: () => host.refreshBootInjections()
+        })
       },
       stop: () => host.stop()
     }
