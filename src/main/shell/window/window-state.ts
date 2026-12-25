@@ -128,11 +128,16 @@ export class WindowStateManager {
     this.trackedWindow = window
     this.tracksZoom = options.tracksZoom
 
+    // On fractional Windows display scales the native frame can already be
+    // larger than the requested size. Persisting that initial measurement on
+    // every show would grow the window again at each launch.
+    let previous = window.getNormalBounds()
     const updateState = (): void => {
       if (window.isDestroyed()) return
       const bounds = window.getNormalBounds()
-      this.state.width = bounds.width
-      this.state.height = bounds.height
+      if (bounds.width !== previous.width) this.state.width = bounds.width
+      if (bounds.height !== previous.height) this.state.height = bounds.height
+      previous = bounds
       this.state.x = bounds.x
       this.state.y = bounds.y
       this.state.isMaximized = window.isMaximized()
