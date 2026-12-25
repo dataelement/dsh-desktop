@@ -66,7 +66,7 @@ Explora, marca como favoritas e instala aplicaciones del mercado, o importa un W
 
 ## Acceso desde el teléfono
 
-Haz clic en el engranaje de la parte inferior de la barra lateral, elige **Conectar teléfono** y escanea el código QR. Por Wi-Fi la conexión es inmediata; por internet también debes introducir la contraseña de 6 dígitos del ordenador. Por defecto caduca en 5 minutos; solo se guarda una contraseña duradera si lo autorizas en la ventana de conexión.
+Haz clic en el engranaje de la parte inferior de la barra lateral, elige **Conectar teléfono** y escanea el código QR. Si ambos dispositivos están en la misma red Wi-Fi, se conectan al escanear el código. Si usas internet, introduce también en el teléfono la contraseña de 6 dígitos que aparece en el ordenador. La contraseña temporal caduca a los 5 minutos. Para crear una contraseña de larga duración y guardarla en el ordenador, haz clic en **Generate long-term password** en la ventana de conexión.
 
 Puedes usar la LAN o un túnel público temporal. Si Cloudflare no está disponible se usa Pinggy; el servicio gratuito de Pinggy caduca tras unos 60 minutos.
 
