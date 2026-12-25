@@ -23,7 +23,8 @@ import { RepairSessionStore } from '../recovery/repair-agent-sessions'
 import { LanMobileBridge } from '../mobile/lan-mobile-bridge'
 import { createFilePairingPinStore, pairingPinStorePath } from '../mobile/pairing-pin-store'
 import { ensureSafeModeProfile, SAFE_MODE_PROFILE } from '../recovery/safe-mode-profile'
-import { checkForUpdates, getUpdateStatus, registerUpdateHandlers, startUpdateManager } from '../update/update-manager'
+import { checkForUpdates, getUpdateStatus, initializeUpdateManager, publishUpdateStatus, registerUpdateHandlers, startAutomaticUpdateChecks, startUpdateManager, trustUpdateContents } from '../update/update-manager'
+import { bindMainWindowOpenUpdateDialog, DesktopDialogView } from './desktop-dialog-view'
 import { aboutDetail, bundledHarnessVersion } from '../version-info'
 import {
   resolveHarnessLocale,
@@ -418,17 +419,23 @@ function createWindow(
   return window
 }
 
+let desktopDialog: DesktopDialogView | undefined
+
 async function presentAbout(window: BrowserWindow, locale: HarnessLocale): Promise<void> {
+  if (window.isDestroyed()) return
   const desktopVersion = app.getVersion()
   const harnessVersion = bundledHarnessVersion(app.getAppPath())
-  if (aboutUsesPage(window.webContents.getURL(), SCHEME)) {
-    window.webContents.send('desktop:show-about', {
-      desktopVersion,
-      harnessVersion,
-      locale
-    })
-    return
+  const info = { desktopVersion, harnessVersion, locale }
+  if (desktopDialog !== undefined) {
+    try {
+      await desktopDialog.showAbout(info)
+      return
+    } catch (error) {
+      console.error('[desktop-dialog] unable to present About', error)
+      desktopDialog.dismiss()
+    }
   }
+  if (window.isDestroyed()) return
   const result = await dialog.showMessageBox(window, {
     type: 'info',
     title: app.name,
@@ -439,7 +446,36 @@ async function presentAbout(window: BrowserWindow, locale: HarnessLocale): Promi
     cancelId: 1,
     noLink: true
   })
-  if (result.response === 0) await checkForUpdates(true)
+  if (result.response === 0) await presentUpdateCheck(window, locale)
+}
+
+async function presentUpdateCheck(window: BrowserWindow, locale: HarnessLocale): Promise<void> {
+  if (window.isDestroyed()) return
+  if (desktopDialog !== undefined) {
+    for (;;) {
+      if (window.isDestroyed()) return
+      try {
+        await desktopDialog.showUpdate()
+        break
+      } catch (error) {
+        console.error('[desktop-dialog] unable to present update check', error)
+        desktopDialog.dismiss()
+        if (window.isDestroyed()) return
+        const result = await dialog.showMessageBox(window, {
+          type: 'error',
+          message: updateText(locale, 'updateDialogUnavailable'),
+          buttons: [updateText(locale, 'retry'), updateText(locale, 'close')],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true
+        })
+        if (result.response !== 0) return
+      }
+    }
+  }
+  if (window.isDestroyed()) return
+  await checkForUpdates(true)
+  if (!window.isDestroyed() && desktopDialog?.isOpen() === true) publishUpdateStatus(window.webContents)
 }
 
 async function showSplash(window: BrowserWindow, pagePath: string): Promise<void> {
@@ -631,7 +667,11 @@ async function main(): Promise<void> {
           ? {}
           : { restartSafeMode: () => { restartInSafeMode() } }),
         showHarnessLog: () => { shell.showItemInFolder(join(app.getPath('logs'), 'harness.log')) },
-        checkForUpdates: () => { void checkForUpdates(true).catch((error: unknown) => { console.error(error) }) },
+        checkForUpdates: () => {
+          const target = desktopWindow
+          if (target === undefined || target.isDestroyed()) return
+          void presentUpdateCheck(target, menuLocale).catch((error: unknown) => { console.error(error) })
+        },
         quit: () => { app.quit() }
       })
       Menu.setApplicationMenu(Menu.buildFromTemplate(template as MenuItemConstructorOptions[]))
@@ -651,7 +691,9 @@ async function main(): Promise<void> {
         void presentAbout(target, menuLocale).catch((error: unknown) => { console.error(error) })
       },
       checkForUpdates: () => {
-        void checkForUpdates(true).catch((error: unknown) => { console.error(error) })
+        const target = desktopWindow
+        if (target === undefined || target.isDestroyed()) return
+        void presentUpdateCheck(target, menuLocale).catch((error: unknown) => { console.error(error) })
       },
       restart: () => { void restartDesktop() },
       ...(safeMode
@@ -680,6 +722,28 @@ async function main(): Promise<void> {
     }
   })
   desktopWindow = window
+  trustUpdateContents(window.webContents)
+  initializeUpdateManager()
+  desktopDialog = new DesktopDialogView(window, {
+    pagePath: packagedPagePath('desktop-dialog.html'),
+    preloadPath: fileURLToPath(new URL('../preload/desktop-dialog.cjs', import.meta.url)),
+    productName: app.getName(),
+    noticeReady: () => !safeMode && aboutUsesPage(window.webContents.getURL(), SCHEME),
+    onVisibility: open => {
+      if (!window.isDestroyed()) window.webContents.send('desktop:dialog-visibility', open)
+    }
+  })
+  const stopOpenUpdateDialog = bindMainWindowOpenUpdateDialog(window, () => {
+    void desktopDialog?.showUpdate().catch((error: unknown) => {
+      console.error('[desktop-dialog] unable to present update details', error)
+      desktopDialog?.dismiss()
+    })
+  })
+  window.once('closed', () => {
+    stopOpenUpdateDialog()
+    desktopDialog?.dispose()
+    desktopDialog = undefined
+  })
   let stopRecoveredHost = async (): Promise<void> => {}
   let releaseRecoveredPage = async (): Promise<void> => {}
   const stability = new DesktopStability({
@@ -1097,6 +1161,53 @@ async function main(): Promise<void> {
     return window
   }, (address, signal) => desktopHost?.resolveDragResource(address, signal) ?? Promise.resolve(null))
   crashUpload.startSending()
+  const createQuitConfirmation = (): DesktopQuitConfirmation => new DesktopQuitConfirmation({
+    locale: () => menuLocale,
+    inspect: () => {
+      if (desktopHost === undefined && backend.state.phase !== 'starting') return undefined
+      if (backend.state.phase !== 'ready' || desktopHost === undefined) {
+        return Promise.reject(new Error('Desktop Host task status is unavailable'))
+      }
+      return desktopHost.inspectQuit()
+    },
+    show: options => window.isDestroyed() ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options),
+    focus: showMainWindow
+  })
+  let quitConfirmation = createQuitConfirmation()
+  let installingUpdate = false
+  if (app.isPackaged) {
+    startUpdateManager({
+      canCheckAutomatically: () => hostReady && !quitting && !safeMode,
+      prepareToInstall: async () => {
+        crashUpload.markCleanExit()
+        quitConfirmation.dispose()
+        quitting = true
+        await backend.stop()
+        const bundle = appBundlePathFromExecutable(process.execPath)
+        if (bundle !== undefined) {
+          const result = await quarantineAppBundleLaunchAgents({
+            dshHome,
+            appBundlePath: bundle,
+            log: message => { console.info(message) }
+          })
+          if (result.failures.length > 0) {
+            throw new Error('Unable to stop background services before replacing DSH Desktop.')
+          }
+        }
+        installingUpdate = true
+      },
+      installFailed: async () => {
+        installingUpdate = false
+        quitting = false
+        quitConfirmation = createQuitConfirmation()
+        await dialog.showMessageBox({
+          type: 'error',
+          message: desktopDailyText(menuLocale, 'appInstallFailed'),
+          buttons: [updateText(menuLocale, 'ok')]
+        })
+      }
+    })
+  }
   let productWindowAttached = false
   async function prepareDesktopHost(): Promise<void> {
     // Consume the one-shot request even if Profile preparation itself fails.
@@ -1120,7 +1231,10 @@ async function main(): Promise<void> {
       if (!productWindowAttached) {
         productWindowAttached = true
         attachDesktopProductWindow(window, {
-          checkForUpdates: async () => { await checkForUpdates(true) },
+          checkForUpdates: async () => { await presentUpdateCheck(window, menuLocale) },
+          showAbout: async () => { await presentAbout(window, menuLocale) },
+          dismissDesktopDialog: () => { desktopDialog?.dismiss() },
+          restackDesktopDialog: () => { desktopDialog?.restack() },
           showLogs: async () => { shell.showItemInFolder(join(app.getPath('logs'), 'harness.log')) },
           restartInSafeMode: () => { restartInSafeMode() }
         })
@@ -1177,6 +1291,9 @@ async function main(): Promise<void> {
     if (!window.isDestroyed()) {
       window.webContents.send('desktop:ui-locale', menuLocale)
       window.webContents.send('updates:status-changed', getUpdateStatus())
+      desktopDialog?.contents()?.send('desktop:ui-locale', menuLocale)
+      const dialogContents = desktopDialog?.contents()
+      if (dialogContents !== undefined) publishUpdateStatus(dialogContents)
     }
   })
   ipcMain.handle(DESKTOP_IPC.directoryPick, async event => {
@@ -1550,7 +1667,7 @@ async function main(): Promise<void> {
         shell.showItemInFolder(join(app.getPath('logs'), 'harness.log'))
         return
       case 'check-for-updates':
-        await checkForUpdates(true)
+        await presentUpdateCheck(owner, menuLocale)
         return
       case 'reload':
         contents.reload()
@@ -1635,54 +1752,7 @@ async function main(): Promise<void> {
   })
   focusExistingInstance = showMainWindow
   app.on('activate', () => { showMainWindow() })
-  const createQuitConfirmation = (): DesktopQuitConfirmation => new DesktopQuitConfirmation({
-    locale: () => menuLocale,
-    inspect: () => {
-      if (desktopHost === undefined && backend.state.phase !== 'starting') return undefined
-      if (backend.state.phase !== 'ready' || desktopHost === undefined) {
-        return Promise.reject(new Error('Desktop Host task status is unavailable'))
-      }
-      return desktopHost.inspectQuit()
-    },
-    show: options => window.isDestroyed() ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options),
-    focus: showMainWindow
-  })
-  let quitConfirmation = createQuitConfirmation()
   let quitCleanupComplete = false
-  let installingUpdate = false
-  if (app.isPackaged) {
-    startUpdateManager({
-      canCheckAutomatically: () => hostReady && !quitting && !safeMode,
-      prepareToInstall: async () => {
-        crashUpload.markCleanExit()
-        quitConfirmation.dispose()
-        quitting = true
-        await backend.stop()
-        const bundle = appBundlePathFromExecutable(process.execPath)
-        if (bundle !== undefined) {
-          const result = await quarantineAppBundleLaunchAgents({
-            dshHome,
-            appBundlePath: bundle,
-            log: message => { console.info(message) }
-          })
-          if (result.failures.length > 0) {
-            throw new Error('Unable to stop background services before replacing DSH Desktop.')
-          }
-        }
-        installingUpdate = true
-      },
-      installFailed: async () => {
-        installingUpdate = false
-        quitting = false
-        quitConfirmation = createQuitConfirmation()
-        await dialog.showMessageBox({
-          type: 'error',
-          message: desktopDailyText(menuLocale, 'appInstallFailed'),
-          buttons: [updateText(menuLocale, 'ok')]
-        })
-      }
-    })
-  }
   const finishQuit = (): void => {
     if (quitting) return
     quitting = true
@@ -1724,6 +1794,7 @@ async function main(): Promise<void> {
   })) return
   hostReady = true
   backendReady = true
+  if (app.isPackaged) startAutomaticUpdateChecks(() => hostReady && !quitting && !safeMode)
   if (hostUrl() === undefined) throw new Error('Desktop Host is unavailable')
   if (mobileBridge !== undefined) {
     void mobileBridge.start().catch((error: unknown) => { console.error(error) })

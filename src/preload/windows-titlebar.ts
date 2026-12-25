@@ -138,7 +138,8 @@ function trackModals(document: Document): void {
   // elements and would release the drag area for good.
   const modalSelector = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
   const update = (): void => {
-    const hasModal = Array.from(document.querySelectorAll<HTMLElement>(modalSelector)).some((el) => {
+    const hasModal = document.documentElement.hasAttribute('data-dsh-desktop-dialog-open')
+      || Array.from(document.querySelectorAll<HTMLElement>(modalSelector)).some((el) => {
       if (el.offsetWidth === 0 || el.offsetHeight === 0) return false
       const style = window.getComputedStyle(el)
       return style.visibility !== 'hidden' && style.opacity !== '0'

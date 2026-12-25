@@ -3,7 +3,7 @@ import { DEFAULT_UPDATE_CONFIG, parseDesktopUpdateConfig } from '../src/main/upd
 const mocks = vi.hoisted(() => ({
   config: vi.fn(), skipped: vi.fn(), catalog: vi.fn(), send: vi.fn(), policy: vi.fn(), netFetch: vi.fn(),
   handlers: new Map<string, (...args: any[]) => void>(),
-  ipcHandlers: new Map<string, () => Promise<unknown>>(),
+  ipcHandlers: new Map<string, (event?: unknown, ...args: unknown[]) => Promise<unknown>>(),
   updater: { setFeedURL: vi.fn(), checkForUpdates: vi.fn(), downloadUpdate: vi.fn(), quitAndInstall: vi.fn(), on: vi.fn(), autoDownload: false, allowDowngrade: false, allowPrerelease: false }
 }))
 vi.mock('../src/main/update/package-update-config', () => ({ readPackageUpdateConfig: mocks.config }))
@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
   app: { getAppPath: () => process.cwd(), isPackaged: true, getVersion: () => '0.8.0', getPath: () => '/nonexistent-desktop-test', isReady: () => true },
   BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: mocks.send } }] },
   powerMonitor: { on: vi.fn(), removeListener: vi.fn() },
-  ipcMain: { handle: (channel: string, handler: () => Promise<unknown>) => { mocks.ipcHandlers.set(channel, handler) } },
+  ipcMain: { handle: (channel: string, handler: (event?: unknown, ...args: unknown[]) => Promise<unknown>) => { mocks.ipcHandlers.set(channel, handler) } },
   net: { fetch: mocks.netFetch }
 }))
 vi.mock('../src/main/update/update-policy', async importOriginal => ({ ...await importOriginal<object>(), supportsAutoUpdates: () => true }))
@@ -157,9 +157,11 @@ it('lists versions through the same default-session request as a history install
   await manager.installSpecificVersion('0.7.0')
   const installed = mocks.catalog.mock.calls.at(-1)?.[1]
   manager.registerUpdateHandlers()
+  const sender = { isDestroyed: () => false, once: () => undefined }
+  manager.trustUpdateContents(sender as never)
   const listVersions = mocks.ipcHandlers.get('updates:list-versions')
   if (listVersions === undefined) throw new Error('updates:list-versions was not registered')
-  await listVersions()
+  await listVersions({ sender })
   const listed = mocks.catalog.mock.calls.at(-1)?.[1]
   expect(listed).toBe(installed)
   expect(mocks.catalog).toHaveBeenCalledWith('0.8.0', listed, DEFAULT_UPDATE_CONFIG)
