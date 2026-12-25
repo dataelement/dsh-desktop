@@ -66,9 +66,9 @@ Browse, favorite, and install apps from the workbench market, or import a locall
 
 ## Phone access
 
-Choose **Connect Phone…** from the `Harness` menu and scan the pairing code.
+Click the gear at the bottom left of the sidebar and choose **Connect phone**. Scan the QR code with your phone’s camera to continue in your browser. After pairing, the same menu offers **Manage phone connection**.
 
-- On Wi-Fi, scanning connects immediately.
+- For **Same Wi-Fi**, connect both devices to the same Wi-Fi network before scanning.
 - Over the internet tunnel, the phone enters a 6-digit pairing password shown only on the computer. By default the password is temporary (5 minutes, memory only). A durable password is created only after you opt in on the Connect Phone window.
 
 Harness itself remains on a random `127.0.0.1` port. Phone access uses a separate paired bridge. Cloudflare Quick Tunnel is the usual long-lived remote path. Free Pinggy is the fallback when Cloudflare is unavailable (for example in mainland China) and expires after about 60 minutes. Disconnecting the phone from the desktop invalidates the mobile session.

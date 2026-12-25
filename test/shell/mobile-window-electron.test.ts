@@ -43,7 +43,7 @@ it('runs real mobile pairing windows with local tunnel providers and isolated us
     expect(result.error, evidence).toBeUndefined()
     expect(result.signal, evidence).toBeNull()
     expect(result.status, evidence).toBe(0)
-    for (const name of ['manual-loading', 'success', 'failure', 'reuse', 'lan-reconnect', 'cleanup']) {
+    for (const name of ['manual-loading', 'success', 'wifi-switch-rollback', 'pair-and-disconnect', 'failure', 'reuse', 'lan-reconnect', 'cleanup']) {
       expect(result.stdout, evidence).toContain(`PASS ${name}`)
     }
     expect(result.stdout, evidence).toContain('MOBILE-WINDOW-ELECTRON-COMPLETE')

@@ -66,7 +66,7 @@ Navegue, favorite e instale aplicativos pelo mercado ou importe um Workbench des
 
 ## Acesso pelo celular
 
-Selecione **Connect Phone…** no menu `Harness` e leia o QR. No Wi-Fi a conexão é imediata; pela internet também digite a senha de 6 dígitos do computador. Por padrão ela vale por 5 minutos; uma senha duradoura só é salva com sua autorização na janela de conexão.
+Clique na engrenagem na parte inferior da barra lateral, selecione **Conectar telefone** e leia o código QR. No Wi-Fi a conexão é imediata; pela internet também digite a senha de 6 dígitos do computador. Por padrão ela vale por 5 minutos; uma senha duradoura só é salva com sua autorização na janela de conexão.
 
 Você pode usar a LAN ou um túnel público temporário. Se o Cloudflare estiver indisponível, usa-se o Pinggy; o Pinggy gratuito expira em cerca de 60 minutos.
 

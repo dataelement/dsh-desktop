@@ -121,7 +121,8 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
     let resolveRecovered: (() => void) | undefined
     const recovered = new Promise<void>(resolve => { resolveRecovered = resolve })
     let lastRows: readonly { entryId?: string }[] = []
-    const createHost = async (skipAll = false) => new DesktopHostProcess({
+    type Launch = 'hang' | 'skip-once' | 'normal'
+    const createHost = async (launch: Launch) => new DesktopHostProcess({
       node: createRequire(import.meta.url)('electron') as string,
       entry: hostBundle,
       runtimeDir: resolve(import.meta.dirname, '../..'),
@@ -130,8 +131,10 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
       profile: 'desktop',
       environment: {
         DSH_DESKTOP_PATCH_FILE: patch,
-        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(skipAll),
-        DSH_OPTIONAL_STARTUP_MS: '100',
+        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(launch === 'skip-once'),
+        // The budget is shared by all plugins, including HMR during Windows startup.
+        // Shorten it only for launches that deliberately leave the import pending.
+        ...(launch === 'hang' ? { DSH_OPTIONAL_STARTUP_MS: '1500' } : {}),
         HAND_PLUGIN_SIGNAL: signal
       },
       onPluginStatus: (rows, active) => {
@@ -143,8 +146,8 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         })
       }
     })
-    const run = async (skipAll = false) => {
-      const child = await createHost(skipAll)
+    const run = async (launch: Launch) => {
+      const child = await createHost(launch)
       try {
         const ready = await child.start()
         await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
@@ -153,7 +156,7 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         await child.stop()
       }
     }
-    const host = await createHost()
+    const host = await createHost('hang')
     try {
       const ready = await host.start()
       await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
@@ -169,18 +172,18 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
     }
     await rm(signal)
     const row = { packageName: 'hand-plugin', entryId: 'hand-plugin-row' }
-    expect((await run(true)).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
+    expect((await run('skip-once')).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
     expect(await readPluginSkipRecords(home)).toEqual([])
     for (let i = 0; i < 2; i++) {
-      await run()
+      await run('hang')
       expect(controller.failures).toContainEqual(expect.objectContaining({ ...row, stage: 'hang', isolationOnly: true }))
     }
-    const skipped = await run()
+    const skipped = await run('normal')
     expect(skipped.pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', isolationOnly: true }))
     expect(skipped.pluginFailures?.some(item => item.entryId === row.entryId && item.stage === 'hang')).toBe(false)
     expect(await controller.retry(row.packageName, '1.0.0', row.entryId, async () => true)).toBe('saved')
     await writeFile(signal, '')
-    expect((await run()).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
+    expect((await run('normal')).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
     expect(await readPluginSkipRecords(home)).toEqual([])
   } finally {
     await rm(home, { recursive: true, force: true })
