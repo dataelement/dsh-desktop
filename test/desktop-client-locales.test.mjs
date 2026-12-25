@@ -76,7 +76,22 @@ it('uses Harness locale for every desktop client action and keeps registrations 
   expect(dictionaries.size).toBe(0)
 })
 
+// Exercise the desktop slot with React. The public Menu primitive owns placement,
+// keyboard navigation and focus. Simulate only its conditional row lifecycle here.
+function Menu({ anchor, open, children, onClose, side, portal }) {
+  return React.createElement(React.Fragment, null, anchor, open && React.createElement('div', {
+    role: 'menu', 'data-side': side, 'data-portal': portal,
+    onKeyDown: event => { if (event.key === 'Escape') onClose() }
+  }, children))
+}
+function MenuItemButton({ children, onSelect, disabled, separatorBefore }) {
+  return React.createElement(React.Fragment, null,
+    separatorBefore && React.createElement('hr'),
+    React.createElement('button', { role: 'menuitem', onClick: onSelect, disabled }, children))
+}
 async function mountUtilities(bridge) {
+  const openExternal = vi.fn()
+  const openSettings = vi.fn()
   const source = await readFile(resolve('packages/dsh-desktop-client-ui/client.js'), 'utf8')
   let definition
   let active = 'zh'
@@ -86,12 +101,12 @@ async function mountUtilities(bridge) {
   window.dshDesktop = bridge
   vm.runInNewContext(source, {
     document,
-    window: { dshDesktop: bridge, __ModuleLoader__: { load: value => { definition = value } } },
+    window: { dshDesktop: bridge, open: openExternal, __ModuleLoader__: { load: value => { definition = value } } },
     Error
   })
   const plugin = definition.factory(id => {
     if (id === 'react') return React
-    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return { Tooltip: ({ children }) => children }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return { Menu, MenuItemButton, Tooltip: ({ children }) => children }
     throw new Error(id)
   })
   plugin.apply({
@@ -109,7 +124,7 @@ async function mountUtilities(bridge) {
     slots: {
       inject: (_name, callback) => { const result = callback(); if (result?.[Symbol.iterator]) for (const _entry of result) void _entry; return result },
       register: (config, component) => {
-        if (config.id === 'desktop-utilities') registration = { config, component }
+        if (config.name === 'settings.launcher') registration = { config, component }
         return () => {}
       }
     }
@@ -117,16 +132,21 @@ async function mountUtilities(bridge) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
-  const props = { ...registration.config.inject(), wide: true }
+  const props = { ...registration.config.inject(), wide: true, openSettings, settingsOpen: false }
   const render = () => root.render(React.createElement(registration.component, props))
   await act(async () => { render() })
   let disposed = false
+  const trigger = container.querySelector('[data-dsh-settings-trigger]')
+  const toggle = () => act(async () => { trigger.click() })
+  const clickItem = async selector => {
+    if (!container.querySelector('[role=menu]')) await toggle()
+    await act(async () => { container.querySelector(selector).closest('[role=menuitem]').click() })
+  }
   return {
-    container,
+    container, trigger, toggle, clickItem, openSettings, openExternal,
+    async update(overrides) { Object.assign(props, overrides); await act(async () => { render() }) },
     async language(locale) { active = locale; await act(async () => { render() }) },
-    async clickRepair() {
-      await act(async () => { container.querySelector('[data-dsh-repair-entry]').click() })
-    },
+    clickRepair: () => clickItem('[data-dsh-repair-entry]'),
     async dispose() {
       if (disposed) return
       disposed = true
@@ -137,6 +157,97 @@ async function mountUtilities(bridge) {
     }
   }
 }
+
+it.each([true, false])('groups launch actions under one gear without a synthetic update (wide=%s)', async wide => {
+  const bridge = { openRepairAgent: vi.fn(async () => ({ ok: true })), openMobilePairing: vi.fn(async () => {}) }
+  const view = await mountUtilities(bridge)
+  const { container, trigger } = view
+  try {
+    await view.update({ wide, settingsShortcut: { keys: ['⌘', ','], aria: 'Meta+,' } })
+    expect(trigger.getAttribute('aria-keyshortcuts')).toBe('Meta+,')
+    await view.update({ settingsShortcut: { keys: ['Ctrl', ','], aria: 'Control+,' } })
+    expect(trigger.getAttribute('aria-keyshortcuts')).toBe('Control+,')
+    await view.update({ settingsShortcut: undefined })
+    expect(trigger.hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(container.querySelectorAll('button')).toHaveLength(1)
+    expect(trigger.getAttribute('aria-label')).toBe('设置')
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+    expect(trigger.textContent).toBe('')
+    expect(trigger.querySelector('svg')).not.toBeNull()
+    expect(window.getComputedStyle(trigger).width).toBe('36px')
+    const other = document.createElement('button')
+    container.append(other)
+    expect(window.getComputedStyle(other).width).not.toBe('36px')
+    await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const menu = container.querySelector('[role=menu]')
+    expect(menu.dataset.side).toBe('top')
+    expect(menu.dataset.portal).toBe('true')
+    expect([...menu.querySelectorAll('[role=menuitem]')].map(button => button.textContent))
+      .toEqual(['设置', '连接手机', '维修模式', '团队部署与支持'])
+    expect(menu.querySelector('hr').nextElementSibling.textContent).toBe('团队部署与支持')
+    await view.clickItem('[role=menuitem]')
+    expect(view.openSettings).toHaveBeenCalledOnce()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    await view.clickItem('[data-dsh-mobile-entry]')
+    expect(bridge.openMobilePairing).toHaveBeenCalledOnce()
+    expect(bridge.openRepairAgent).not.toHaveBeenCalled()
+    await view.clickRepair()
+    expect(bridge.openRepairAgent).toHaveBeenCalledOnce()
+    await view.clickItem('[data-dsh-team-entry]')
+    expect(view.openExternal).toHaveBeenCalledExactlyOnceWith(
+      'https://dshdesktop.com/zh/enterprise/?utm_source=dsh_desktop&utm_medium=app&utm_content=menu',
+      '_blank', 'noopener,noreferrer')
+    await view.toggle()
+    await view.update({ settingsOpen: true })
+    expect(container.querySelector('[role=menu]')).toBeNull()
+  } finally { await view.dispose() }
+})
+
+it('keeps live phone state ahead of a late snapshot and localizes the connected menu', async () => {
+  let notify
+  let finish
+  const status = new Promise(resolve => { finish = resolve })
+  const view = await mountUtilities({
+    openMobilePairing: vi.fn(),
+    getMobileStatus: () => status,
+    onMobileStatus: listener => { notify = listener }
+  })
+  try {
+    await act(async () => { notify({ connected: true }); finish({ connected: false }) })
+    expect(view.trigger.querySelector('[data-connected]')).not.toBeNull()
+    await view.toggle()
+    expect(view.container.querySelector('[data-dsh-mobile-entry]').textContent).toBe('管理手机连接已连接')
+    expect(view.container.querySelector('[data-dsh-repair-entry]')).toBeNull()
+    await view.language('en')
+    expect(view.trigger.getAttribute('aria-label')).toBe('Settings')
+    expect(view.container.querySelector('small').textContent).toBe('Connected')
+    expect(view.container.querySelector('[data-dsh-team-entry]').textContent).toBe('Team deployment and support')
+    await act(async () => { notify({ connected: false }) })
+    expect(view.trigger.querySelector('[data-connected]')).toBeNull()
+    expect(view.container.querySelector('[data-dsh-mobile-entry]').textContent).toBe('Connect phone')
+  } finally { await view.dispose() }
+})
+
+it('reports a phone failure on the gear in the rail and keeps it off the repair row', async () => {
+  const view = await mountUtilities({
+    openMobilePairing: async () => ({ ok: false }),
+    openRepairAgent: vi.fn()
+  })
+  try {
+    await view.update({ wide: false })
+    await view.clickItem('[data-dsh-mobile-entry]')
+    const message = '无法打开手机连接，请重试'
+    expect(view.trigger.getAttribute('aria-description')).toBe(message)
+    expect(view.container.querySelector('[role=alert]')).toBeNull()
+    await view.toggle()
+    expect(view.container.querySelector('[data-dsh-mobile-entry]').title).toBe(message)
+    expect(view.container.querySelector('[data-dsh-repair-entry]').title).not.toBe(message)
+    await view.toggle()
+    await view.update({ wide: true })
+    expect(view.container.querySelector('[role=alert]').textContent).toBe(message)
+  } finally { await view.dispose() }
+})
 
 it('retranslates status and ok-false internal errors with a stable Harness translator', async () => {
   const unsubscribe = vi.fn()
@@ -193,7 +304,8 @@ it('ignores pending status and operation outcomes after unmount and unsubscribes
     openRepairAgent: () => operation
   })
   await view.clickRepair()
-  expect(view.container.querySelector('[data-dsh-repair-entry]').disabled).toBe(true)
+  await view.toggle()
+  expect(view.container.querySelector('[data-dsh-repair-entry]').closest('button').disabled).toBe(true)
   await view.dispose()
   await act(async () => {
     rejectStatus(new Error('late status failure'))

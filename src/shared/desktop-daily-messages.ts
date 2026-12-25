@@ -10,7 +10,7 @@ const en = {
   trayShow: 'Show DSH Desktop',
   appInstallFailed: 'Application installation did not finish.',
   repairNotReady: 'The repair core is not ready yet.',
-  mobileWindowTitle: 'Connect Mobile Device',
+  mobileWindowTitle: 'Connect phone',
   harnessStopFailed: 'Harness did not stop. Please try again.'
 } as const
 export type DesktopDailyMessageKey = keyof typeof en
@@ -26,7 +26,7 @@ const messages: Record<DesktopLocale, Record<DesktopDailyMessageKey, string>> = 
     trayShow: '显示 DSH Desktop',
     appInstallFailed: '应用安装未完成。',
     repairNotReady: '维修核心服务尚未就绪。',
-    mobileWindowTitle: '连接移动设备',
+    mobileWindowTitle: '连接手机',
     harnessStopFailed: 'Harness 没有停下来，请再试一次。'
   },
   ja: {

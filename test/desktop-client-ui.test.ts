@@ -119,7 +119,7 @@ describe('DSH Desktop client slot occupants', () => {
     expect(plugin.inject).toEqual(['locale', 'slots', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs', 'theme'])
     expect(registrations.map(({ config }) => config.name)).toEqual([
       'conversation.input.dock',
-      'settings.launcher.action',
+      'settings.launcher',
       'settings.sidebar.footer',
       'sidebar.brand.mark',
       'sidebar.brand.name',
@@ -155,12 +155,12 @@ describe('DSH Desktop client slot occupants', () => {
     await vi.waitFor(() => expect(sandboxWindow.dshDesktop.openInFinder).toHaveBeenCalledWith('D:\\工作区\\项目'))
     const enterprise = registrations.find(({ config }) => config.name === 'settings.sidebar.footer')
     expect(enterprise?.config.id).toBe('desktop-enterprise-entry')
-    const entry = enterprise!.component({ t: () => '了解企业版' }) as { type: unknown; props: Record<string, unknown> }
+    const entry = enterprise!.component({ t: () => '团队部署与支持' }) as { type: unknown; props: Record<string, unknown> }
     expect(entry.type).toBe('a')
-    expect(entry.props.href).toBe('https://dshdesktop.com/zh/enterprise/')
+    expect(entry.props.href).toBe('https://dshdesktop.com/zh/enterprise/?utm_source=dsh_desktop&utm_medium=app&utm_content=settings')
     expect(entry.props.target).toBe('_blank')
     expect(entry.props.rel).toBe('noopener noreferrer')
-    expect(entry.props.children).toContain('了解企业版')
+    expect(entry.props.children).toContain('团队部署与支持')
     // Desktop toolbar styles have an owned lifetime; branding stays in currentColor.
     expect(appended).toHaveLength(1)
     expect(appended[0]?.textContent).toContain("[data-dsh-preset-search]")

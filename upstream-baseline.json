@@ -1,7 +1,7 @@
 {
   "repository": "deepseek-ai/deepseek-harness",
   "commit": "9c2670d3bce5275e0d1610272958121af87787bb",
-  "dshVersion": "0.3.0-rc.2",
+  "dshVersion": "0.3.0-rc.4",
   "portedDshVersion": "0.2.2-rc.5",
   "modules": [
     {
@@ -16,8 +16,8 @@
         "启动前复制 profiles/web，关闭产品分析、官方账号界面和官方品牌，侧边栏品牌改挂 dsh-desktop-client-ui，普通 profile 再挂 dsh-desktop-workbenches、dsh-desktop-market-installer、dsh-desktop-office 和 dsh-ppt-composer；Safe Mode 不挂工作台、市场、Office 和 PPT，且不把账号会话接到用量页或充值页",
         "页面脚本之前把当前 profile 的 desktop-storage.json 交给 localStorage，官方界面打开已记住的会话，不在已有工作区新建空会话",
         "复制 profile 前询问是否导入网页版家目录；已有桌面数据、Safe Mode 或关闭窗口都不导入，网页版目录只读",
-        "macOS 应用菜单依次是关于 DSH Desktop、检查产品更新、企业版；普通启动下一项以 --safe-mode 重启。Safe Mode 用现有 safe-mode.html 管理 desktop profile 的第三方插件和已配置的可选 Computer Use bundle。手机配对走侧边栏，不放进这个菜单。修复代理走侧边栏和 Safe Mode 页，不放进应用菜单，也不使用官方强制更新",
-        "致命失败写入 DSH_HOME/fatal-report.json。普通 profile 上能点名的第三方插件或准备失败的 Computer Use bundle 进入现有 plugin-recovery.html，只停用并重启；其它失败仍是短对话框。不使用官方 DesktopFatalRecovery",
+        "macOS 应用菜单依次是关于 DSH Desktop、检查产品更新、企业版；普通启动下一项以 --safe-mode 重启。Safe Mode 用现有 safe-mode.html 管理 desktop profile 的第三方插件；内置电脑操作开关默认开启，开关为开时安全模式列出「自动电脑操作」并可关闭。手机配对走侧边栏，不放进这个菜单。修复代理走侧边栏和 Safe Mode 页，不放进应用菜单，也不使用官方强制更新",
+        "致命失败写入 DSH_HOME/fatal-report.json。普通 profile 上能点名的第三方插件，或失败句点名的电脑操作相关包，进入现有 plugin-recovery.html，停用或升级后重启；认不出插件时也进入这一页，并提供本次不加载第三方插件启动。Safe Mode 下的失败或该页打不开时才是短对话框。不使用官方 DesktopFatalRecovery",
         "安装包中的 primary runtime 位于 Resources/office-runtime/primary-runtime",
         "侧边栏浏览器沿用现有客人策略，不另写一份官方 browser-guests",
         "文件拖放只接受 Host 授权过的会话文件；渲染进程不能提交本机路径",
@@ -48,6 +48,7 @@
       "path": "src/main/shell/backend/host-process.ts",
       "upstream": ["apps/desktop/src/host-process.ts"],
       "divergences": [
+        "Request live boot injections on reload over the bounded Host control channel",
         "启动 Host 时设置 DSH_HOME",
         "Host 入口是本仓库构建的 host.js，启动参数用对象",
         "新壳继续用 ELECTRON_RUN_AS_NODE。旧壳的 macOS UtilityProcess 保留，这次没有做隐私权限实测",
@@ -91,6 +92,7 @@
       "path": "src/main/shell/window/web-document.ts",
       "upstream": ["apps/desktop/src/web-document.ts"],
       "divergences": [
+        "Use the native color scheme until the page theme is ready",
         "静态路径拒绝 ..、反斜杠和编码斜线"
       ]
     },
@@ -113,6 +115,7 @@
       "path": "src/host/index.ts",
       "upstream": ["apps/desktop-host/src/index.ts"],
       "divergences": [
+        "Collect current boot injections for each reload using the authenticated owner peer",
         "profile 名读取 DSH_DESKTOP_PROFILE，缺省 desktop",
         "Host 在首次读取 Profile 前持有进程生命周期 lease，与多 Profile 清理、增量维修及 desktop 启动投影互斥；发现未完成安装标记时拒绝启动",
         "不安装官方更新任务、文件拖放和 Platform 会话发布。Office 引擎解析仍在进入 profile 之前注册；DSH_PRIMARY_RUNTIME 在 profile 求值前写入",
@@ -215,6 +218,7 @@
       "path": "src/preload/app.ts",
       "upstream": ["apps/desktop/src/preload-app.ts"],
       "divergences": [
+        "Mirror the published theme on all platforms without resetting the backdrop during reload",
         "不安装强制更新遮罩，也不挂官方更新渠道桥；应用页挂上现有 desktop storage、快捷键桥和侧边栏浏览器，Safe Mode 时再盖上现有安全模式页；Linux 复用 Windows 命名的 Harness 标题栏接缝，保留真实平台标识",
         "P1 从 alpha.3 841f76d3 选择性移植客人键盘校验和 about: 导航保护，拆到 guest-keyboard/app-navigation，保留上述产品注入"
       ],

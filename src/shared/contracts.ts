@@ -46,6 +46,8 @@ export interface UpdateStatus {
   releaseNotes?: string
   /** Set while an explicitly chosen older version is being installed. */
   downgrade?: boolean
+  /** False until install callbacks are registered. Missing means the sender did not report it. */
+  installReady?: boolean
 }
 
 /** One past release the user may install or roll back to, from the update index. */

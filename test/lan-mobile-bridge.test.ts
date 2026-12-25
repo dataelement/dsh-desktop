@@ -63,7 +63,9 @@ describe('LAN mobile bridge address policy', () => {
     const reconnect = await fetch(`http://127.0.0.1:${port}/disconnected`)
     expect(await reconnect.text()).toContain('<title>Reconnect Acme Desktop</title>')
     const desktop = await fetch(`http://127.0.0.1:${port}/desktop`, { headers: { cookie: desktopCookie } })
-    expect(await desktop.text()).toContain('<span>Acme Desktop</span>')
+    const html = await desktop.text()
+    expect(html).toContain('aria-label="Acme Desktop"')
+    expect(html).toContain('Keep this computer awake and Acme Desktop running')
   })
 
   it('keeps failed listens retryable and starts after the port is released', async () => {
@@ -193,7 +195,8 @@ describe('LAN mobile bridge pairing surface', () => {
       expect(html).toContain('id="qrLoading" class="qr-loading show"')
       expect(html).toContain('selectedTunnelTab=true')
       expect(html).toContain('if(tunnelLoading)startTunnelProgress(true)')
-      expect(html).toContain('id="qrCode" hidden')
+      expect(html).toMatch(/<div id="qrCode"[^>]* hidden>/)
+      expect(html).toMatch(/<div id="urlRow"[^>]* hidden>/)
       const statusUrl = `http://127.0.0.1:${snapshot.port}/desktop/tunnel/status`
       const pending = await fetch(statusUrl, { headers })
       expect(pending.status).toBe(200)
@@ -237,7 +240,7 @@ describe('LAN mobile bridge pairing surface', () => {
     const cookie = await authorizeDesktop(bridge)
     const response = await fetch(snapshot.desktopUrl!, { headers: { cookie } })
     expect(response.status).toBe(200)
-    expect(await response.text()).toContain('Connect a mobile device')
+    expect(await response.text()).toContain('<title>Connect phone</title>')
   })
 
   it('offers a reconnect page without exposing mobile APIs before approval', async () => {
@@ -699,7 +702,10 @@ describe('LAN mobile bridge pairing surface', () => {
     const managementPage = await fetch(`http://127.0.0.1:${snapshot.port}/desktop`, {
       headers: { cookie: desktopCookie }
     })
-    expect(await managementPage.text()).toContain('Manage phone connection')
+    const management = await managementPage.text()
+    expect(management).toContain('<body class="phone-connected">')
+    expect(management).toContain('<h2>Phone connected</h2>')
+    expect(management).toContain('onclick="disconnectPhone()">Disconnect</button>')
     const blockedModeSwitch = await fetch(
       `http://127.0.0.1:${snapshot.port}/desktop/tunnel/toggle`,
       {

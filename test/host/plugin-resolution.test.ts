@@ -1,12 +1,15 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { DesktopHostFatalError, DesktopHostProcess } from '../../src/main/shell/backend/host-process'
-import { DESKTOP_SAFE_PRODUCT_PATCH } from '../../src/main/shell/product-patch'
+import { DESKTOP_SAFE_PRODUCT_PATCH, writeDesktopProductPatch } from '../../src/main/shell/product-patch'
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
 import { repairProfileCorePackages } from '../../src/main/profile/profile-core-repair'
+import { COMPUTER_USE_OFF_PATCH } from './pin-computer-use-off'
 
 const require = createRequire(import.meta.url)
 const electron = require('electron') as string
@@ -30,6 +33,68 @@ it('loads the installation bundles on the new host', async () => {
   for (const id of native) expect(result.enabledPlugins, id).not.toContain(id)
   if (process.platform === 'linux') expect(result.enabledPlugins).not.toContain('include:ui-cua')
   else expect(result.enabledPlugins).toContain('include:ui-cua')
+}, 120_000)
+
+it('loads native Computer Use plugins when the profile does not write the switch', async ({ onTestFinished }) => {
+  const home = await temporaryHome()
+  const profile = join(home, 'profiles', 'desktop')
+  await mkdir(profile, { recursive: true })
+  await writeFile(join(profile, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-desktop',
+    private: true,
+    dependencies: {},
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
+  }))
+  await writeFile(join(profile, 'cordis.yml'), '[]\n')
+  await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+  const host = new DesktopHostProcess({
+    node: electron,
+    entry: hostBundle,
+    runtimeDir: root,
+    projectDir: profile,
+    dshHome: home,
+    profile: 'desktop',
+    environment: { DSH_DESKTOP_PATCH_FILE: await writeDesktopProductPatch(home) },
+    primaryRuntime: join(home, 'unused-runtime')
+  })
+  let started = false
+  let reader: ChildProcessWithoutNullStreams
+  try {
+    const ready = await host.start()
+    started = true
+    // Start after Host boot: the previous global PID diff would kill this unrelated log reader.
+    reader = spawn(process.execPath, ['-e', 'process.stdin.resume()', 'dsh-cua-native.log'], { windowsHide: true })
+    await once(reader, 'spawn')
+    onTestFinished(async () => {
+      if (reader.exitCode !== null || reader.signalCode !== null) return
+      const closed = once(reader, 'close')
+      reader.stdin.end()
+      await closed
+    })
+    const ids = ready.enabledPlugins ?? []
+    if (process.platform === 'linux') {
+      expect(ids).not.toContain('include:ui-cua')
+      for (const id of ['include:cua-macos', 'include:cua-windows', 'include:frame-forwarding', 'include:app-cast', 'include:cua-animations']) {
+        expect(ids, id).not.toContain(id)
+      }
+    } else {
+      expect(ids).toContain('include:ui-cua')
+      expect(ids).toContain('include:frame-forwarding')
+      expect(ids).toContain('include:app-cast')
+      expect(ids).toContain('include:cua-animations')
+      if (process.platform === 'darwin') expect(ids).toContain('include:cua-macos')
+      if (process.platform === 'win32') expect(ids).toContain('include:cua-windows')
+    }
+  } catch (error) {
+    const diagnostic = error instanceof DesktopHostFatalError
+      ? `${error.message}\n${error.diagnostic ?? ''}`
+      : error instanceof Error ? error.message : String(error)
+    throw new Error(diagnostic)
+  } finally {
+    await host.stop(started)
+  }
+  expect(reader.exitCode).toBeNull()
+  expect(reader.signalCode).toBeNull()
 }, 120_000)
 
 it('migrates a profile that still selects the retired Computer Use bundle', async () => {
@@ -109,28 +174,85 @@ it('keeps a missing host peer distinct from a missing plugin', async () => {
   const home = await temporaryHome()
   await installPlugin(join(home, 'profiles', 'node_modules', 'resolution-sample'), pluginEntry("import '@deepseek-ai/missing-host-peer'"))
   const peer = await boot(home, { plugin: 'resolution-sample' })
-  expect(peer.ok).toBe(false)
-  expect(peer.diagnostic).toContain('ERR_MODULE_NOT_FOUND')
+  expect(peer.ok, peer.diagnostic).toBe(true)
   expect(peer.diagnostic).toContain('@deepseek-ai/missing-host-peer')
   expect(peer.diagnostic).toContain('resolution-sample')
+  expect(peer.pluginFailures?.some(item => item.packageName === 'resolution-sample' || item.owner?.packageName === 'resolution-sample'), JSON.stringify(peer.pluginFailures)).toBe(true)
   expect(peer.diagnostic).not.toContain('host fallback from')
 
   const absentHome = await temporaryHome()
   const absent = await boot(absentHome, { plugin: 'resolution-absent' })
-  expect(absent.ok).toBe(false)
+  expect(absent.ok, absent.diagnostic).toBe(true)
   expect(absent.diagnostic).toContain('resolution-absent')
   expect(absent.diagnostic).not.toContain('@deepseek-ai/missing-host-peer')
   expect(absent.diagnostic).not.toContain('sample-ordinary-missing')
+}, 120_000)
+
+it('carries bundle owner metadata when a profile bundle fails to import', async () => {
+  const home = await temporaryHome()
+  const directory = join(home, 'profiles', 'node_modules', 'resolution-sample')
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'package.json'), JSON.stringify({
+    name: 'resolution-sample',
+    version: '1.0.0',
+    type: 'module',
+    dsh: { bundle: { patch: './cordis.patch.yml' } }
+  }))
+  await writeFile(join(directory, 'cordis.patch.yml'), '- insert:\n    - id: resolution-sample\n      name: resolution-sample\n')
+  await writeFile(join(directory, 'index.js'), "import '@deepseek-ai/missing-host-peer'\nexport function apply() {}\n")
+  const result = await boot(home, { bundles: ['resolution-sample'] })
+  expect(result.ok, result.diagnostic).toBe(true)
+  expect(result.pluginFailures?.some(item => item.owner?.packageName === 'resolution-sample'), JSON.stringify(result.pluginFailures)).toBe(true)
+}, 120_000)
+
+it('does not silently isolate an unknown handwritten row as an installed plugin', async () => {
+  const home = await temporaryHome()
+  const result = await boot(home, { prepare: async profile => {
+    await writeFile(join(profile, 'cordis.patch.yml'), `${COMPUTER_USE_OFF_PATCH}\n- insert:\n    - id: unknown-plugin\n      name: handwritten-missing\n`)
+  } })
+  expect(result.ok, result.diagnostic).toBe(false)
+  expect(result.diagnostic).toContain('handwritten-missing')
+}, 120_000)
+
+it('opts the normal Desktop child into trying installed plugins with stale bundle and entry requirements', async () => {
+  const home = await temporaryHome()
+  const directory = join(home, 'profiles', 'node_modules', 'resolution-sample')
+  const marker = join(home, 'trial-marker')
+  await installPlugin(directory, pluginEntry("const marker = 'tried'"))
+  await writeFile(join(directory, 'package.json'), JSON.stringify({
+    name: 'resolution-sample', version: '1.0.0', type: 'module', exports: { '.': './index.js' },
+    peerDependencies: { '@deepseek-ai/dsh': '0.1.7-rc.1' }, dsh: { bundle: { patch: './cordis.patch.yml' } }
+  }))
+  await writeFile(join(directory, 'cordis.patch.yml'), '- insert:\n    - id: stale-trial\n      name: resolution-sample\n')
+  const result = await boot(home, { bundles: ['resolution-sample'], marker })
+  expect(result.ok, result.diagnostic).toBe(true)
+  expect(await readFile(marker, 'utf8')).toBe('tried\n')
+  expect(result.enabledPlugins).toContain('include:stale-trial')
+}, 120_000)
+
+it('does not load a package listed in the desktop skip record', async () => {
+  const home = await temporaryHome()
+  const marker = join(home, 'skip-marker')
+  await installPlugin(join(home, 'profiles', 'node_modules', 'resolution-sample'), pluginEntry("import { marker } from 'sample-ordinary'"))
+  await installOrdinary(join(home, 'profiles', 'node_modules', 'resolution-sample'), 'should-not-load')
+  const result = await boot(home, {
+    marker,
+    plugin: 'resolution-sample',
+    skipPlugins: JSON.stringify([{ packageName: 'resolution-sample' }])
+  })
+  expect(result.ok, result.diagnostic).toBe(true)
+  await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(result.enabledPlugins ?? []).not.toContain('resolution-sample')
 }, 120_000)
 
 it('names a missing ordinary dependency instead of the plugin package', async () => {
   const home = await temporaryHome()
   await installPlugin(join(home, 'profiles', 'node_modules', 'resolution-sample'), pluginEntry("import 'sample-ordinary-missing'"))
   const result = await boot(home, { plugin: 'resolution-sample' })
-  expect(result.ok).toBe(false)
-  expect(result.diagnostic).toContain('ERR_MODULE_NOT_FOUND')
+  expect(result.ok, result.diagnostic).toBe(true)
   expect(result.diagnostic).toContain('sample-ordinary-missing')
   expect(result.diagnostic).toContain('resolution-sample')
+  expect(result.pluginFailures?.some(item => item.packageName === 'resolution-sample' || item.owner?.packageName === 'resolution-sample'), JSON.stringify(result.pluginFailures)).toBe(true)
   expect(result.diagnostic).not.toContain('@deepseek-ai/missing-host-peer')
   expect(result.diagnostic).not.toContain('host fallback from')
 }, 120_000)
@@ -178,7 +300,7 @@ async function installOrdinary(pluginDirectory: string, marker: string): Promise
   await writeFile(join(directory, 'index.js'), `export const marker = ${JSON.stringify(marker)}\n`)
 }
 
-async function boot(home: string, input: { marker?: string, plugin?: string, bundles?: string[], prepare?: (profile: string) => Promise<void> }): Promise<{ ok: boolean, diagnostic: string, enabledPlugins?: readonly string[] }> {
+async function boot(home: string, input: { marker?: string, plugin?: string, bundles?: string[], skipPlugins?: string, prepare?: (profile: string) => Promise<void> }): Promise<{ ok: boolean, diagnostic: string, enabledPlugins?: readonly string[], pluginFailures?: readonly { message?: string, packageName?: string, owner?: { packageName?: string } }[] }> {
   await ensureHostBundle()
   const profile = join(home, 'profiles', 'desktop')
   await mkdir(profile, { recursive: true })
@@ -189,7 +311,7 @@ async function boot(home: string, input: { marker?: string, plugin?: string, bun
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...(input.bundles ?? [])] } }
   }))
   await writeFile(join(profile, 'cordis.yml'), '[]\n')
-  await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+  await writeFile(join(profile, 'cordis.patch.yml'), input.bundles?.includes('@deepseek-ai/dsh-cua-bundle') ? '[]\n' : COMPUTER_USE_OFF_PATCH)
   const patch = join(home, 'resolution.patch.yml')
   const pluginRow = input.plugin === undefined ? '' : `- insert:\n    - id: ${input.plugin}\n      name: ${input.plugin}\n`
   await writeFile(patch, `${DESKTOP_SAFE_PRODUCT_PATCH}${pluginRow}`)
@@ -203,19 +325,28 @@ async function boot(home: string, input: { marker?: string, plugin?: string, bun
     profile: 'desktop',
     environment: {
       DSH_DESKTOP_PATCH_FILE: patch,
-      ...(input.marker === undefined ? {} : { DSH_RESOLUTION_MARKER: input.marker })
+      ...(input.marker === undefined ? {} : { DSH_RESOLUTION_MARKER: input.marker }),
+      ...(input.skipPlugins === undefined ? {} : { DSH_DESKTOP_SKIP_PLUGINS: input.skipPlugins })
     },
     primaryRuntime: join(home, 'unused-runtime')
   })
+  let started = false
   try {
     const ready = await host.start()
-    return { ok: true, diagnostic: JSON.stringify(ready.injections), enabledPlugins: ready.enabledPlugins }
+    started = true
+    return {
+      ok: true,
+      diagnostic: JSON.stringify({ injections: ready.injections, pluginFailures: ready.pluginFailures ?? [] }),
+      enabledPlugins: ready.enabledPlugins,
+      pluginFailures: ready.pluginFailures
+    }
   } catch (error) {
     const diagnostic = error instanceof DesktopHostFatalError
       ? `${error.message}\n${error.diagnostic ?? ''}`
       : error instanceof Error ? error.message : String(error)
     return { ok: false, diagnostic }
   } finally {
-    await host.stop().catch(() => undefined)
+    // Let this Host dispose its own plugins. Negative boot cases cannot acknowledge shutdown.
+    await host.stop(started)
   }
 }
