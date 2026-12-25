@@ -90,7 +90,7 @@ it('isolates a Computer Use runtime group import without losing the web-app bund
   expect(ready.enabledPlugins).toContain('include:session-controller')
 }, 45_000)
 
-it('clears late activation and skips a repeatedly stuck hand-written row until retry', async () => {
+async function handPluginFixture() {
   const home = await mkdtemp(join(tmpdir(), 'desktop-hand-row-'))
   const directory = join(home, 'profiles', 'desktop')
   const plugin = join(directory, 'node_modules', 'hand-plugin')
@@ -121,17 +121,26 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
     let resolveRecovered: (() => void) | undefined
     const recovered = new Promise<void>(resolve => { resolveRecovered = resolve })
     let lastRows: readonly { entryId?: string }[] = []
-    const createHost = async (skipAll = false) => new DesktopHostProcess({
+    type Phase = 'late' | 'skip-all' | 'hang-1' | 'hang-2' | 'skipped' | 'retry'
+    const createHost = async (phase: Phase) => new DesktopHostProcess({
       node: createRequire(import.meta.url)('electron') as string,
       entry: hostBundle,
       runtimeDir: resolve(import.meta.dirname, '../..'),
       projectDir: directory,
       dshHome: home,
       profile: 'desktop',
+      startupDeadlineMs: 45_000,
+      onOutput(source, chunk) {
+        if (source === 'stderr') {
+          for (const line of chunk.split('\n')) if (line.startsWith('startup wait:')) console.warn(phase, line)
+        }
+      },
       environment: {
         DSH_DESKTOP_PATCH_FILE: patch,
-        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(skipAll),
-        DSH_OPTIONAL_STARTUP_MS: '100',
+        DSH_DESKTOP_SKIP_PLUGINS: await controller.prepare(phase === 'skip-all'),
+        // Shared by the entire profile, including HMR before the required-entry audit.
+        // Only shorten the default on launches that intentionally block the import.
+        ...((phase === 'late' || phase.startsWith('hang-')) ? { DSH_OPTIONAL_STARTUP_MS: '5000' } : {}),
         HAND_PLUGIN_SIGNAL: signal
       },
       onPluginStatus: (rows, active) => {
@@ -143,46 +152,69 @@ it('clears late activation and skips a repeatedly stuck hand-written row until r
         })
       }
     })
-    const run = async (skipAll = false) => {
-      const child = await createHost(skipAll)
+    const run = async (phase: Phase) => {
+      const child = await createHost(phase)
       try {
         const ready = await child.start()
+        expect(ready.pluginFailures?.filter(row => row.entryId === 'hmr' || row.entryId === 'dsh-desktop-market-installer') ?? []).toEqual([])
         await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
+        if (phase === 'late') {
+          expect(ready.pluginFailures).toContainEqual(expect.objectContaining({ entryId: 'hand-plugin-row', stage: 'hang' }))
+          await controller.enterWorkspace()
+          expect(await readPluginSkipRecords(home)).toEqual([expect.objectContaining({ packageName: 'hand-plugin', entryId: 'hand-plugin-row', hangCount: 1 })])
+          await writeFile(signal, '')
+          let timer: ReturnType<typeof setTimeout> | undefined
+          try {
+            await Promise.race([recovered, new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error('late activation not reported')), 10_000)
+            })])
+          } finally {
+            clearTimeout(timer)
+          }
+          expect(await readPluginSkipRecords(home)).toEqual([])
+          expect(lastRows.some(row => row.entryId === 'hand-plugin-row')).toBe(false)
+        }
         return ready
+      } catch (cause) {
+        throw new Error(`hand-plugin ${phase}: ${String(cause)}`, { cause })
       } finally {
         await child.stop()
       }
     }
-    const host = await createHost()
-    try {
-      const ready = await host.start()
-      await controller.publish(ready.pluginFailures ?? [], ready.pluginActivations ?? [], () => {})
-      expect(ready.pluginFailures).toEqual(expect.arrayContaining([expect.objectContaining({ entryId: 'hand-plugin-row', stage: 'hang' })]))
-      await controller.enterWorkspace()
-      expect(await readPluginSkipRecords(home)).toEqual([expect.objectContaining({ packageName: 'hand-plugin', entryId: 'hand-plugin-row', hangCount: 1 })])
-      await writeFile(signal, '')
-      await Promise.race([recovered, new Promise((_, reject) => setTimeout(() => reject(new Error('late activation not reported')), 3_000))])
-      expect(await readPluginSkipRecords(home)).toEqual([])
-      expect(lastRows.some(row => row.entryId === 'hand-plugin-row')).toBe(false)
-    } finally {
-      await host.stop()
-    }
-    await rm(signal)
-    const row = { packageName: 'hand-plugin', entryId: 'hand-plugin-row' }
-    expect((await run(true)).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
-    expect(await readPluginSkipRecords(home)).toEqual([])
-    for (let i = 0; i < 2; i++) {
-      await run()
-      expect(controller.failures).toContainEqual(expect.objectContaining({ ...row, stage: 'hang', isolationOnly: true }))
-    }
-    const skipped = await run()
-    expect(skipped.pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', isolationOnly: true }))
-    expect(skipped.pluginFailures?.some(item => item.entryId === row.entryId && item.stage === 'hang')).toBe(false)
-    expect(await controller.retry(row.packageName, '1.0.0', row.entryId, async () => true)).toBe('saved')
-    await writeFile(signal, '')
-    expect((await run()).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
-    expect(await readPluginSkipRecords(home)).toEqual([])
+    return { home, signal, controller, run }
+  } catch (error) {
+    await rm(home, { recursive: true, force: true })
+    throw error
+  }
+}
+
+it('clears a hand-written row after late activation', async () => {
+  const { home, run } = await handPluginFixture()
+  try {
+    await run('late')
   } finally {
     await rm(home, { recursive: true, force: true })
   }
 }, 90_000)
+
+it('skips a repeatedly stuck hand-written row until retry', async () => {
+  const { home, signal, controller, run } = await handPluginFixture()
+  try {
+    const row = { packageName: 'hand-plugin', entryId: 'hand-plugin-row' }
+    expect((await run('skip-all')).pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', message: 'skipped for this launch' }))
+    expect(await readPluginSkipRecords(home)).toEqual([])
+    for (const phase of ['hang-1', 'hang-2'] as const) {
+      await run(phase)
+      expect(controller.failures).toContainEqual(expect.objectContaining({ ...row, stage: 'hang', isolationOnly: true }))
+    }
+    const skipped = await run('skipped')
+    expect(skipped.pluginFailures).toContainEqual(expect.objectContaining({ ...row, stage: 'skipped', isolationOnly: true }))
+    expect(skipped.pluginFailures?.some(item => item.entryId === row.entryId && item.stage === 'hang')).toBe(false)
+    expect(await controller.retry(row.packageName, '1.0.0', row.entryId, async () => true)).toBe('saved')
+    await writeFile(signal, '')
+    expect((await run('retry')).pluginActivations).toContainEqual({ ...row, pluginVersion: '1.0.0' })
+    expect(await readPluginSkipRecords(home)).toEqual([])
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+}, 180_000)

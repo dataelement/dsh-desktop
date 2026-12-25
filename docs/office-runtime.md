@@ -12,9 +12,13 @@ Python 和 wheel 的固定 URL/SHA-256 来源：[上游固定提交的 primary-r
 
 本地 macOS arm64 开发目录包实测 Office 资源约 205 MiB（包含 Python、numpy/pandas 与 Office 库）；这不是 DMG/NSIS 压缩增量。首次运行不做联网安装或 Profile 复制；安装时间增量取决于目标安装器的解压，需要原生产物对照测量。
 
+## 转换引擎的分发边界
+
+根清单将 WASM 0.2.4 固定为可选安装依赖，只用于区分分发目标。macOS 整包排除它，仅提供对应架构的原生引擎；原生引擎损坏时需修复安装，不会下载或切换备用引擎。Windows 和 Linux 仍强制要求 WASM：`npm run build` 和 builder 的 `beforePack` 都验证版本、预构建清单和四个输入的 SHA-256；组装及签名清单检查目标实际资源。Windows `--prepackaged` 重签不重新读取原始输入。
+
 ## Windows Office 转换引擎
 
-LibreOffice Kit 0.2.3 的 API 和 CLI 在选择 Windows 原生转换引擎时，先隐藏窗口、无文档启动一次 `dsoffice.exe`，等待它返回该版本的参数校验响应。如果 Windows 加载器因缺少 VC++ DLL 而提前退出，或 5 秒内没有收到预期响应，当前转换器使用随包的 WASM。发布检查要求 Windows 同时携带原生程序、WASM 清单、缓存模块和四份 Zstd 压缩资源。上游支持运行时启动探测后可移除此段补丁。
+LibreOffice Kit 0.2.5 的 API 和 CLI 在选择 Windows 原生转换引擎时，先隐藏窗口、无文档启动一次 `dsoffice.exe`，等待它返回该版本的参数校验响应。如果 Windows 加载器因缺少 VC++ DLL 而提前退出，或 5 秒内没有收到预期响应，当前转换器使用随包的 WASM。发布检查要求 Windows 同时携带原生程序、WASM 清单、缓存模块和四份 Zstd 压缩资源。上游支持运行时启动探测后可移除此段补丁。
 
 Windows 构建排除 WASM 包里的四个原始 `assets/dsoffice.*` 文件。`afterPack` 使用安装包内 `prebuilds.json` 的 SHA-256 验证构建输入，再逐个压缩到 `resources/office-wasm/*.zst`，随后生成运行时清单。0.2.3 四个文件的安装占用从 144.75 MiB 降至约 38 MiB。NSIS 会再压缩安装内容，下载体积须单独比较。
 
@@ -22,7 +26,7 @@ Windows 构建排除 WASM 包里的四个原始 `assets/dsoffice.*` 文件。`af
 
 ## Linux x64 Office 引擎与验收
 
-当前锁定的 LibreOffice Kit 0.2.3 在 Linux 上优先探测开发用的 native glibc 引擎，没有安装兼容 native 包时使用它正式声明的 `wasm` 引擎；这不是调用系统 `soffice` 的兜底。其 worker 实现提供 PDF 转换、表格重算和图片渲染，但源码具有实现不等于目标机器已验收。发布包必须携带 `@deepseek-ai/libreoffice-kit-wasm` 的 loader / wasm / data / metadata，且与 native 引擎一样从 ASAR 外的物理目录解析。只携带 Python 不足以启用 Office/PPT 预览。`dsh-office-kit` 和 PPT 运行时解析到同一份 kit。
+当前锁定的 LibreOffice Kit 0.2.5 在 Linux 上优先探测开发用的 native glibc 引擎，没有安装兼容 native 包时使用它正式声明的 `wasm` 引擎；这不是调用系统 `soffice` 的兜底。其 worker 实现提供 PDF 转换、表格重算和图片渲染，但源码具有实现不等于目标机器已验收。发布包必须携带 `@deepseek-ai/libreoffice-kit-wasm` 的 loader / wasm / data / metadata，且与 native 引擎一样从 ASAR 外的物理目录解析。只携带 Python 不足以启用 Office/PPT 预览。`dsh-office-kit` 和 PPT 运行时解析到同一份 kit。
 
 LibreOffice Kit 0.2.5 的 API、CLI 和 editor，以及 `dsh-office-kit` 的引擎解析，仍用 `!== undefined` 判断安装目录。Electron 对 ASAR 中不存在的路径返回 `null`，普通 Node 返回 `undefined`。补丁 [libreoffice-kit](../patches/@deepseek-ai+libreoffice-kit+0.2.5.patch) 和 [dsh-office-kit](../patches/@deepseek-ai+dsh-office-kit+0.3.0-rc.4.patch) 改为 `!= null`。kit 补丁另外保留 `renderImages` 的第三参数 `onImage(image, pageCount)`：原生 PNG 写完并校验后通知，WASM 路径按结果顺序通知。上游同时处理 `null` 和逐页通知后可以去掉这些补丁。真实存在但丢失 package.json 的 native 目录、无效 manifest 仍须 fail closed 并保留原始 cause。
 
