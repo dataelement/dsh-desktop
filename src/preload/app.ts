@@ -16,6 +16,7 @@ import { mountMacosPreviewChrome } from './macos-window-chrome'
 import { readDesktopBoot } from './boot-retry'
 import { mountWindowTheme } from './window-theme'
 import { mountDesktopUpdateUi } from './desktop-update-ui'
+import { mountPluginFailureNotice } from './plugin-failure-notice'
 import { markWindowsTitlebar, mountWindowsTitlebarLayout } from './windows-titlebar'
 import { mountSafeModeFrame } from './safe-mode-frame'
 import { isSafeModeRenderer } from '../main/shell/mobile-pairing'
@@ -71,10 +72,20 @@ if (appDocument) {
   const mountUpdateUi = () => { mountDesktopUpdateUi() }
   if (document.documentElement) mountUpdateUi()
   else document.addEventListener('DOMContentLoaded', mountUpdateUi, { once: true })
+  if (!isSafeModeRenderer(process.argv)) mountPluginFailureNotice()
   mountSafeModeFrame()
+  // Only acknowledge the Host that supplied this document's first boot payload.
+  let bootGeneration: number | undefined
   contextBridge.exposeInMainWorld('dshDesktopBoot', {
-    ready: () => readDesktopBoot(ipcRenderer),
-    failed: (message: string) => ipcRenderer.invoke(DESKTOP_IPC.bootFailed, message) as Promise<void>
+    ready: async () => {
+      const payload: unknown = await readDesktopBoot(ipcRenderer)
+      if (payload !== null && typeof payload === 'object' && 'generation' in payload && typeof payload.generation === 'number') {
+        bootGeneration ??= payload.generation
+      }
+      return payload
+    },
+    mounted: () => { void ipcRenderer.invoke(DESKTOP_IPC.enterWorkspace, bootGeneration).catch(console.error) },
+    failed: (message: unknown) => ipcRenderer.invoke(DESKTOP_IPC.bootFailed, message) as Promise<void>
   })
   contextBridge.exposeInMainWorld('__DSH_HOST_PATHS__', {
     pathFor: (file: File) => webUtils.getPathForFile(file)

@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { extractOffendingPlugins } from '../src/main/recovery/harness-log'
-import { listInstalledProfilePlugins, resolveStartupFailureOwners } from '../src/main/recovery/plugin-recovery'
+import { listInstalledProfilePlugins } from '../src/main/recovery/plugin-recovery'
+import { identifyStartupRecovery } from '../src/main/shell/plugin-failure-identify'
 import { disableProfilePlugin, listDisabledProfilePlugins } from '../src/main/profile/plugin-disable'
 
 const homes: string[] = []
@@ -21,12 +22,16 @@ describe('ordinary market recovery', () => {
     const manifest = JSON.stringify({ dependencies: { dshmarket: '1.15.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'dshmarket'] } } })
     await writeFile(join(directory, 'package.json'), manifest)
     await writeFile(join(market, 'package.json'), '{broken package')
-    expect(await listInstalledProfilePlugins(home, profile)).toEqual(['dshmarket'])
+    const installed = await listInstalledProfilePlugins(home, profile)
+    expect(installed).toEqual(['dshmarket'])
+    await expect(identifyStartupRecovery({
+      dshHome: home, profile, installed,
+      pluginFailures: [{ stage: 'prepare', owner: { packageName: 'dshmarket' } }]
+    })).resolves.toEqual({ plugins: ['dshmarket'], certain: true })
     expect(await disableProfilePlugin(home, 'dshmarket', profile)).toEqual({ ok: true, rows: [] })
     expect(await listDisabledProfilePlugins(home, ['dshmarket'], profile)).toEqual(['dshmarket'])
     expect(await readFile(join(directory, 'package.json'), 'utf8')).toBe(manifest)
     expect(await readFile(join(market, 'package.json'), 'utf8')).toBe('{broken package')
-    if (profile === 'web') expect(await resolveStartupFailureOwners(home, ['dshmarket'])).toEqual(['dshmarket'])
   })
 
   it.each([

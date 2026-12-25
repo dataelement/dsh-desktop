@@ -377,7 +377,7 @@ src/
 │   │   └── welcome/                 不移植。欢迎窗口、账号登录和 dsh 命令已登记 skipped
 │   ├── recovery/                    现有，由根目录和 state/ 合并
 │   │   ├── fatal-entry.ts           新增：接收壳层的致命失败，取代官方 fatal-recovery.ts
-│   │   ├── plugin-recovery.ts  plugin-recovery-detection.ts  plugin-recovery-market.ts  plugin-recovery-view.ts
+│   │   ├── plugin-recovery.ts  plugin-recovery-market.ts  plugin-recovery-view.ts
 │   │   ├── plugin-market-check.ts  workbench-market-recovery.ts
 │   │   ├── repair-agent.ts  repair-drafts.ts  repair-navigation.ts  repair-policy.ts
 │   │   ├── repair-job.ts  repair-agent-sessions.ts

@@ -1,11 +1,17 @@
 /** Version-sensitive Harness calls used by the desktop host. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
+import type { PluginActivation } from '../shared/plugin-startup-failure'
+import { isThirdPartyPackageName } from '../shared/plugin-package'
 import { acceptsDesktopCookie } from './authentication-provider'
 import type { QuitInspectionHost } from './quit-inspection'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-workspace'
-export { StartupError } from '@deepseek-ai/dsh-app-boot'
+export { inactiveEntries, StartupError } from '@deepseek-ai/dsh-app-boot'
+import { enableDesktopTrialProfile, loadProfileDirectory, readDisabledProfileBundles, readProfileManifest } from '@deepseek-ai/dsh-app-boot'
+import { join } from 'node:path'
+import type { FailureBundle } from './plugin-failure-status'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import { SAFE_MODE_PROFILE } from '../shared/safe-mode-profile'
 import { readInstallationPlugins } from './installation-plugins'
@@ -13,6 +19,108 @@ import { readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { SessionId, type SessionId as SessionIdentity } from '@deepseek-ai/dsh-session/types'
+
+/** The child owns one profile for its lifetime, including live recompositions. */
+export function loadHostProfile(name: string, dir: string, installAnchor: string) {
+  if (name === 'desktop' && process.env.DSH_DESKTOP_SAFE_MODE !== '1') enableDesktopTrialProfile(dir)
+  return loadProfileDirectory('dsh', dir, installAnchor)
+}
+
+/** Read only persisted profile choices, not the effective Loader tree: a
+ * temporarily skipped bundle is still installed and selected by the user. */
+export function readFailureBundles(dir: string, names: ReadonlySet<string>): Map<string, FailureBundle> {
+  const manifest = readProfileManifest('dsh', dir)
+  const selected = new Set(manifest.dsh?.profile?.bundles ?? [])
+  const disabled = readDisabledProfileBundles(dir)
+  const result = new Map<string, FailureBundle>()
+  for (const name of names) {
+    const installed = Object.hasOwn(manifest.dependencies ?? {}, name)
+    if (!installed && !selected.has(name)) continue
+    let version: string | undefined
+    if (installed && /^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*$/u.test(name)) {
+      try {
+        version = readProfileManifest('dsh', join(dir, 'node_modules', name)).version
+      } catch {
+        // Missing or malformed bundle manifests are themselves prepare failures.
+      }
+    }
+    result.set(name, { installed, enabled: selected.has(name) && !disabled.has(name), version })
+  }
+  return result
+}
+
+/** Resolve a hand-written bare package row without making Profile I/O fatal. */
+export function installedPluginActivation(dir: string, entryName: string, entryId: string): PluginActivation | undefined {
+  if (!isThirdPartyPackageName(entryName)) return undefined
+  try {
+    const installed = readFailureBundles(dir, new Set([entryName])).get(entryName)
+    return installed?.version === undefined ? undefined : { packageName: entryName, pluginVersion: installed.version, entryId }
+  } catch (error) {
+    console.error('Desktop Host: could not resolve hand-written plugin row', error instanceof Error ? error.name : 'unknown')
+    return undefined
+  }
+}
+
+export function onPluginInventoryChange(ctx: Context, invalidate: (name?: string, pendingVersion?: string) => void): void {
+  ctx.on('app-boot/config-reload', () => invalidate())
+  ctx.on('plugin-manager/changed', () => invalidate())
+  ctx.on('plugin-manager/operation', operation => {
+    if (operation.phase !== 'settled' || !operation.target || (operation.reason !== 'install' && operation.reason !== 'remove')) return
+    if (operation.application !== 'restart-required' && operation.application !== 'applied') return
+    const deferred = operation.reason === 'install' && operation.application === 'restart-required'
+    invalidate(operation.target, deferred ? operation.version : undefined)
+  })
+}
+
+/** Patched Loader metadata is scoped to an Entry, not a package or its children. */
+interface DesktopEntry extends Entry {
+  readonly _dshOwner?: { packageName?: string; version?: string; shipped?: boolean }
+  readonly _dshEntryId?: string
+  readonly _dshInitGeneration?: number
+  readonly __dshStuck?: boolean
+  _dshLoadCurrent?(generation: number): boolean
+}
+
+type ActivationFallback = (entryName: string, entryId: string) => PluginActivation | undefined
+
+function activeRow(entry: DesktopEntry, fallback?: ActivationFallback): PluginActivation | undefined {
+  const { _dshOwner: owner, _dshEntryId: entryId, _dshInitGeneration: generation } = entry
+  if (entry.fiber?.state !== 2 || !entryId || generation === undefined || !entry._dshLoadCurrent?.(generation)) return undefined
+  const name = entry.options.name
+  const resolved = owner?.packageName && owner.shipped === false && owner.version
+    ? { packageName: owner.packageName, pluginVersion: owner.version }
+    : fallback?.(name, entryId)
+  if (!resolved) return undefined
+  return { ...resolved, entryId }
+}
+
+/** Only a current, successfully activated instance can resolve a timeout.
+ * A timed-out import has no fiber yet, so pin its Loader generation as well. */
+export function watchPluginActivations(ctx: Context, recovered: (row: PluginActivation) => void, fallback?: ActivationFallback) {
+  const pending = new WeakMap<Entry, number>()
+  ctx.on('internal/status', fiber => {
+    const entry: DesktopEntry | undefined = fiber.entry
+    if (!entry || fiber.state !== 2 || !pending.has(entry)) return
+    // A synchronous apply can emit ACTIVE before registry.plugin returns the fiber to the Loader.
+    queueMicrotask(() => {
+      if (entry.fiber?.ctx.fiber !== fiber || pending.get(entry) !== entry._dshInitGeneration) return
+      const row = activeRow(entry, fallback)
+      if (!row) return
+      pending.delete(entry)
+      recovered(row)
+    })
+  })
+  return {
+    observe(entries: readonly { entry?: DesktopEntry | undefined }[]) {
+      for (const { entry } of entries) {
+        if (entry?.__dshStuck && entry._dshInitGeneration !== undefined) pending.set(entry, entry._dshInitGeneration)
+      }
+    },
+    initial() {
+      return [...ctx.loader.entries()].flatMap(entry => activeRow(entry, fallback) ?? [])
+    }
+  }
+}
 
 /** Keep the patched 0.2.3-alpha.3 resolved-profile extension at the upstream boundary. */
 export function runHostProfile(
