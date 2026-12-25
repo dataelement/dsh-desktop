@@ -163,7 +163,12 @@ it.each([true, false])('groups launch actions under one gear without a synthetic
   const view = await mountUtilities(bridge)
   const { container, trigger } = view
   try {
-    await view.update({ wide })
+    await view.update({ wide, settingsShortcut: { keys: ['⌘', ','], aria: 'Meta+,' } })
+    expect(trigger.getAttribute('aria-keyshortcuts')).toBe('Meta+,')
+    await view.update({ settingsShortcut: { keys: ['Ctrl', ','], aria: 'Control+,' } })
+    expect(trigger.getAttribute('aria-keyshortcuts')).toBe('Control+,')
+    await view.update({ settingsShortcut: undefined })
+    expect(trigger.hasAttribute('aria-keyshortcuts')).toBe(false)
     expect(container.querySelectorAll('button')).toHaveLength(1)
     expect(trigger.getAttribute('aria-label')).toBe('设置')
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')

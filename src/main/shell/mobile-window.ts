@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, nativeTheme, shell } from 'electron'
+import { BrowserWindow, dialog, nativeTheme } from 'electron'
 import type { DesktopLocale } from '../../shared/desktop-locale'
 import { desktopDailyText } from '../../shared/desktop-daily-messages'
 import { updateText } from '../../shared/desktop-update-messages'
@@ -82,16 +82,8 @@ async function openMobilePairing(options: MobilePairingOptions): Promise<Browser
       webSecurity: true
     }
   })
-  secureWindow(window)
-  // A pairing URL can contain credentials. Only open the fixed public link externally.
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === MOBILE_ENTERPRISE_URL) {
-      void shell.openExternal(MOBILE_ENTERPRISE_URL).catch((error: unknown) => {
-        console.error('[mobile-pairing] Failed to open enterprise page:', error)
-      })
-    }
-    return { action: 'deny' }
-  })
+  // Keep pairing credentials inside the window, including same-tab navigation.
+  secureWindow(window, { externalPopupUrl: MOBILE_ENTERPRISE_URL })
   window.show()
   window.focus()
   // Start without awaiting before requesting HTML, so the first page already

@@ -10,7 +10,7 @@ const en = {
   trayShow: 'Show DSH Desktop',
   appInstallFailed: 'Application installation did not finish.',
   repairNotReady: 'The repair core is not ready yet.',
-  mobileWindowTitle: 'Connect Mobile Device',
+  mobileWindowTitle: 'Connect phone',
   harnessStopFailed: 'Harness did not stop. Please try again.'
 } as const
 export type DesktopDailyMessageKey = keyof typeof en

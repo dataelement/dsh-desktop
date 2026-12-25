@@ -369,6 +369,7 @@ export function renderDesktopPairingPage(options: {
     refresh: zh ? '{time} 后刷新' : 'Refresh in {time}',
     expired: zh ? '二维码已过期，正在自动刷新…' : 'QR expired. Refreshing automatically…',
     tunnelError: zh ? '隧道建立失败：' : 'Tunnel failed: ',
+    wifiFailed: zh ? '未能切换到同一 Wi-Fi，请重试。' : 'Could not switch to Wi-Fi. Try again.',
     fallbackLink: zh ? '扫码打不开？换一条线路' : "Can't open? Try another link",
     fallbackLoading: zh ? '正在切换备用线路' : 'Switching to a backup link'
   }
@@ -410,6 +411,7 @@ h1{margin:14px 0 8px}
 .mode-btn svg,.copy svg,.keep svg{width:16px;height:16px;flex:none}
 .hint,.keep,.androidRow,.expires,.pin-hint,.pin-foot{font-size:12.5px;line-height:1.5;color:var(--light)}
 #modeHint{padding-left:2px;max-width:285px}
+#modeHint.switch-error{color:var(--error)}
 .pairing-content{position:relative;text-align:center;display:grid;place-items:center}
 #qrPanel{width:100%;display:flex;flex-direction:column;align-items:center}
 .qr{display:grid;place-items:center;border-radius:21px;width:224px;height:224px;overflow:hidden;background:#fff;box-shadow:0 0 0 .5px var(--edge),0 2px 5px #10121a08,0 12px 30px -12px var(--shadow)}
@@ -612,7 +614,7 @@ body:not(.phone-connected) .onPhone{display:none}
           <button id="btnLan" type="button" class="mode-btn${!internetSelected ? ' active' : ''}" aria-pressed="${!internetSelected}" onclick="switchMode(false)"${options.connected ? ' disabled' : ''}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.65"><path d="M1.7 7.2a12.3 12.3 0 0 1 16.6 0M4.65 10.25a8.1 8.1 0 0 1 10.7 0M7.42 13.18a4 4 0 0 1 5.16 0"/><circle cx="10" cy="16" r=".45" fill="currentColor"/></svg>${text.modeLan}</button>
           <button id="btnTunnel" type="button" class="mode-btn${internetSelected ? ' active' : ''}" aria-pressed="${internetSelected}" onclick="switchMode(true)"${options.connected ? ' disabled' : ''}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.6" ry="8"/><path d="M2 10h16"/></svg>${text.modeTunnel}</button>
         </div>
-        <p class="hint" id="modeHint">${internetSelected ? text.tunnelHint : text.lanHint}</p>
+        <p class="hint" id="modeHint" role="status">${internetSelected ? text.tunnelHint : text.lanHint}</p>
       </div>
       <div class="pairing-content">
         <div id="qrPanel"${hidden(!showPin)}>
@@ -668,7 +670,7 @@ body:not(.phone-connected) .onPhone{display:none}
   let tunnelActive=${Boolean(options.tunnelActive)},tunnelLoading=${Boolean(options.tunnelLoading)},selectedTunnelTab=${internetSelected},tunnelProvider=${JSON.stringify(options.tunnelProvider??null)};
   let phoneConnected=${options.connected},modeSwitching=false,copyFeedbackTimer=null;
   let pinConsent=${Boolean(options.pinConsent)},pinExpiresAt=${options.pinExpiresAt ?? 'null'},pinRevealed=${showPin},pinBusy=false,reopeningDeadPinggy=false;
-  let polling=false,mutation=0,lastQr='';
+  let polling=false,mutation=0,lastQr='',recheckWifi=false;
   const byId=id=>document.getElementById(id);
   function placeArt(connected){
     const art=document.querySelector('.device')
@@ -690,7 +692,10 @@ body:not(.phone-connected) .onPhone{display:none}
   function renderConnection(connected){
     const changed=phoneConnected!==connected
     const art=document.querySelector('.device')
-    if(changed)settleArt()
+    if(changed){
+      settleArt()
+      showActionError('')
+    }
     const animate=changed&&connected&&!document.hidden&&motionOK?.matches
     const start=animate?art.getBoundingClientRect():null
     byId('connection').classList.toggle('show',connected)
@@ -716,7 +721,7 @@ body:not(.phone-connected) .onPhone{display:none}
     lastQr=''
   }
   async function copyUrl(){
-    if(!pairingUrl)return
+    if(!pairingUrl||modeSwitching||tunnelLoading||selectedTunnelTab!==tunnelActive)return
     try{
       await navigator.clipboard.writeText(pairingUrl)
       showActionError('')
@@ -745,12 +750,14 @@ body:not(.phone-connected) .onPhone{display:none}
     byId('btnTunnel').disabled=disabled
     syncFallbackLink()
   }
-  function syncModeSelection(active){
+  function syncModeSelection(active,message=''){
     byId('btnLan').classList.toggle('active',!active)
     byId('btnTunnel').classList.toggle('active',active)
     byId('btnLan').setAttribute('aria-pressed',String(!active))
     byId('btnTunnel').setAttribute('aria-pressed',String(active))
-    byId('modeHint').textContent=active?T.tunnelHint:T.lanHint
+    const hint=byId('modeHint')
+    hint.classList.toggle('switch-error',!!message)
+    hint.textContent=message||(active?T.tunnelHint:T.lanHint)
   }
   function syncTunnelError(){
     const el=byId('tunnelError')
@@ -766,8 +773,12 @@ body:not(.phone-connected) .onPhone{display:none}
     if(selectedTunnelTab===enableTunnel&&tunnelActive===enableTunnel&&pairingUrl)return
     modeSwitching=true
     mutation++
+    recheckWifi=false
+    showActionError('')
     selectedTunnelTab=enableTunnel
-    showPendingTunnelLink()
+    // Hide the current internet code while switching to Wi-Fi, but keep it
+    // available for rollback. Never retain a LAN link on the internet tab.
+    if(enableTunnel||!tunnelActive)showPendingTunnelLink()
     syncModeControls(phoneConnected)
     syncModeSelection(enableTunnel)
     syncTunnelError()
@@ -778,10 +789,18 @@ body:not(.phone-connected) .onPhone{display:none}
         method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({enable:enableTunnel})
       })
       const data=await response.json()
-      if(!data.ok)throw new Error(data.error||T.actionError)
+      if(!data.ok||(!enableTunnel&&data.active))throw new Error(data.error||T.actionError)
       applyTunnelPayload(data)
     }catch(error){
-      byId('tunnelError').textContent=T.tunnelError+(error.message||error)
+      if(enableTunnel){
+        byId('tunnelError').textContent=T.tunnelError+(error.message||error)
+      }else{
+        // The response may have been lost after the bridge stopped the tunnel.
+        // Return to its last confirmed mode until a fresh poll can tell us.
+        recheckWifi=true
+        selectedTunnelTab=tunnelActive
+        syncModeSelection(selectedTunnelTab,T.wifiFailed)
+      }
       syncTunnelError()
     }finally{
       finishTunnelProgress()
@@ -794,6 +813,8 @@ body:not(.phone-connected) .onPhone{display:none}
     if(phoneConnected||modeSwitching||tunnelLoading||pinBusy||!tunnelActive||tunnelProvider!=='cloudflare')return
     modeSwitching=true
     mutation++
+    recheckWifi=false
+    syncModeSelection(true)
     syncPairingView()
     syncModeControls(phoneConnected)
     showActionError('')
@@ -920,7 +941,13 @@ body:not(.phone-connected) .onPhone{display:none}
       }
       if(tunnel.ok){
         const data=await tunnel.json();
-        if(revision===mutation&&!modeSwitching&&!pinBusy)applyTunnelPayload(data);
+        if(revision!==mutation||modeSwitching||pinBusy)return
+        if(recheckWifi&&!data.loading&&data.active===false&&!data.unexpectedlyClosed&&!data.error){
+          recheckWifi=false
+          selectedTunnelTab=false
+          syncModeSelection(false)
+        }
+        applyTunnelPayload(data)
       }
     }catch{
       // Keep the last working display on a transient status failure.

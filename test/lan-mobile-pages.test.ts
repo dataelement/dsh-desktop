@@ -546,6 +546,7 @@ describe('LAN mobile page', () => {
     const elements = pairingPageElements()
     elements.url.textContent = 'http://192.168.1.2/pair?token=test'
     elements.qrCode.innerHTML = '<svg id="lan"></svg>'
+    let active = false
     let release: (value: { ok: boolean; error?: string }) => void = () => undefined
     const fetch = async (input: string) => {
       if (input === '/desktop/tunnel/toggle') {
@@ -558,12 +559,16 @@ describe('LAN mobile page', () => {
         return { ok: true, json: async () => ({ connected: false }) }
       }
       if (input === '/desktop/tunnel/status') {
-        return { ok: true, json: async () => ({ active: false }) }
+        return { ok: true, json: async () => active
+          ? { active, pairingUrl: 'https://example.invalid/pair', qrSvg: '<svg id="remote"></svg>' }
+          : { active, pairingUrl: 'http://192.168.1.2/pair', qrSvg: '<svg id="lan"></svg>' }
+        }
       }
       throw new Error(`Unexpected request: ${input}`)
     }
     const api = runPairingScript(script ?? '', elements, fetch)
 
+    await new Promise<void>(resolve => setImmediate(resolve))
     const switching = api.switchMode(true)
     expect(elements.url.textContent).toBe('公网链接生成后会显示在这里')
     expect(elements.qrCode.innerHTML).toBe('')
@@ -572,8 +577,98 @@ describe('LAN mobile page', () => {
     await switching
     expect(elements.url.textContent).toBe('公网链接生成后会显示在这里')
     expect(elements.tunnelError.textContent).toContain('隧道建立失败')
+    await api.poll()
+    expect(elements.get('retryTunnel').hidden).toBe(false)
+    expect(elements.qrCode.innerHTML).toBe('')
     expect(elements.url.textContent).not.toContain('192.168')
+
+    // A late tunnel result must recover without a second click.
+    active = true
+    await api.poll()
+    expect(elements.get('retryTunnel').hidden).toBe(true)
+    expect(elements.tunnelError.hidden).toBe(true)
+    expect(elements.qrCode.hidden).toBe(false)
+    expect(elements.qrCode.innerHTML).toBe('<svg id="remote"></svg>')
+    expect(elements.url.textContent).toBe('https://example.invalid/pair')
   })
+
+  it.each(['refused', 'response lost', 'delayed switch', 'pin'] as const)(
+    'recovers from an unsuccessful switch to Wi-Fi (%s)', async outcome => {
+      const remote = 'https://example.invalid/pair?token=remote'
+      const lan = 'http://192.168.1.2/pair?token=lan'
+      const expiresAt = Date.now() + 60_000
+      const qrSvg = '<svg id="remote"></svg>'
+      const pin = outcome === 'pin'
+      const html = renderDesktopPairingPage({
+        qrSvg, pairingUrl: remote, expiresAt, locale: 'zh', connected: false,
+        tunnelActive: true, tunnelProvider: 'cloudflare', pinRevealed: pin, pairingPin: '123456'
+      })
+      const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? ''
+      const elements = pairingPageElements()
+      const { get, url, qrCode } = elements
+      url.textContent = remote
+      qrCode.innerHTML = qrSvg
+      const wifi = { active: false, pairingUrl: lan, qrSvg: '<svg id="lan"></svg>', expiresAt }
+      let switched = false
+      let count = 0
+      const api = runPairingScript(script, elements, async input => {
+        if (input === '/desktop/status') return { ok: true, json: async () => ({ connected: false }) }
+        if (input === '/desktop/tunnel/toggle') {
+          if (++count === 1) {
+            if (outcome === 'response lost') {
+              switched = true
+              throw new Error('Response lost')
+            }
+            return { ok: false, json: async () => ({ ok: false, error: 'Switch refused' }) }
+          }
+          switched = true
+          return { ok: true, json: async () => ({ ...wifi, ok: true }) }
+        }
+        expect(input).toBe('/desktop/tunnel/status')
+        return { ok: true, json: async () => switched ? wifi : {
+          active: true, provider: 'cloudflare', pairingUrl: remote, qrSvg, expiresAt,
+          pinRevealed: pin, pairingPin: '123456'
+        } }
+      })
+
+      // Let the initial status poll finish before testing a second, fresh poll.
+      await new Promise<void>(resolve => setImmediate(resolve))
+      const switching = api.switchMode(false)
+      expect(qrCode.hidden).toBe(true)
+      expect(get('urlRow').hidden).toBe(true)
+      await switching
+      expect(get('btnTunnel').classList.contains('active')).toBe(true)
+      expect(get('btnLan').disabled).toBe(false)
+      expect(get('modeHint').classList.contains('switch-error')).toBe(true)
+      expect(get('modeHint').textContent).toContain('Wi-Fi')
+      expect(get('pinPanel').hidden).toBe(!pin)
+      expect(get('qrPanel').hidden).toBe(pin)
+      expect(qrCode.innerHTML).toBe(qrSvg)
+      expect(url.textContent).toBe(remote)
+      if (!pin) expect(get('urlRow').hidden).toBe(false)
+
+      await api.poll()
+      if (outcome !== 'response lost') {
+        expect(get('modeHint').classList.contains('switch-error')).toBe(true)
+        expect(get('btnTunnel').classList.contains('active')).toBe(true)
+        if (pin) expect(get('pinValue').textContent).toBe('123456')
+        else expect(qrCode.hidden).toBe(false)
+        if (outcome === 'delayed switch') {
+          switched = true
+          await api.poll()
+        } else {
+          await api.switchMode(false)
+        }
+      }
+      expect(get('modeHint').classList.contains('switch-error')).toBe(false)
+      expect(get('modeHint').textContent).toContain('同一 Wi-Fi')
+      expect(get('btnLan').classList.contains('active')).toBe(true)
+      expect(get('pinPanel').hidden).toBe(true)
+      expect(qrCode.hidden).toBe(false)
+      expect(qrCode.innerHTML).toBe(wifi.qrSvg)
+      expect(url.textContent).toBe(lan)
+    }
+  )
 
   it('localizes both pairing surfaces from the desktop preference', () => {
     const desktop = renderDesktopPairingPage({
@@ -1025,7 +1120,7 @@ function runPairingScript(
   script: string,
   elements: { get(id: string): PairingElement },
   fetch: (input: string) => Promise<{ ok: boolean; json: () => Promise<unknown> }>
-): { switchMode: (enabled: boolean) => Promise<void> } {
+): { switchMode: (enabled: boolean) => Promise<void>; poll: () => Promise<void> } {
   const classList = () => {
     const values = new Set<string>()
     return {
@@ -1048,7 +1143,7 @@ function runPairingScript(
     'setTimeout',
     'location',
     'window',
-    `${script};return {switchMode}`
+    `${script};return {switchMode,poll}`
   )
   return run(
     {
@@ -1065,5 +1160,5 @@ function runPairingScript(
     },
     { reload: () => undefined },
     { close: () => undefined }
-  ) as { switchMode: (enabled: boolean) => Promise<void> }
+  ) as { switchMode: (enabled: boolean) => Promise<void>; poll: () => Promise<void> }
 }

@@ -229,7 +229,7 @@ window.__ModuleLoader__.load({
         strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true
       }, React.createElement('path', { d: launcherPaths[name] }))
     }
-    function DesktopLauncher({ t, menuText, wide, openSettings, settingsOpen }) {
+    function DesktopLauncher({ t, menuText, wide, openSettings, settingsOpen, settingsShortcut }) {
       const h = React.createElement
       const bridge = window.dshDesktop
       const [expanded, setExpanded] = React.useState(false)
@@ -286,7 +286,7 @@ window.__ModuleLoader__.load({
       const anchor = h(Tooltip, { label: message || label, side: 'top', portal: true },
         h('button', {
           type: 'button', 'data-dsh-settings-trigger': true, 'aria-label': label,
-          'aria-haspopup': 'menu', 'aria-expanded': expanded,
+          'aria-haspopup': 'menu', 'aria-expanded': expanded, 'aria-keyshortcuts': settingsShortcut?.aria,
           'aria-description': message || (connected ? t('phoneManage') : undefined),
           onClick: () => setExpanded(value => !value),
           onKeyDown: event => {

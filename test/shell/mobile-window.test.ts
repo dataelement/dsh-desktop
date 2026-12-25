@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MOBILE_ENTERPRISE_URL } from '../../src/main/mobile/lan-mobile-pages'
 import { presentMobilePairing } from '../../src/main/shell/mobile-window'
@@ -18,7 +19,10 @@ vi.mock('electron', () => ({
   BrowserWindow: vi.fn(function () {
     const window = {
       destroyed: false,
-      webContents: { setWindowOpenHandler: native.setWindowOpenHandler },
+      webContents: Object.assign(new EventEmitter(), {
+        setWindowOpenHandler: native.setWindowOpenHandler,
+        getURL: () => 'http://127.0.0.1:43128/desktop'
+      }),
       loadURL: vi.fn(async () => { native.events.push('load'); await native.load() }),
       show: vi.fn(() => { native.events.push('show') }),
       focus: vi.fn(),
@@ -31,7 +35,7 @@ vi.mock('electron', () => ({
   shell: { openExternal: native.openExternal },
   dialog: { showMessageBox: native.notice }, nativeTheme: { shouldUseDarkColors: false }
 }))
-vi.mock('../../src/main/security', () => ({ secureWindow: vi.fn() }))
+vi.mock('../../src/main/window-permissions', () => ({ installWindowPermissions: vi.fn() }))
 
 function deferred() {
   let resolve: () => void = () => {}
@@ -66,17 +70,25 @@ describe('formal shell mobile window', () => {
     expect(native.events).toEqual(['show', 'tunnel', 'load'])
     expect(value.toggleTunnel).toHaveBeenCalledWith(true)
     const { BrowserWindow } = await import('electron')
-    expect(BrowserWindow).toHaveBeenCalledWith(expect.objectContaining({ width: 660,
+    expect(BrowserWindow).toHaveBeenCalledWith(expect.objectContaining({ title: 'Connect phone', width: 660,
       height: process.platform === 'darwin' ? 424 : 460, minWidth: 380, minHeight: 380,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } }))
     tunnel.resolve()
   })
 
   it('opens only the public enterprise destination and never passes pairing data to the system browser', async () => {
-    await presentMobilePairing(options(bridge()))
+    const window = await presentMobilePairing(options(bridge()))
+    expect(native.setWindowOpenHandler).toHaveBeenCalledOnce()
     const open = native.setWindowOpenHandler.mock.calls[0]![0]
+    const contents = window!.webContents
+    const reload = { preventDefault: vi.fn() }
+    contents.emit('will-navigate', reload, contents.getURL())
+    expect(reload.preventDefault).not.toHaveBeenCalled()
     for (const url of ['http://127.0.0.1/desktop?k=secret', MOBILE_ENTERPRISE_URL + '?token=secret', 'https://example.com/']) {
       expect(open({ url })).toEqual({ action: 'deny' })
+      const navigation = { preventDefault: vi.fn() }
+      contents.emit('will-navigate', navigation, url)
+      expect(navigation.preventDefault).toHaveBeenCalledOnce()
     }
     expect(native.openExternal).not.toHaveBeenCalled()
     expect(open({ url: MOBILE_ENTERPRISE_URL })).toEqual({ action: 'deny' })

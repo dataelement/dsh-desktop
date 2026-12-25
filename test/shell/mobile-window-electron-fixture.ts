@@ -17,6 +17,7 @@ for (const name of ['userData', 'logs', 'crashDumps'] as const) {
 }
 app.on('window-all-closed', () => undefined)
 const bridges: LanMobileBridge[] = []
+let cancelNextSwitch = false
 const releasePending: Array<() => void> = []
 const watchdog = setTimeout(() => {
   console.error('Mobile fixture watchdog expired')
@@ -50,13 +51,51 @@ async function pageIs(window: BrowserWindow, expression: string): Promise<void> 
     if (matches === true) return
     await new Promise(resolve => setTimeout(resolve, 40))
   } while (Date.now() < deadline)
-  const detail: unknown = await window.webContents.executeJavaScript('document.body.innerText')
+  const detail: unknown = await window.webContents.executeJavaScript(
+    'Array.from(document.querySelectorAll("[id]")).filter(el => el.getClientRects().length).map(el => el.id)'
+  )
   throw new Error(`Page condition timed out: ${expression}\n${String(detail)}`)
 }
 
 const internet = 'document.getElementById("btnTunnel").getAttribute("aria-pressed") === "true"'
 const lan = 'document.getElementById("btnLan").getAttribute("aria-pressed") === "true"'
 const loading = 'document.getElementById("qrLoading").classList.contains("show")'
+
+// Use an isolated Chromium session for the phone. Only contact this fixture's
+// loopback bridge and provide the same forwarded headers as its test tunnel.
+async function acceptPairing(desktop: BrowserWindow, bridge: LanMobileBridge): Promise<void> {
+  const snapshot = bridge.snapshot()
+  const origin = `http://127.0.0.1:${snapshot.port}`
+  const link: string = await desktop.webContents.executeJavaScript('document.getElementById("url").textContent')
+  assert.ok(link === snapshot.pairingUrl && new URL(link).origin === origin)
+  const phone = new BrowserWindow({
+    show: false, width: 390, height: 820,
+    webPreferences: { partition: 'mobile-test', sandbox: true, contextIsolation: true, nodeIntegration: false }
+  })
+  const requests = phone.webContents.session.webRequest
+  requests.onBeforeRequest(({ url }, done) => done({ cancel: new URL(url).origin !== origin }))
+  requests.onBeforeSendHeaders(({ requestHeaders }, done) => done({
+    requestHeaders: { ...requestHeaders, 'cf-connecting-ip': '203.0.113.8', 'cf-ray': 'test-ray' }
+  }))
+  try {
+    await phone.loadURL(link)
+    await pageIs(phone, 'document.getElementById("pin")')
+    await pageIs(desktop, '!document.getElementById("pinPanel").hidden && document.getElementById("pinValue").textContent.length === 6')
+    const pin: string = await desktop.webContents.executeJavaScript('document.getElementById("pinValue").textContent')
+    await phone.webContents.executeJavaScript(`document.getElementById("pin").value = ${JSON.stringify(pin)}; document.getElementById("submit").click()`)
+    await pageIs(desktop, 'document.body.classList.contains("phone-connected") && document.getElementById("connection").offsetHeight > 0')
+    assert.equal(bridge.snapshot().connected, true)
+  } finally {
+    phone.destroy()
+  }
+  const reloaded = new Promise<void>(resolve => desktop.webContents.once('did-finish-load', () => resolve()))
+  await desktop.webContents.executeJavaScript('document.querySelector(".connection-actions button").click()')
+  await reloaded
+  await pageIs(desktop, `${internet} && !document.getElementById("qrCode").hidden && !document.body.classList.contains("phone-connected")`)
+  assert.equal(bridge.snapshot().connected, false)
+  assert.ok(bridge.snapshot().pairingUrl && bridge.snapshot().pairingUrl !== link)
+  console.log('PASS pair-and-disconnect')
+}
 
 async function acceptSuccessAndReuse(): Promise<void> {
   const pending = gate()
@@ -105,11 +144,33 @@ async function acceptSuccessAndReuse(): Promise<void> {
   await pageIs(window, `${internet} && !(${loading}) && !document.getElementById("urlRow").hidden && document.getElementById("url").textContent.startsWith("http://127.0.0.1:") && document.getElementById("qrCode").querySelector("svg")`)
   assert.equal(bridge.snapshot().tunnelActive, true)
   assert.equal(pinggyCalls, 0)
+  assert.equal(window.getTitle(), 'Connect phone')
+  if (process.platform === 'darwin') assert.deepEqual(window.getWindowButtonPosition(), { x: 17, y: 16 })
   console.log('PASS success')
 
-  // Execute the real page's LAN action, then close and reopen for a phone reconnect.
+  // Drop one real POST in Chromium. The renderer must roll back immediately and
+  // keep the same internet link usable while waiting for the next status poll.
+  const code = () => window.webContents.executeJavaScript(
+    '[document.getElementById("url").textContent, document.getElementById("qrCode").innerHTML]'
+  ) as Promise<[string, string]>
+  const original = await code()
+  cancelNextSwitch = true
+  await window.webContents.executeJavaScript('document.getElementById("btnLan").click()')
+  await pageIs(window, `${internet} && !(${loading}) && document.getElementById("modeHint").classList.contains("switch-error") &&
+    !document.getElementById("qrCode").hidden && !document.getElementById("urlRow").hidden`)
+  assert.equal(cancelNextSwitch, false)
+  const restored = await code()
+  assert.ok(original[0] === restored[0] && original[1] === restored[1], 'The original QR and link must match')
+  assert.equal(bridge.snapshot().tunnelActive, true)
+  assert.equal(stopped, 0)
+  await pageIs(window, 'document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
+  console.log('PASS wifi-switch-rollback')
+  await acceptPairing(window, bridge)
+
+  // Retry through the real page, then close and reopen for a phone reconnect.
   await window.webContents.executeJavaScript('document.getElementById("btnLan").click()')
   await pageIs(window, `${lan} && !(${loading}) && !document.getElementById("btnLan").disabled`)
+  await pageIs(window, '!document.getElementById("modeHint").classList.contains("switch-error")')
   assert.equal(bridge.snapshot().tunnelActive, false)
   assert.equal(stopped, 1)
   window.destroy()
@@ -177,6 +238,11 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     const url = new URL(details.url)
     const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    if (local && cancelNextSwitch && details.method === 'POST' && url.pathname === '/desktop/tunnel/toggle') {
+      cancelNextSwitch = false
+      callback({ cancel: true })
+      return
+    }
     if (!local && url.protocol !== 'data:') externalRequests.push(url.origin)
     callback({ cancel: !local && url.protocol !== 'data:' })
   })
