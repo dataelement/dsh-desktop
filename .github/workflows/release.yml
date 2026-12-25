@@ -10,6 +10,7 @@ on:
       - V0.9.1
       - V0.14.0
       - V0.15.0
+      - V0.17.0
   workflow_dispatch:
     inputs:
       mode:
