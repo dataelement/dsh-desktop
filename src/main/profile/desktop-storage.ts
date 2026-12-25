@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 export const STORAGE_FILENAME = 'desktop-storage.json'
@@ -20,6 +20,7 @@ export class DesktopStorageManager {
   private debounceMs: number
   private flushTimer?: NodeJS.Timeout
   private isDirty = false
+  private pendingWrite?: symbol
   private onError?: (error: Error, context: string) => void
 
   constructor(profileDirectory: string, options: DesktopStorageOptions = {}) {
@@ -104,6 +105,8 @@ export class DesktopStorageManager {
     }
     if (!this.isDirty) return
 
+    const write = Symbol()
+    this.pendingWrite = write
     this.isDirty = false
     const serialized = JSON.stringify(this.getAll(), null, 2)
     const tmpPath = `${this.filePath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
@@ -111,11 +114,21 @@ export class DesktopStorageManager {
     try {
       await mkdir(dirname(this.filePath), { recursive: true })
       await writeFile(tmpPath, serialized, 'utf8')
-      await rename(tmpPath, this.filePath)
+      // Keep the ownership check and replacement in one turn. A newer flush
+      // (including close or profile switch) may have committed while writing.
+      if (this.pendingWrite === write) {
+        renameSync(tmpPath, this.filePath)
+        this.pendingWrite = undefined
+        return
+      }
     } catch (error) {
-      this.isDirty = true
+      if (this.pendingWrite === write) {
+        this.pendingWrite = undefined
+        this.isDirty = true
+      }
       this.handleError(error, 'async-flush')
     }
+    await rm(tmpPath, { force: true }).catch(error => this.handleError(error, 'async-flush-cleanup'))
   }
 
   /**
@@ -126,8 +139,9 @@ export class DesktopStorageManager {
       clearTimeout(this.flushTimer)
       this.flushTimer = undefined
     }
-    if (!this.isDirty) return
+    if (!this.isDirty && !this.pendingWrite) return
 
+    this.pendingWrite = undefined
     this.isDirty = false
     const serialized = JSON.stringify(this.getAll(), null, 2)
     const tmpPath = `${this.filePath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
