@@ -48,6 +48,12 @@ describe('optional-capability product boundaries', () => {
     expect(uiCua?.disabled === true).toBe(platform !== 'darwin' && platform !== 'win32')
   })
 
+  it('keeps chat mode on the upstream web_search and web_fetch allowlist', async () => {
+    const source = await readFile(join(root, 'node_modules/@deepseek-ai/dsh-web-app/presets/chat.patch.yml'), 'utf8')
+    expect(source).toContain('allow: [web_search, web_fetch]')
+    expect(source).not.toMatch(/dsh-desktop-office|dsh-ppt-composer|dsh-desktop-workbenches|cua_run_code/)
+  })
+
   it('unpacks CUA payload directories including receipts and non-executable sidecars', async () => {
     const config = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { build: { asarUnpack: string[] } }
     const { minimatch } = require('minimatch') as { minimatch: (file: string, pattern: string) => boolean }
@@ -91,7 +97,7 @@ describe('optional-capability product boundaries', () => {
     }
   })
 
-  it.runIf(process.platform === 'win32')('ships the actual Windows helper selected by the installed provider', async () => {
+  it.runIf(process.platform === 'win32')('verifies the upstream Windows provider source payload including symbols', async () => {
     // This target-native check deliberately fails if the upstream optional package
     // omits native/bin, even when the unpack glob itself is correct.
     const { officialWindowsPayloadFiles } = require('../../scripts/cua-windows/official-payload.cjs') as { officialWindowsPayloadFiles: string[] }

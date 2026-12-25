@@ -15,7 +15,7 @@ const COMPUTER_USE_PACKAGES = [
   '@deepseek-ai/dsh-cua/runtime-group'
 ] as const
 
-const COMPUTER_USE_PACKAGE_NAMES = new Set<string>(COMPUTER_USE_PACKAGES)
+export const COMPUTER_USE_PACKAGE_NAMES: ReadonlySet<string> = new Set(COMPUTER_USE_PACKAGES)
 
 /**
  * True when a loader or prepare failure names a package the built-in switch

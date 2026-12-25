@@ -1,4 +1,5 @@
-import { disableProfilePlugin } from '../profile/plugin-disable'
+import { disableProfilePlugin, listDisabledProfilePlugins } from '../profile/plugin-disable'
+import { listInstalledProfilePlugins } from '../recovery/plugin-recovery'
 import type { PluginRecoveryLocale } from '../plugin-recovery-view'
 import { buildRepairPlan, type RepairPlan } from '../repair-policy'
 import { readStartupRecoveryNavigation, startupRecoveryPageUrl, startupRecoveryViewModel } from './startup-recovery'
@@ -18,6 +19,7 @@ export interface StartupRecoverySessionOptions {
   productName?: string
   /** Host failure lines already collected. The page classifies these; it does not invent a plan from them. */
   logs?: readonly string[]
+  notice?: string
   /** Reads the market and the repair journal. Defaults to disabling the named plugins. */
   loadPlan?: () => Promise<RepairPlan>
   upgradePlugin?: (name: string, version: string) => Promise<{ ok: boolean; detail?: string }>
@@ -34,8 +36,24 @@ export interface StartupRecoverySessionOptions {
   relaunch: () => void
   quit: () => void
   openLog: () => void
+  skipThirdPartyThisLaunch?: () => void | Promise<void>
+  skippedAllThirdParty?: boolean
+  /** Whole-package skips only; skipping a single entry leaves its siblings eligible. */
+  skippedPackages?: ReadonlySet<string>
+  enterSafeMode?: () => void
   /** Normal shutdown. A destroyed window by itself is not a shutdown. */
   isQuitting: () => boolean
+}
+
+async function canSkipRemainingPlugins(options: StartupRecoverySessionOptions): Promise<boolean> {
+  if (!options.skipThirdPartyThisLaunch || options.skippedAllThirdParty) return false
+  // The default market scope excludes built-in switches. The suspected plugins
+  // in the repair plan are not the inventory of selected third-party bundles.
+  const installed = await listInstalledProfilePlugins(options.dshHome, options.profile)
+  const remaining = installed.filter(name => !options.skippedPackages?.has(name))
+  if (!remaining.length) return false
+  const disabled = await listDisabledProfilePlugins(options.dshHome, remaining, options.profile)
+  return remaining.length > disabled.length
 }
 
 interface RecoveryRound {
@@ -51,11 +69,13 @@ interface RecoveryRound {
  */
 export async function runStartupRecovery(options: StartupRecoverySessionOptions): Promise<void> {
   const plugins = [...options.plugins]
-  let notice: string | undefined
+  let notice: string | undefined = options.notice
   let seq = 0
   while (!options.isQuitting()) {
     seq += 1
     const plan = await (options.loadPlan ?? (async () => buildRepairPlan({ plugins })))()
+    const canSkipThirdParty = plan.action === undefined && await canSkipRemainingPlugins(options)
+    if (options.isQuitting()) return
     const url = startupRecoveryPageUrl(startupRecoveryViewModel({
       message: options.message,
       plugins,
@@ -63,6 +83,8 @@ export async function runStartupRecovery(options: StartupRecoverySessionOptions)
       locale: options.locale,
       productName: options.productName,
       plan,
+      canSkipThirdParty,
+      canEnterSafeMode: options.enterSafeMode !== undefined,
       ...(options.logs === undefined ? {} : { logs: options.logs }),
       ...(notice === undefined ? {} : { notice })
     }), String(seq), options.theme)
@@ -105,6 +127,22 @@ export async function runStartupRecovery(options: StartupRecoverySessionOptions)
         options.openLog()
         notice = undefined
         continue
+      }
+      if (action === 'safe-mode' && options.enterSafeMode !== undefined) {
+        options.enterSafeMode()
+        return
+      }
+      if (action === 'skip-third-party' && canSkipThirdParty && options.skipThirdPartyThisLaunch !== undefined) {
+        if (!await canSkipRemainingPlugins(options) || options.isQuitting()) continue
+        try {
+          await options.skipThirdPartyThisLaunch()
+        } catch (error) {
+          console.error('desktop: failed to prepare one-time plugin skip', error)
+          notice = options.locale === 'zh' ? '无法保存本次跳过设置，请重试或查看日志。' : 'Could not save the one-time skip. Try again or check the log.'
+          continue
+        }
+        if (!options.isQuitting()) options.relaunch()
+        return
       }
       if (action === 'agent') {
         notice = options.locale === 'zh'

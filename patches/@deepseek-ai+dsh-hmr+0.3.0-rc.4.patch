@@ -1,0 +1,183 @@
+diff --git a/node_modules/@deepseek-ai/dsh-hmr/lib/index.js b/node_modules/@deepseek-ai/dsh-hmr/lib/index.js
+index 7156f344..c28b9df9 100644
+--- a/node_modules/@deepseek-ai/dsh-hmr/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-hmr/lib/index.js
+@@ -635,14 +635,14 @@ var ReloadModules = class ReloadModules {
+ 		});
+ 		return this;
+ 	}
+-	async importRemaining(loader, getOuterStack, primary) {
++	async importRemaining(loader, importModule, primary) {
+ 		const replacements = new ReloadModules();
+ 		for (const [originalNamespace, { filename }] of this.modules) {
+ 			if (filename === primary.filename) {
+ 				replacements.modules.set(originalNamespace, primary);
+ 				continue;
+ 			}
+-			const moduleNamespace = await loader.import(filename, getOuterStack);
++			const moduleNamespace = await importModule(filename);
+ 			const plugin = loader.unwrapExports(moduleNamespace);
+ 			replacements.modules.set(originalNamespace, {
+ 				filename,
+@@ -902,6 +902,7 @@ let Hmr = (() => {
+ 					if (!await this.applicationReady) return;
+ 					const batch = [...changed];
+ 					changed.clear();
++					if (this.stopWarning) return;
+ 					const includes = /* @__PURE__ */ new Set();
+ 					let fullReload = false;
+ 					for (const path of batch) {
+@@ -1069,7 +1070,6 @@ let Hmr = (() => {
+ 				});
+ 			}
+ 			for (const [job, plugin] of pending) if (ReloadModules.include(reloads, plugin, job, this.ctx.registry.get(plugin))) this.accepted.add(job.url);
+-			const rollback = this.evict(this.accepted);
+ 			const generations = [...reloads].map(([previous, info]) => ({
+ 				...info,
+ 				previous,
+@@ -1083,12 +1083,24 @@ let Hmr = (() => {
+ 					};
+ 				})
+ 			}));
++			this.checkReplacement(new Set(generations.flatMap(({ fibers }) => fibers.map(({ fiber }) => fiber))));
++			const rollback = this.evict(this.accepted);
+ 			const attempts = [];
++			// One deadline for the entire batch. Race the individual awaits, not
++			// partialReload itself: a late resolution must not resume replacement.
++			let timer;
++			const deadline = new Promise((_, reject) => {
++				timer = setTimeout(() => {
++					this.stopWarning = "hmr: module import timed out; restart required";
++					reject(new Error(this.stopWarning));
++				}, this.changeTimeout());
++			});
++			const importModule = (filename) => Promise.race([this.ctx.loader.import(filename, this.getOuterStack), deadline]);
+ 			try {
+ 				for (const generation of generations) {
+-					const moduleNamespace = await this.ctx.loader.import(generation.filename, this.getOuterStack);
++					const moduleNamespace = await importModule(generation.filename);
+ 					const replacement = this.ctx.loader.unwrapExports(moduleNamespace);
+-					const replacements = await generation.modules.importRemaining(this.ctx.loader, this.getOuterStack, {
++					const replacements = await generation.modules.importRemaining(this.ctx.loader, importModule, {
+ 						filename: generation.filename,
+ 						moduleNamespace,
+ 						plugin: replacement
+@@ -1104,6 +1116,8 @@ let Hmr = (() => {
+ 				handleError(this.ctx, e);
+ 				rollback();
+ 				throw e;
++			} finally {
++				clearTimeout(timer);
+ 			}
+ 			const reload = async (plugin, fibers, replacements = new ReloadModules(), activated = []) => {
+ 				for (const [previousFiber, implementation] of replacements.getActiveImplementations(this.ctx, plugin, fibers)) {
+@@ -1115,7 +1129,7 @@ let Hmr = (() => {
+ 					}
+ 					activated.push(fiber);
+ 				}
+-				await Promise.all(activated.map((fiber) => fiber.await()));
++				await this.waitForChange(activated, "activating");
+ 			};
+ 			const removed = /* @__PURE__ */ new Set();
+ 			try {
+@@ -1125,8 +1139,9 @@ let Hmr = (() => {
+ 					removed.add(plugin);
+ 					try {
+ 						this.ctx.registry.delete(plugin);
+-						await Promise.all(fibers.map(({ fiber }) => fiber.await()));
++						await this.waitForChange(fibers.map(({ fiber }) => fiber));
+ 					} catch (err) {
++						if (this.stopWarning) throw err;
+ 						this.ctx.logger.warn("failed to dispose plugin at %C", path);
+ 						this.ctx.logger.warn(err);
+ 					}
+@@ -1141,16 +1156,18 @@ let Hmr = (() => {
+ 				}
+ 			} catch (error) {
+ 				rollback();
++				if (this.stopWarning) throw error;
+ 				for (const { previous: plugin, fibers, activated } of attempts) {
+ 					if (!removed.has(plugin)) continue;
+ 					try {
+ 						for (const { runtime } of activated) if (runtime && this.ctx.registry.get(runtime.callback) === runtime) {
+ 							const replacementFibers = [...runtime.fibers];
+ 							this.ctx.registry.delete(runtime.callback);
+-							await Promise.allSettled(replacementFibers.map((fiber) => fiber.await()));
++							await this.waitForChange(replacementFibers);
+ 						}
+ 						await reload(plugin, fibers);
+ 					} catch (err) {
++						if (this.stopWarning) throw err;
+ 						this.ctx.logger.warn(err);
+ 					}
+ 				}
+@@ -1281,16 +1298,46 @@ let Hmr = (() => {
+ 			const required = url.startsWith("file:") ? commonJsCache()[fileURLToPath(url)] : void 0;
+ 			return [namespace, required?.loaded === true ? required.exports : void 0].filter((value) => value !== void 0).map((value) => this.ctx.loader.unwrapExports(value));
+ 		}
+-		/**
+-		* Carry out a planned replacement: expire its manifests, evict its modules without a backup, and stop its Loader
+-		* entries, so applying the generation imports the current files when it starts them.
+-		* @param plan The planned replacement.
+-		*/
++		// Reject the entire batch before eviction or registry deletion: unrelated
++		// healthy services cannot be restored after a stuck sibling blocks restart.
++		checkReplacement(fibers) {
++			for (const entry of this.ctx.loader.entries()) {
++				if (!entry.__dshStuck || !entry.fiber || !fibers.has(entry.fiber.ctx.fiber)) continue;
++				this.stopWarning = `hmr: ${entry.options.name} (${entry.options.id}) is stuck; restart required`;
++				throw new Error(this.stopWarning);
++			}
++		}
++		changeTimeout() {
++			const configured = Number(process.env.DSH_OPTIONAL_STARTUP_MS);
++			return Number.isFinite(configured) && configured > 0 ? configured : 3e4;
++		}
++		// Never start another implementation over work that may still own resources.
++		// Latch the barrier: registry deletion removes a timed-out fiber from later plans.
++		async waitForChange(fibers, stage = "stopping") {
++			const unsettled = new Set(fibers);
++			if (!unsettled.size) return;
++			const entries = [...this.ctx.loader.entries()].filter((entry) => unsettled.has(entry.fiber?.ctx.fiber));
++			const results = Promise.allSettled([...unsettled].map(async (fiber) => {
++				try { await fiber.await(); } finally { unsettled.delete(fiber); }
++			}));
++			let timer;
++			const done = await Promise.race([results, new Promise((resolve) => {
++				timer = setTimeout(resolve, this.changeTimeout());
++			})]);
++			clearTimeout(timer);
++			if (!done) {
++				const names = entries.filter((entry) => unsettled.has(entry.fiber?.ctx.fiber)).map((entry) => `${entry.options.name} (${entry.options.id})`);
++				this.stopWarning = `hmr: ${stage} ${unsettled.size} changed plugin(s) did not finish; restart required: ${names.join(", ") || "unknown"}`;
++				throw new Error(this.stopWarning);
++			}
++			if (stage === "activating") for (const result of done) if (result.status === "rejected") throw result.reason;
++		}
+ 		async stopPlanned(plan) {
++			this.checkReplacement(plan.fibers);
++			for (const plugin of plan.plugins) this.ctx.registry.delete(plugin);
++			await this.waitForChange(plan.fibers);
+ 			for (const manifest of plan.manifests) this.manifests.invalidate(manifest);
+ 			this.evict(plan.evicted);
+-			for (const plugin of plan.plugins) this.ctx.registry.delete(plugin);
+-			await Promise.allSettled([...plan.fibers].map((fiber) => fiber.await()));
+ 		}
+ 		/**
+ 		* Evict the loaded modules below the directories of mappings a recomposition dropped and expire their package
+@@ -1336,6 +1383,7 @@ let Hmr = (() => {
+ 			if (this.executing.getStore() !== true) throw new Error("HMR profile reconciliation must run inside runExclusive");
+ 			const profile = this.ownerContext.get("profileContext");
+ 			if (profile === void 0) throw new Error("HMR profile reconciliation requires profileContext");
++			if (this.stopWarning) return { warnings: [this.stopWarning], pending: [], restartReason: "module-comparison" };
+ 			const running = [...this.ctx.loader.entries()].filter((entry) => entry.fiber?.state === 2);
+ 			const mapped = mappedDirectories(this.ownerContext.get("pluginPackages")?.resolution);
+ 			let comparison;
+@@ -1362,6 +1410,7 @@ let Hmr = (() => {
+ 					await this.stopPlanned(plan);
+ 					return plan.pending;
+ 				}, pending);
++				if (this.stopWarning) return { warnings: [this.stopWarning], pending, restartReason: "module-comparison" };
+ 				await this.contained("expiring failed imports", () => {
+ 					if (unavailable) return;
+ 					const roots = compared?.roots ?? [realpathSync(profile.dir) + sep];

@@ -40,6 +40,49 @@ export function bundleEntryIds(patchText: string): string[] {
   return ids
 }
 
+function withoutComments(text: string): string {
+  return text.replace(/^[ \t]*#.*$/gm, '').trim()
+}
+
+function joinPatchEntry(text: string, block: string): { text: string } | { error: string } {
+  if (text.trim() === '') return { text: block }
+  const content = withoutComments(text)
+  const terminated = (value: string): string => (value.endsWith('\n') ? value : `${value}\n`)
+  if (content === '') return { text: `${terminated(text)}${block}` }
+  if (content === '[]' || content === '[ ]') {
+    return { text: `${terminated(text.replace(/^[ \t]*\[[ \t]*\][ \t]*(?:#.*)?(?:\r?\n|$)/m, '# []\n'))}${block}` }
+  }
+  const lastLine = text.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .pop() ?? ''
+  if (/^[[{]/.test(lastLine)) {
+    return { error: 'the patch layer ends in a top-level flow structure; tidy it into an entry list first' }
+  }
+  const document = parseDocument(text)
+  if (document.errors.length > 0 || !isSeq(document.contents)) {
+    return { error: 'the patch layer is not a valid entry list; fix the YAML first' }
+  }
+  return { text: `${terminated(text)}${block}` }
+}
+
+/**
+ * Append one top-level entry to a patch layer, as dsh-market's appendPatchEntry
+ * does: an empty or comment-only file takes the entry as is, the template's
+ * `[]` placeholder is commented out first, and anything that is not a block
+ * entry list is refused rather than made worse. The result is parsed again, so
+ * a layout the line checks miss is refused instead of breaking the next launch.
+ */
+export function appendPatchEntry(text: string, block: string): { text: string } | { error: string } {
+  const joined = joinPatchEntry(text, block)
+  if ('error' in joined) return joined
+  const document = parseDocument(joined.text)
+  if (document.errors.length > 0 || !isSeq(document.contents)) {
+    return { error: 'the entry cannot be added to this patch layer; tidy it into an entry list first' }
+  }
+  return joined
+}
+
 export interface PatchLayerPrune {
   text: string
   removed: string[]

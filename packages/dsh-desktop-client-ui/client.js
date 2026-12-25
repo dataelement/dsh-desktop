@@ -399,6 +399,223 @@ window.__ModuleLoader__.load({
       })
     }
 
+    const FAILURE_NS = 'desktopPluginFailures'
+    const failureMessages = {
+      zh: {
+        skipped: '已跳过，修复后请点重试', once: '本次未加载', timeout: '启动超时', failed: '未能启动',
+        market: '暂时无法安装、更新和卸载插件。', client: '页面加载失败', retryPage: '重试本页面同步',
+        retry: '重试', update: '详情与更新', disable: '停用', details: '插件详情', dismiss: '关闭', restart: '重启', logs: '查看日志', busy: '处理中…',
+        confirmDisable: '确认在当前配置中停用 {name}？插件文件和数据会保留。',
+        confirmRestart: '立即重启 Harness？正在运行的任务可能会中断。',
+        restartRequired: '插件已安装，重启 Harness 后生效。',
+        stale: '插件状态已变化，请查看插件详情。',
+        disabled: '已停用。', later: '操作已保存，重启后生效。', restartFailed: '重试设置已保存，但未能立即重启。请稍后手动重启 Harness。',
+        unavailable: '操作未完成，请查看插件详情或日志。'
+      },
+      en: {
+        skipped: 'Skipped. Retry after fixing', once: 'Not loaded this time', timeout: 'Startup timed out', failed: 'Failed to start',
+        market: 'Plugin installation, updates and removal are temporarily unavailable.', client: 'Page module failed to load', retryPage: 'Retry page sync',
+        retry: 'Retry', update: 'Details and updates', disable: 'Disable', details: 'Plugin details', dismiss: 'Dismiss', restart: 'Restart', logs: 'View logs', busy: 'Working…',
+        confirmDisable: 'Disable {name} in this profile? Its files and data will be kept.',
+        confirmRestart: 'Restart Harness now? This may interrupt running tasks.',
+        restartRequired: 'Plugin installed. Restart Harness to apply the change.',
+        stale: 'The plugin changed. Check its details.',
+        disabled: 'Disabled.', later: 'Saved. Restart to apply the change.', restartFailed: 'The retry was saved, but Harness could not restart now. Restart Harness manually later.',
+        unavailable: 'Action not completed. Check plugin details or logs.'
+      }
+    }
+
+    // Official package details own version selection, confirmation, update and rollback.
+    function pluginFailureActions(ctx, bridge, getManager) {
+      const unwrap = answer => {
+        if (!answer?.ok) throw new Error('Remote unavailable')
+        return answer.value
+      }
+      return async (action, row, t, current, retain) => {
+        const { name, version } = row
+        if (action === 'retryPage') {
+          const entries = ctx.get('modules').entries
+          if (entries.state.getSnapshot().syncing) return
+          await entries.retry()
+          return
+        }
+        if (action === 'details' || action === 'update') {
+          if (ctx.get('pluginNavigation').openBundle(name) === false) return 'unavailable'
+          return
+        }
+        if (action === 'retry' || action === 'logs' || action === 'restart') {
+          if (action === 'restart' && !window.confirm(t('confirmRestart'))) return
+          const reply = await (action === 'retry' ? bridge.retry(name, version, row.entryId) : action === 'logs' ? bridge.openLog() : window.dshDesktop.restartHarness())
+          if (action === 'retry' && reply?.cancelled) return
+          if (action === 'retry' && reply?.retrySaved) return 'restartFailed'
+          return !reply?.ok ? 'unavailable' : action === 'retry' ? 'later' : undefined
+        }
+        if (action !== 'disable' || !row.thirdParty || row.status === 'once') return 'unavailable'
+        const manager = getManager()
+        if (!manager) return 'unavailable'
+        const inventory = unwrap(await manager.listBundles({ names: [name] }))
+        if (manager !== getManager()) return 'unavailable'
+        const item = inventory.find(bundle => bundle.name === name)
+        if (!current() || !item?.installed || item.readOnlyReason || item.official || (version && version !== item.version)) return 'stale'
+        if (!item.enabled) return 'disabled'
+        if (!window.confirm(t('confirmDisable', { name }))) return
+        retain()
+        const change = unwrap(await manager.setBundleEnabled(name, false))
+        if (change?.application === 'restart-required') return 'later'
+        if (change?.application !== 'applied') return 'unavailable'
+        return 'disabled'
+      }
+    }
+
+    function FailureRow({ row, t, execute, dismiss, compact, retain, restartRequired, clientFailure, syncing }) {
+      const { detached, recurring } = row
+      const [feedback, setFeedback] = React.useState('')
+      const [secondary, setSecondary] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const active = React.useRef(false)
+      React.useEffect(() => {
+        active.current = true
+        return () => { active.current = false }
+      }, [])
+      const label = row.entryId ? `${row.name} (${row.entryId})` : row.name
+      const button = action => React.createElement('button', {
+        key: action, type: 'button', disabled: busy || (action === 'retry' && !row.version) || (action === 'retryPage' && syncing), 'aria-label': `${t(action)} ${label}`,
+        onClick: async () => {
+          if (action === 'dismiss') return dismiss(done || detached)
+          // Failed navigation must not erase a completed action.
+          const report = ['details', 'update', 'logs', 'restart', 'retryPage'].includes(action) ? setSecondary : setFeedback
+          setSecondary('')
+          setBusy(true)
+          try {
+            const next = await execute(action, row, t, () => active.current, retain)
+            if (active.current && next) report(next)
+          } catch (error) {
+            console.error(`[desktop] plugin failure action ${action} failed`, error)
+            if (active.current) report('unavailable')
+          } finally {
+            if (active.current) setBusy(false)
+          }
+        }
+      }, t(action))
+      // A receipt describes an earlier occurrence. On reactivation the Host
+      // owns the current state, even if the old disable completes late.
+      const stale = recurring && ['disabled', 'later'].includes(feedback)
+      React.useEffect(() => {
+        if (stale) { setFeedback(''); retain(false) }
+      }, [stale, retain])
+      const receipt = stale ? '' : feedback
+      const restart = restartRequired || receipt === 'later'
+      const done = restart || receipt === 'disabled'
+      const actions = row.status === 'client' ? ['retryPage', 'logs'] : row.status === 'once' ? []
+        : row.isolationOnly ? [restart ? 'restart' : 'retry', 'logs']
+        : restart ? ['restart', 'details'] : !row.thirdParty ? ['restart', 'logs']
+        : done || detached ? ['details', 'logs']
+          : compact ? ['retry', 'details'] : ['retry', 'update', 'disable', 'logs']
+      const result = done || detached
+      return React.createElement('div', { className: 'dsh-plugin-failure-row' },
+        React.createElement('span', null, `${label} · ${t(result ? receipt || (restartRequired ? 'restartRequired' : 'busy') : row.status)}`),
+        !result && row.name === 'dsh-desktop-market-installer' && React.createElement('span', null, t('market')),
+        clientFailure && React.createElement('span', null, t('client')),
+        clientFailure && button('retryPage'),
+        ...actions.map(button), (!compact || result) && button('dismiss'),
+        receipt && !result && React.createElement('span', null, t(receipt)),
+        busy && (!result || receipt) && React.createElement('span', null, t('busy')),
+        secondary && React.createElement('span', { role: 'status' }, t(secondary)))
+    }
+
+    const failureKey = row => row.status === 'restartRequired' ? JSON.stringify([row.name, row.version, row.status])
+      : JSON.stringify([row.name, row.version, row.entryId, row.status, row.thirdParty])
+
+    function PluginFailureNotice({ bridge, execute, t, clientState }) {
+      const page = React.useSyncExternalStore(clientState.subscribe, clientState.getSnapshot)
+      const [rows, setRows] = React.useState(new Map())
+      const [collapsed, setCollapsed] = React.useState(new Set())
+      const storageKey = 'dsh-desktop-plugin-notice-dismissed'
+      const [dismissed, setDismissed] = React.useState(() => {
+        try { return new Set(JSON.parse(window.localStorage.getItem(storageKey) || '[]')) }
+        catch { return new Set() }
+      })
+      React.useEffect(() => bridge.subscribe(next => setRows(previous => {
+        // Only confirmed operations survive removal. If a removed failure
+        // recurs, do not reuse an old success receipt.
+        const current = new Map()
+        for (const row of next) {
+          const key = failureKey(row)
+          if (current.has(key)) continue
+          const old = previous.get(key)
+          current.set(key, { ...row, retained: old?.retained, recurring: old?.detached || old?.recurring })
+        }
+        for (const [key, row] of previous) {
+          if (row.retained && !current.has(key)) current.set(key, { ...row, detached: true })
+        }
+        return current
+      })), [bridge])
+      const visible = [], compact = []
+      // A skipped bundle can have several failed entries, but its update and restart are package-wide.
+      const restarts = new Map()
+      // Only the official page store owns client failures. Never copy them into Host skip records.
+      const pageFailures = new Set(page.failures.map(failure => failure.id))
+      for (const [key, row] of rows) {
+        if (row.status === 'restartRequired') restarts.set(row.name, key)
+      }
+      for (const [key, row] of rows) {
+        const restartKey = restarts.get(row.name)
+        if (restartKey && (restartKey !== key || collapsed.has(restartKey))) continue
+        const retain = (value = true) => setRows(previous => {
+          const next = new Map(previous)
+          const item = previous.get(key)
+          if (item?.detached && !value) next.delete(key)
+          else if (item) next.set(key, { ...item, retained: value, recurring: false })
+          return next
+        })
+        const persistent = row.status === 'skipped' && row.thirdParty
+        const minimized = persistent && collapsed.has(key)
+        if (collapsed.has(`done:${key}`) || (!persistent && (row.status === 'once' ? collapsed : dismissed).has(key))) continue
+        const dismiss = done => {
+          if (row.retained) retain(false)
+          // Restart reminders belong to this Host: do not suppress them across page reloads.
+          if (restartKey) return setCollapsed(old => new Set(old).add(restartKey))
+          if (row.detached) return
+          if (persistent || row.status === 'once') return setCollapsed(old => new Set(old).add(done ? `done:${key}` : key))
+          const next = new Set([...dismissed, key].slice(-100))
+          setDismissed(next)
+          try { window.localStorage.setItem(storageKey, JSON.stringify([...next])) }
+          catch { /* In-memory dismissal still applies. */ }
+        }
+        const group = minimized ? compact : visible
+        group.push(React.createElement(FailureRow, {
+          clientFailure: pageFailures.delete(row.name), syncing: page.syncing,
+          key, row, t, execute, dismiss, retain, restartRequired: Boolean(restartKey), compact: minimized
+        }))
+      }
+      for (const name of pageFailures) {
+        const key = `client:${name}`
+        if (!collapsed.has(key)) visible.push(React.createElement(FailureRow, {
+          key, row: { name, status: 'client' }, t, execute, syncing: page.syncing,
+          dismiss: () => setCollapsed(old => new Set(old).add(key))
+        }))
+      }
+      const panel = (id, group) => group.length ? React.createElement('div', { id, role: 'status', className: 'dsh-plugin-failure' }, ...group) : null
+      return React.createElement(React.Fragment, null, panel('dsh-desktop-plugin-failure-notice', visible), panel('dsh-desktop-plugin-skip-retry', compact))
+    }
+
+    function installPluginFailureNotice(ctx) {
+      const bridge = window.dshDesktopPluginFailures
+      if (!bridge) return // Not a desktop application page, or Safe Mode.
+      ctx.effect(() => ctx.locale.register(FAILURE_NS, failureMessages))
+      // Only disabling needs the manager; keep the overlay available during Remote teardown.
+      let manager
+      ctx.inject(['remote', 'remote.pluginManager'], scoped => {
+        manager = scoped.remote.pluginManager
+        return () => { manager = undefined }
+      })
+      const execute = pluginFailureActions(ctx, bridge, () => manager)
+      ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+        name: 'shell.overlay', id: 'desktop-plugin-failures', locale: FAILURE_NS,
+        inject: () => ({ bridge, execute, t: ctx.locale.bind(FAILURE_NS), clientState: ctx.get('modules').entries.state })
+      }, PluginFailureNotice))
+    }
+
     const inject = ['locale', 'slots', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs', 'theme']
     function apply(ctx) {
       // Shared page surfaces: keep the built-in light palette and lift dark greys together.
@@ -410,6 +627,7 @@ window.__ModuleLoader__.load({
       }))
       installConfiguredLinkClicks(ctx)
       applyRepair(ctx)
+      installPluginFailureNotice(ctx)
       ctx.effect(() => ctx.locale.register(ACTIONS_NS, actionMessages))
       const actionText = ctx.locale.bind(ACTIONS_NS)
       ctx.effect(() => ctx.locale.register(ENTERPRISE_NS, {
@@ -430,6 +648,11 @@ window.__ModuleLoader__.load({
         const style = document.createElement('style')
         style.id = id
         style.textContent = `${templateControlsCss}
+          .dsh-plugin-failure { position:fixed; z-index:1000; top:48px; right:16px; max-width:min(720px,calc(100vw - 32px)); max-height:32vh; overflow:auto; border-radius:10px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); box-shadow:0 4px 16px color-mix(in srgb,currentColor 18%,transparent); pointer-events:auto; -webkit-app-region:no-drag; }
+          #dsh-desktop-plugin-skip-retry { top:auto; bottom:16px; }
+          .dsh-plugin-failure-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 14px; overflow-wrap:anywhere; }
+          .dsh-plugin-failure-row button { color:inherit; background:var(--dsw-alias-bg-layer-1); border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:6px; padding:4px 8px; cursor:pointer; }
+          .dsh-plugin-failure-row button:disabled { cursor:wait; opacity:.6; }
           /* A 20% coat of the current tint leaves 80% of the original backdrop visible. */
           @media not (prefers-reduced-transparency: reduce) {
             html[data-platform="darwin"]:not([data-fullscreen]) div:not([data-shortcut-modal]):has(> [data-window-drag] [data-sidebar-toggle]) {

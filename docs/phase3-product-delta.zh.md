@@ -90,7 +90,7 @@ npm run package:mac:arm64
 
 | 功能 | 相对官方 | 使用路径 | 测试 |
 | --- | --- | --- | --- |
-| 致命失败 | 不弹出官方 `DesktopFatalRecovery`，也不整批禁用第三方插件。先写入调用方传入的 `DSH_HOME/fatal-report.json`，抹掉 `token` 查询参数，进程退出前等这份报告写完。能点名的第三方插件进入上一节的启动修复页；其它失败是一条不含认证参数的短对话框，并写出崩溃日志路径 | 制造一次非插件启动失败后，临时 `harness/fatal-report.json` 存在，短对话框不含 `token` | `npm test -- test/recovery/fatal-entry.test.ts`。该测试同时确认壳不引用官方恢复对话框、更新目录和旧入口。窗口还没看到带日志路径的短对话框 |
+| 致命失败 | 不弹出官方 `DesktopFatalRecovery`，也不整批禁用第三方插件。先写入调用方传入的 `DSH_HOME/fatal-report.json`，抹掉 `token` 查询参数，进程退出前等这份报告写完。普通 profile 的失败进入上一节的启动修复页：能点名插件时停用或升级它；认不出插件时说明原因未知，并提供「本次不加载第三方插件启动」。Safe Mode 下的失败，或修复页打不开时，才是一条不含认证参数的短对话框，并写出崩溃日志路径 | 制造一次非插件启动失败后，临时 `harness/fatal-report.json` 存在，短对话框不含 `token` | `npm test -- test/recovery/fatal-entry.test.ts`。该测试同时确认壳不引用官方恢复对话框、更新目录和旧入口。窗口还没看到带日志路径的短对话框 |
 | 快捷键 | 偏好写在 `userData/keybindings.json`。页面标记 `data-platform`，不标记网页快捷键。侧边栏浏览器客人可以接收匹配的快捷键。没有强制更新遮罩，所以不按遮罩挡住按键。文件菜单跟在应用菜单后面 | 应用内快捷键设置会写入上面的文件。macOS「文件」菜单有「关闭页面或窗口」 | `npm test -- test/shell/keyboard.test.ts`。2026-11-06 窗口文档上没有快捷键标记，没有在窗口里改一次快捷键 |
 | 侧边栏浏览器 | 不另写官方 `browser-guests`。沿用现有客人策略：每个工作区一个隔离分区，不能打开 Harness 端口，也不能下载或要权限 | 应用页里由官方侧边栏浏览器发起打开网页时，壳创建隔离 webview。匹配的快捷键送到已打开的浏览器页 | `npm test -- test/sidebar-browser.test.ts`。2026-11-06 窗口里侧边栏浏览器框架数量是 0，没有打开一个网页 |
 | 文件拖放 | 页面只能拖出 Host 授权过的会话文件，或壳写下的临时副本。渲染进程不能直接提交本机路径。会话地址解析经过 `src/host/upstream-api.ts` | 在会话里拖出一个已授权的文件到桌面。未授权的本机路径不会被打开 | `npm test -- test/shell/file-drag.test.ts`。窗口还没拖过文件 |
