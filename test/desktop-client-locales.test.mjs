@@ -204,6 +204,20 @@ it.each([true, false])('groups launch actions under one gear without a synthetic
   } finally { await view.dispose() }
 })
 
+it('shows the repair mode name when the language changes with the gear menu open', async () => {
+  const view = await mountUtilities({ openRepairAgent: vi.fn() })
+  try {
+    await view.toggle()
+    for (const [locale, label] of Object.entries({
+      zh: '维修模式', en: 'Repair mode', ja: '修復モード', es: 'Modo de reparación',
+      fr: 'Mode réparation', de: 'Reparaturmodus', ru: 'Режим восстановления', pt: 'Modo de reparo'
+    })) {
+      await view.language(locale)
+      expect(view.container.querySelector('[data-dsh-repair-entry]').textContent, locale).toBe(label)
+    }
+  } finally { await view.dispose() }
+})
+
 it('keeps live phone state ahead of a late snapshot and localizes the connected menu', async () => {
   let notify
   let finish
