@@ -402,6 +402,7 @@ button:disabled{cursor:default;opacity:.58}button:active:not(:disabled){opacity:
 h1,h2{font-size:25px;line-height:1.3;letter-spacing:-.026em;font-weight:600}
 h1{margin:14px 0 8px}
 .intro{color:var(--sub);font-size:13.5px;line-height:1.62;max-width:19.6em;text-wrap:pretty}
+.intro span{white-space:nowrap}
 .mode-switch{border-radius:10px;display:flex;background:var(--base);padding:3px;width:min(250px,100%);position:relative;margin:23px 0 10px;box-shadow:inset 0 0 0 .5px #18203009}
 .mode-switch:before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:7px;background:var(--button);box-shadow:0 1px 3px #11121a20,inset 0 .75px 0 var(--rim),0 0 0 .5px var(--edge);transition:transform .24s cubic-bezier(.22,.8,.24,1)}
 .mode-switch:has(#btnTunnel.active):before{transform:translateX(100%)}
@@ -557,7 +558,7 @@ body:not(.phone-connected) .onPhone{display:none}
   .pairing-content{max-width:none}
   .pairing .device{display:block;width:90px;margin:0}
   h1{font-size:clamp(16px,4vw,20px)}
-  .intro{font-size:12px;line-height:1.52;margin-left:0}.intro br{display:none}
+  .intro{font-size:12px;line-height:1.52;margin-left:0}
   .mode-switch{margin:12px 0 6px}
   .mode-btn,#modeHint{font-size:11.5px}
   .mode-btn svg{display:none}
@@ -579,7 +580,6 @@ body:not(.phone-connected) .onPhone{display:none}
 @media(max-width:599px) and (min-height:590px) and (max-height:692px){
   .pairing{gap:10px;padding-block:40px 10px}
   .pairing .device{width:91px}
-  .intro br{display:none}
   .mode-switch{margin-top:10px}
   .qr{width:184px;height:184px}#qrCode svg{width:162px;height:162px}
   footer{padding:5px}
@@ -609,7 +609,7 @@ body:not(.phone-connected) .onPhone{display:none}
       <div class="lead">
         ${pairingDevices}
         <h1>${text.heading}</h1>
-        <p class="intro">${zh ? `用手机相机扫码，在浏览器中打开 ${shortName}。<br>无需安装 App。` : `Scan with your phone’s camera to open ${shortName} in your browser. No app needed.`}</p>
+        <p class="intro">${zh ? `用手机相机扫码，在浏览器中打开 ${shortName}。<span>无需安装 App。</span>` : `Scan to open ${shortName} in your phone’s browser. No app needed.`}</p>
         <div class="mode-switch" role="group" aria-label="${zh ? '连接方式' : 'Connection type'}">
           <button id="btnLan" type="button" class="mode-btn${!internetSelected ? ' active' : ''}" aria-pressed="${!internetSelected}" onclick="switchMode(false)"${options.connected ? ' disabled' : ''}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.65"><path d="M1.7 7.2a12.3 12.3 0 0 1 16.6 0M4.65 10.25a8.1 8.1 0 0 1 10.7 0M7.42 13.18a4 4 0 0 1 5.16 0"/><circle cx="10" cy="16" r=".45" fill="currentColor"/></svg>${text.modeLan}</button>
           <button id="btnTunnel" type="button" class="mode-btn${internetSelected ? ' active' : ''}" aria-pressed="${internetSelected}" onclick="switchMode(true)"${options.connected ? ' disabled' : ''}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.6" ry="8"/><path d="M2 10h16"/></svg>${text.modeTunnel}</button>

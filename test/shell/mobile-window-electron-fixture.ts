@@ -106,6 +106,7 @@ async function acceptSuccessAndReuse(): Promise<void> {
     harnessUrl: () => undefined,
     port: 0,
     locale: 'en',
+    productName: 'DSH Desktop Dev',
     createCloudflareTunnel: async port => {
       cloudflareCalls += 1
       await pending.promise
