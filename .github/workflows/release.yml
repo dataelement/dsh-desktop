@@ -471,6 +471,12 @@ jobs:
       - name: Build isolated Windows development package
         if: ${{ !startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'development') }}
         run: node scripts/verify/verify-target.mjs win32 x64 && node scripts/release/electron-builder-windows.mjs --win --x64 --publish never --config electron-builder.dev.cjs
+      - name: Remove macOS metadata from Windows package
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))
+        shell: pwsh
+        env:
+          WINDOWS_PACKAGE_DIR: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))) && 'dist' || 'dist-dev' }}
+        run: node scripts/release/clean-windows-metadata.mjs "$env:WINDOWS_PACKAGE_DIR/win-unpacked"
       - name: Test installer failure cancellation on Windows
         env:
           DSH_TEST_NSIS: '1'
@@ -673,6 +679,7 @@ jobs:
           # A missing archive or any failed signing/repackaging step blocks publication.
           test -s "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked.tar.gz"
           tar -xzf "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked.tar.gz" -C "$WINDOWS_SIGNING_WORK_DIR/release"
+          node scripts/release/clean-windows-metadata.mjs "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked"
           JSIGN_JAR="$JSIGN_JAR" JSIGN_PIN_FILE="$pin_file" \
             node scripts/release/sign-windows-unpacked.mjs "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked"
           rm -f "$WINDOWS_SIGNING_WORK_DIR/release"/*.exe "$WINDOWS_SIGNING_WORK_DIR/release"/*.blockmap
