@@ -687,6 +687,9 @@ jobs:
             node scripts/release/electron-builder-windows.mjs --win --x64 --publish never \
             --prepackaged "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked" \
             --config.directories.output="$WINDOWS_SIGNING_WORK_DIR/release"
+          # electron-builder can copy Finder metadata back while rebuilding from a prepackaged tree.
+          # Remove it again before the strict runtime inventory runs.
+          node scripts/release/clean-windows-metadata.mjs "$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked"
           # Hash the signed resources without writing back into the application.
           resources="$WINDOWS_SIGNING_WORK_DIR/release/win-unpacked/resources"
           sidecar="$WINDOWS_SIGNING_WORK_DIR/release/dsh-desktop-windows-x64.runtime.json"
