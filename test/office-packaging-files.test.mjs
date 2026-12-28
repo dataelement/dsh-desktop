@@ -46,6 +46,7 @@ it.each([
       for (const prefix of ['node_modules', 'node_modules/a/node_modules']) {
         const includes = file => filter(join(root, prefix, file), { isDirectory: () => false })
         expect(includes('plugin/lib/index.js.map')).toBe(false)
+        expect(includes('plugin/data.map')).toBe(true)
         expect(includes('plugin/lib/index.js')).toBe(true)
         const wasm = '@deepseek-ai/libreoffice-kit-wasm/'
         expect(includes(wasm + 'prebuilds.json')).toBe(platform !== 'mac')

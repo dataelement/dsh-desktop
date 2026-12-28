@@ -370,7 +370,13 @@
     "files": [
       "out/**/*",
       "node_modules/**/*",
-      "!node_modules/**/*.map",
+      "!node_modules/**/*.js.map",
+      "!node_modules/**/*.mjs.map",
+      "!node_modules/**/*.cjs.map",
+      "!node_modules/**/*.ts.map",
+      "!node_modules/**/*.mts.map",
+      "!node_modules/**/*.cts.map",
+      "!node_modules/**/*.css.map",
       "!node_modules/dsh-ppt-composer{,/**}",
       "!node_modules/dsh-ppt{,/**}",
       "!node_modules/dsh-desktop-office/sources{,/**}",
@@ -380,7 +386,13 @@
         "to": "node_modules/dsh-ppt-composer",
         "filter": [
           "**/*",
-          "!**/*.map"
+          "!**/*.js.map",
+          "!**/*.mjs.map",
+          "!**/*.cjs.map",
+          "!**/*.ts.map",
+          "!**/*.mts.map",
+          "!**/*.cts.map",
+          "!**/*.css.map"
         ]
       },
       {
@@ -388,7 +400,13 @@
         "to": "node_modules/dsh-ppt",
         "filter": [
           "**/*",
-          "!**/*.map"
+          "!**/*.js.map",
+          "!**/*.mjs.map",
+          "!**/*.cjs.map",
+          "!**/*.ts.map",
+          "!**/*.mts.map",
+          "!**/*.cts.map",
+          "!**/*.css.map"
         ]
       },
       "package.json",
