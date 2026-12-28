@@ -78,8 +78,8 @@ it('uses Harness locale for every desktop client action and keeps registrations 
 
 // Exercise the desktop slot with React. The public Menu primitive owns placement,
 // keyboard navigation and focus. Simulate only its conditional row lifecycle here.
-function Menu({ anchor, open, children, onClose, side, portal }) {
-  return React.createElement(React.Fragment, null, anchor, open && React.createElement('div', {
+function Menu({ anchor, open, children, onClose, side, portal, className }) {
+  return React.createElement('span', { className }, anchor, open && React.createElement('div', {
     role: 'menu', 'data-side': side, 'data-portal': portal,
     onKeyDown: event => { if (event.key === 'Escape') onClose() }
   }, children))
@@ -172,9 +172,11 @@ it.each([true, false])('groups launch actions under one gear without a synthetic
     expect(container.querySelectorAll('button')).toHaveLength(1)
     expect(trigger.getAttribute('aria-label')).toBe('设置')
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
-    expect(trigger.textContent).toBe('')
+    expect(trigger.textContent).toBe(wide ? '设置' : '')
     expect(trigger.querySelector('svg')).not.toBeNull()
-    expect(window.getComputedStyle(trigger).width).toBe('36px')
+    expect(window.getComputedStyle(trigger.parentElement).width).toBe('100%')
+    expect(window.getComputedStyle(trigger).width).toBe(wide ? '100%' : '36px')
+    expect(window.getComputedStyle(trigger).height).toBe(wide ? '44px' : '36px')
     const other = document.createElement('button')
     container.append(other)
     expect(window.getComputedStyle(other).width).not.toBe('36px')
@@ -235,6 +237,7 @@ it('keeps live phone state ahead of a late snapshot and localizes the connected 
     expect(view.container.querySelector('[data-dsh-repair-entry]')).toBeNull()
     await view.language('en')
     expect(view.trigger.getAttribute('aria-label')).toBe('Settings')
+    expect(view.trigger.textContent).toBe('Settings')
     expect(view.container.querySelector('small').textContent).toBe('Connected')
     expect(view.container.querySelector('[data-dsh-team-entry]').textContent).toBe('Team deployment and support')
     await act(async () => { notify({ connected: false }) })
