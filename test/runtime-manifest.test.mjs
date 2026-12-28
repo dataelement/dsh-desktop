@@ -251,7 +251,15 @@ it.each([...(process.platform === 'darwin' ? [['darwin', 'arm64'], ['darwin', 'x
 })
 it.each(['win32', 'linux'])('blocks missing assembled WASM payloads on %s', async platform => {
   const product = runtimeRequirements(process.cwd(), platform, 'x64')
-  const files = product.files.filter(file => file.path.includes('office-wasm') || file.path.includes('libreoffice-kit-wasm/'))
+  const required = platform === 'win32'
+    ? ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata'].map(name => ({ path: 'office-wasm/' + name + '.zst' }))
+    : ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata'].map(name => ({
+      path: 'app.asar/node_modules/@deepseek-ai/libreoffice-kit-wasm/assets/' + name,
+      unpacked: true,
+      executable: false
+    }))
+  for (const file of required) expect(product.files).toContainEqual(file)
+  const files = required
   const requirements = { ...policy, files, forbiddenFiles: product.forbiddenFiles }
   const options = { platform, arch: 'x64' }
   const location = file => file.path.startsWith('app.asar/') ? join(source, file.path.slice(9)) : join(resources, file.path)
