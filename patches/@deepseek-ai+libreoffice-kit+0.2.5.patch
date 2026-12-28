@@ -1,5 +1,5 @@
 diff --git a/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js b/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js
-index 6b6c352..f882136 100755
+index 6b6c352..d347c46 100755
 --- a/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js
 +++ b/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js
 @@ -6,7 +6,7 @@ import { closeSync, constants, createWriteStream, lstatSync, readSync, readdirSy
@@ -11,7 +11,26 @@ index 6b6c352..f882136 100755
  import { EventEmitter } from "node:events";
  import { Readable } from "node:stream";
  import { finished } from "node:stream/promises";
-@@ -1065,9 +1065,26 @@ function plan(ready, request) {
+@@ -791,6 +791,18 @@ function nativeEnvironment(profile, programDirectory, source = process.env, plat
+ 		SAL_DISABLE_DEFAULTPRINTER: "1"
+ 	});
+ }
++/** Create an operation-owned scratch directory with a Windows user-local fallback. */
++async function officeScratch(prefix) {
++	try {
++		return await mkdtemp(join(tmpdir(), prefix));
++	} catch (error) {
++		if (process.platform !== "win32" || !["EACCES", "EPERM", "ENOENT"].includes(error?.code)) throw error;
++		const local = process.env.LOCALAPPDATA;
++		const root = local && isAbsolute(local) ? join(local, "dsh-desktop", "office-tmp") : join(homedir(), "AppData", "Local", "dsh-desktop", "office-tmp");
++		await mkdir(root, { recursive: true, mode: 448 });
++		return mkdtemp(join(root, prefix));
++	}
++}
+ /**
+ * Prepare short Windows engine paths owned by the caller's private profile.
+ * @param engine - Verified engine installation; its resources remain in place.
+@@ -1065,9 +1077,26 @@ function plan(ready, request) {
  		})
  	};
  }
@@ -39,7 +58,7 @@ index 6b6c352..f882136 100755
  	signal.throwIfAborted();
  	await mkdir(profile, { mode: 448 });
  	await prepareNativeFontProfile(profile, substitutions);
-@@ -1237,6 +1254,8 @@ async function renderImagesWithNative(request) {
+@@ -1237,6 +1266,8 @@ async function renderImagesWithNative(request) {
  					rectangle: region.rectangle,
  					byteLength: png.byteLength
  				});
@@ -48,7 +67,7 @@ index 6b6c352..f882136 100755
  			}
  			child.stdin.end("DONE\n");
  			if ((await response()).kind !== "done") throw new Error("LibreOffice native renderer did not finish.");
-@@ -1568,7 +1587,8 @@ const ENGINE_PREFIX = "@deepseek-ai/libreoffice-kit";
+@@ -1568,7 +1599,8 @@ const ENGINE_PREFIX = "@deepseek-ai/libreoffice-kit";
  * @returns true when at least one resolution directory holds the package.
  */
  function installedPackageExists(name) {
@@ -58,7 +77,7 @@ index 6b6c352..f882136 100755
  }
  /**
  * Return the optional package target for the current process ABI.
-@@ -1619,6 +1639,27 @@ function resolvedManifest(packageFile, name) {
+@@ -1619,6 +1651,28 @@ function resolvedManifest(packageFile, name) {
  	if (!file) throw new Error(`Engine package resolver returned a path that is not a file for ${name}: ${packageFile}`);
  	return packageFile;
  }
@@ -79,14 +98,15 @@ index 6b6c352..f882136 100755
 +			reject(error ?? new Error("Unexpected helper response"));
 +		});
 +	}).catch((error) => {
-+		console.warn("LibreOfficeKit: Windows helper startup probe failed; selecting WASM", error.code ?? error.message);
++		const code = typeof error?.code === "number" ? `0x${(error.code >>> 0).toString(16).padStart(8, "0")}` : error?.code ?? "unknown";
++		console.warn("LibreOfficeKit: Windows helper startup probe failed; selecting WASM", JSON.stringify({ code, signal: error?.signal ?? null, killed: error?.killed === true }));
 +		return false;
 +	});
 +}
  /**
  * Whether a resolver failure reports the named package as absent rather than broken.
  * Node resolution also raises MODULE_NOT_FOUND for other modules, so the default resolver must name this package; a
-@@ -1656,7 +1697,9 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
+@@ -1656,7 +1710,9 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
  			const engine = await readEngine(packageFile, "native", target);
  			const minimum = glibcVersion(engine.glibcMinimum);
  			const host = glibcVersion(details.header?.glibcVersionRuntime);
@@ -97,7 +117,7 @@ index 6b6c352..f882136 100755
  			reason = `${name} requires glibc ${engine.glibcMinimum} or newer; this host has glibc ${details.header?.glibcVersionRuntime}`;
  		}
  	}
-@@ -1669,7 +1712,7 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
+@@ -1669,7 +1725,7 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
  		if (packageExists(wasm)) throw new Error(`Installed LibreOfficeKit package is incomplete: ${wasm}`, { cause: error });
  		throw new Error(`No usable native LibreOfficeKit engine is available on this host (${reason}), and the portable WASM engine is not installed. Install it with: npm install ${wasm}@${ENGINE_VERSIONS.wasm}`, { cause: error });
  	}
@@ -106,7 +126,7 @@ index 6b6c352..f882136 100755
  }
  async function engineAsset(root, value, name, kind) {
  	const path = asset(root, value);
-@@ -1678,8 +1721,8 @@ async function engineAsset(root, value, name, kind) {
+@@ -1678,8 +1734,8 @@ async function engineAsset(root, value, name, kind) {
  	if (name === "executable" && process.platform !== "win32" && !(status.mode & 73)) throw new Error("Installed LibreOfficeKit executable is not executable.");
  	return path;
  }
@@ -117,7 +137,7 @@ index 6b6c352..f882136 100755
  	const [pkg, manifest] = await Promise.all([readFile(packageFile, "utf8").then((text) => JSON.parse(text)), readFile(resolve(root, "prebuilds.json"), "utf8").then((text) => JSON.parse(text))]);
  	const engine = manifest.engine;
  	if (pkg.name !== `${ENGINE_PREFIX}-${target}` || pkg.version !== ENGINE_VERSIONS[target] || manifest.version !== pkg.version || manifest.schemaVersion !== 1 || manifest.status !== "built" || engine === void 0 || engine.kind !== backend || manifest.platform !== target) throw new Error(`Installed LibreOfficeKit ${backend} package has an incompatible or incomplete manifest.`);
-@@ -1696,6 +1739,11 @@ async function readEngine(packageFile, backend, target) {
+@@ -1696,6 +1752,11 @@ async function readEngine(packageFile, backend, target) {
  			...glibcFloor
  		};
  	}
@@ -129,7 +149,16 @@ index 6b6c352..f882136 100755
  	return {
  		backend,
  		root,
-@@ -2233,7 +2281,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2171,7 +2232,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+ 			stopped.throwIfAborted();
+ 			output = await open(request.outputPath, "wx", 384);
+ 			const sourceBytes = await readBounded(request.inputPath, resolvedOptions.maxInputBytes, stopped, "input");
+-			scratch = await mkdtemp(join(tmpdir(), "libreoffice-kit-"));
++			scratch = await officeScratch("libreoffice-kit-");
+ 			const fonts = await snapshot(stopped);
+ 			const result = await runWorker({
+ 				bytes: sourceBytes,
+@@ -2233,7 +2294,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  			}
  		}
  	}
@@ -138,7 +167,16 @@ index 6b6c352..f882136 100755
  		await acquire(signal);
  		const deadline = new AbortController();
  		const stopped = AbortSignal.any([signal, deadline.signal]);
-@@ -2259,7 +2307,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2246,7 +2307,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+ 			await mkdir(request.outputDir, { mode: 448 });
+ 			owned = true;
+ 			const source = await readBounded(request.inputPath, resolvedOptions.maxInputBytes, stopped, "input");
+-			scratch = await mkdtemp(join(tmpdir(), "libreoffice-kit-images-"));
++			scratch = await officeScratch("libreoffice-kit-images-");
+ 			const fonts = await snapshot(stopped);
+ 			const result = await runWorker({
+ 				bytes: source,
+@@ -2259,7 +2320,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  				fontCache: [...shared.fontCache.values()]
  			}, stopped, (entries) => mergeCache(fonts.generation, entries));
  			let images;
@@ -153,7 +191,7 @@ index 6b6c352..f882136 100755
  			else if ("fonts" in result) {
  				const profile = join(scratch, "profile");
  				images = await renderImagesWithNative({
-@@ -2272,6 +2326,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2272,6 +2339,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  					substitutions: result.substitutions,
  					missingFonts: result.missingFonts,
  					operation: request,
@@ -161,7 +199,7 @@ index 6b6c352..f882136 100755
  					signal: stopped
  				});
  			} else throw new ConversionError("failed", "Image worker did not return its manifest.");
-@@ -2312,8 +2367,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2312,8 +2380,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  	const converter = {
  		backend: engine.backend,
  		render: (request, signal) => submit(request, "render", signal),
@@ -188,7 +226,7 @@ index 1706515..80a488a 100644
  /**
  * Return the optional package target for the current process ABI.
 diff --git a/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js b/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
-index 44c1256..d0884ff 100644
+index 44c1256..e47de9c 100644
 --- a/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
 +++ b/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js
 @@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, mkdtemp, open, readFile, rm, stat, symlink, unl
@@ -200,7 +238,31 @@ index 44c1256..d0884ff 100644
  import { EventEmitter } from "node:events";
  import { Readable } from "node:stream";
  import { finished } from "node:stream/promises";
-@@ -1063,9 +1063,26 @@ function plan(ready, request) {
+@@ -789,6 +789,23 @@ function nativeEnvironment(profile, programDirectory, source = process.env, plat
+ 		SAL_DISABLE_DEFAULTPRINTER: "1"
+ 	});
+ }
++/**
++ * Create an operation-owned scratch directory. Some managed Windows machines
++ * deny the inherited TEMP directory to packaged applications; keep the
++ * fallback private to the current user instead of turning a usable WASM
++ * engine into an opaque EPERM conversion failure.
++ */
++async function officeScratch(prefix) {
++	try {
++		return await mkdtemp(join(tmpdir(), prefix));
++	} catch (error) {
++		if (process.platform !== "win32" || !["EACCES", "EPERM", "ENOENT"].includes(error?.code)) throw error;
++		const local = process.env.LOCALAPPDATA;
++		const root = local && isAbsolute(local) ? join(local, "dsh-desktop", "office-tmp") : join(homedir(), "AppData", "Local", "dsh-desktop", "office-tmp");
++		await mkdir(root, { recursive: true, mode: 448 });
++		return mkdtemp(join(root, prefix));
++	}
++}
+ /**
+ * Prepare short Windows engine paths owned by the caller's private profile.
+ * @param engine - Verified engine installation; its resources remain in place.
+@@ -1063,9 +1080,26 @@ function plan(ready, request) {
  		})
  	};
  }
@@ -228,7 +290,7 @@ index 44c1256..d0884ff 100644
  	signal.throwIfAborted();
  	await mkdir(profile, { mode: 448 });
  	await prepareNativeFontProfile(profile, substitutions);
-@@ -1235,6 +1252,8 @@ async function renderImagesWithNative(request) {
+@@ -1235,6 +1269,8 @@ async function renderImagesWithNative(request) {
  					rectangle: region.rectangle,
  					byteLength: png.byteLength
  				});
@@ -237,7 +299,7 @@ index 44c1256..d0884ff 100644
  			}
  			child.stdin.end("DONE\n");
  			if ((await response()).kind !== "done") throw new Error("LibreOffice native renderer did not finish.");
-@@ -1566,7 +1585,8 @@ const ENGINE_PREFIX = "@deepseek-ai/libreoffice-kit";
+@@ -1566,7 +1602,8 @@ const ENGINE_PREFIX = "@deepseek-ai/libreoffice-kit";
  * @returns true when at least one resolution directory holds the package.
  */
  function installedPackageExists(name) {
@@ -247,7 +309,7 @@ index 44c1256..d0884ff 100644
  }
  /**
  * Return the optional package target for the current process ABI.
-@@ -1617,6 +1637,27 @@ function resolvedManifest(packageFile, name) {
+@@ -1617,6 +1654,28 @@ function resolvedManifest(packageFile, name) {
  	if (!file) throw new Error(`Engine package resolver returned a path that is not a file for ${name}: ${packageFile}`);
  	return packageFile;
  }
@@ -268,14 +330,15 @@ index 44c1256..d0884ff 100644
 +			reject(error ?? new Error("Unexpected helper response"));
 +		});
 +	}).catch((error) => {
-+		console.warn("LibreOfficeKit: Windows helper startup probe failed; selecting WASM", error.code ?? error.message);
++		const code = typeof error?.code === "number" ? `0x${(error.code >>> 0).toString(16).padStart(8, "0")}` : error?.code ?? "unknown";
++		console.warn("LibreOfficeKit: Windows helper startup probe failed; selecting WASM", JSON.stringify({ code, signal: error?.signal ?? null, killed: error?.killed === true }));
 +		return false;
 +	});
 +}
  /**
  * Whether a resolver failure reports the named package as absent rather than broken.
  * Node resolution also raises MODULE_NOT_FOUND for other modules, so the default resolver must name this package; a
-@@ -1654,7 +1695,9 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
+@@ -1654,7 +1713,9 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
  			const engine = await readEngine(packageFile, "native", target);
  			const minimum = glibcVersion(engine.glibcMinimum);
  			const host = glibcVersion(details.header?.glibcVersionRuntime);
@@ -286,7 +349,7 @@ index 44c1256..d0884ff 100644
  			reason = `${name} requires glibc ${engine.glibcMinimum} or newer; this host has glibc ${details.header?.glibcVersionRuntime}`;
  		}
  	}
-@@ -1667,7 +1710,7 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
+@@ -1667,7 +1728,7 @@ async function resolveEngine(resolvePackage = installedEnginePackage, packageExi
  		if (packageExists(wasm)) throw new Error(`Installed LibreOfficeKit package is incomplete: ${wasm}`, { cause: error });
  		throw new Error(`No usable native LibreOfficeKit engine is available on this host (${reason}), and the portable WASM engine is not installed. Install it with: npm install ${wasm}@${ENGINE_VERSIONS.wasm}`, { cause: error });
  	}
@@ -295,7 +358,7 @@ index 44c1256..d0884ff 100644
  }
  async function engineAsset(root, value, name, kind) {
  	const path = asset(root, value);
-@@ -1676,8 +1719,8 @@ async function engineAsset(root, value, name, kind) {
+@@ -1676,8 +1737,8 @@ async function engineAsset(root, value, name, kind) {
  	if (name === "executable" && process.platform !== "win32" && !(status.mode & 73)) throw new Error("Installed LibreOfficeKit executable is not executable.");
  	return path;
  }
@@ -306,7 +369,7 @@ index 44c1256..d0884ff 100644
  	const [pkg, manifest] = await Promise.all([readFile(packageFile, "utf8").then((text) => JSON.parse(text)), readFile(resolve(root, "prebuilds.json"), "utf8").then((text) => JSON.parse(text))]);
  	const engine = manifest.engine;
  	if (pkg.name !== `${ENGINE_PREFIX}-${target}` || pkg.version !== ENGINE_VERSIONS[target] || manifest.version !== pkg.version || manifest.schemaVersion !== 1 || manifest.status !== "built" || engine === void 0 || engine.kind !== backend || manifest.platform !== target) throw new Error(`Installed LibreOfficeKit ${backend} package has an incompatible or incomplete manifest.`);
-@@ -1694,6 +1737,11 @@ async function readEngine(packageFile, backend, target) {
+@@ -1694,6 +1755,11 @@ async function readEngine(packageFile, backend, target) {
  			...glibcFloor
  		};
  	}
@@ -318,7 +381,16 @@ index 44c1256..d0884ff 100644
  	return {
  		backend,
  		root,
-@@ -2231,7 +2279,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2169,7 +2235,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+ 			stopped.throwIfAborted();
+ 			output = await open(request.outputPath, "wx", 384);
+ 			const sourceBytes = await readBounded(request.inputPath, resolvedOptions.maxInputBytes, stopped, "input");
+-			scratch = await mkdtemp(join(tmpdir(), "libreoffice-kit-"));
++			scratch = await officeScratch("libreoffice-kit-");
+ 			const fonts = await snapshot(stopped);
+ 			const result = await runWorker({
+ 				bytes: sourceBytes,
+@@ -2231,7 +2297,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  			}
  		}
  	}
@@ -327,7 +399,16 @@ index 44c1256..d0884ff 100644
  		await acquire(signal);
  		const deadline = new AbortController();
  		const stopped = AbortSignal.any([signal, deadline.signal]);
-@@ -2257,7 +2305,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2244,7 +2310,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+ 			await mkdir(request.outputDir, { mode: 448 });
+ 			owned = true;
+ 			const source = await readBounded(request.inputPath, resolvedOptions.maxInputBytes, stopped, "input");
+-			scratch = await mkdtemp(join(tmpdir(), "libreoffice-kit-images-"));
++			scratch = await officeScratch("libreoffice-kit-images-");
+ 			const fonts = await snapshot(stopped);
+ 			const result = await runWorker({
+ 				bytes: source,
+@@ -2257,7 +2323,13 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  				fontCache: [...shared.fontCache.values()]
  			}, stopped, (entries) => mergeCache(fonts.generation, entries));
  			let images;
@@ -342,7 +423,7 @@ index 44c1256..d0884ff 100644
  			else if ("fonts" in result) {
  				const profile = join(scratch, "profile");
  				images = await renderImagesWithNative({
-@@ -2270,6 +2324,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2270,6 +2342,7 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  					substitutions: result.substitutions,
  					missingFonts: result.missingFonts,
  					operation: request,
@@ -350,7 +431,7 @@ index 44c1256..d0884ff 100644
  					signal: stopped
  				});
  			} else throw new ConversionError("failed", "Image worker did not return its manifest.");
-@@ -2310,8 +2365,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
+@@ -2310,8 +2383,9 @@ function createConverterWith(resolvedOptions, engine, shared, onDispose) {
  	const converter = {
  		backend: engine.backend,
  		render: (request, signal) => submit(request, "render", signal),

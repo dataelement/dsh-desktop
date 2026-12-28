@@ -78,7 +78,6 @@
     "jsdom": "29.1.1",
     "pptxgenjs": "^4.0.1",
     "sharp": "^0.35.3",
-    "typescript": "^6.0.3",
     "zod": "^4.4.3",
     "@deepseek-ai/libreoffice-kit": "0.2.5",
     "saxes": "6.0.0"

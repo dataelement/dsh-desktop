@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { packagedLayout } = require('./packaged-layout.cjs')
+const { verifyECharts } = require('./verify-packaged-ppt-charts.cjs')
 const os = require('node:os')
 const { createRequire } = require('node:module')
 const { execFile } = require('node:child_process')
@@ -57,6 +58,8 @@ async function verifyRuntime(appRoot) {
   }
 
   const coreRequire = createRequire(path.join(core, 'package.json'))
+  await verifyECharts(await fs.realpath(appRoot), coreRequire)
+  console.log('Packaged ECharts CommonJS, ESM, modular entries and SVG chart passed')
   if (path.basename(appRoot) === 'app.asar') {
     // Match the Harness entry's native-engine resolution before rendering.
     const { registerOfficeEngineResolution } = await import(pathToFileURL(path.join(path.dirname(appRoot), 'office-engine-resolution.mjs')).href)
