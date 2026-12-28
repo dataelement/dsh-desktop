@@ -9,7 +9,7 @@ const wasm = '@deepseek-ai/libreoffice-kit-wasm'
 function forbiddenFiles(platform) {
   const rules = [
     { rule: 'source-map', pattern: '\\.(?:[cm]?[jt]s|css)\\.map$' },
-    { rule: 'ppt-private-compiler', pattern: '(^|/)dsh-ppt/node_modules/typescript/' }
+    { rule: 'ppt-private-compiler', pattern: '(^|/)dsh-ppt/node_modules/typescript(?:/|$)' }
   ]
   if (platform === 'darwin') rules.push({ rule: 'mac-wasm', pattern: '(^|/)(libreoffice-kit-wasm|office-wasm)/' })
   if (platform !== 'linux') rules.push({ rule: 'raw-wasm', pattern: '(^|/)dsoffice\\.(cjs|wasm|data|data\\.js\\.metadata)$' })
