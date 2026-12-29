@@ -208,4 +208,24 @@ describe('manual workspace order for newly arrived sessions', () => {
     })
     expect(draft.sessionOrderByAccount.workspace).toEqual(['oldA', 'child', 'oldB'])
   })
+
+  it('keeps unsaved members when placing a fork whose saved order is partial', async () => {
+    const actions = await loadViewActions()
+    const summaries = {
+      oldA: { updatedAt: 10 },
+      oldB: { updatedAt: 20 },
+      missing: { updatedAt: 25 },
+      child: { updatedAt: 30 },
+    }
+    const draft: ViewDraft = {
+      orderBy: 'manual',
+      sessionOrderByAccount: { workspace: ['child', 'oldB'] },
+    }
+    actions.placeForkOrder(draft, 'child', 'oldB', ['workspace'], {
+      members: { workspace: ['oldA', 'oldB', 'missing', 'child'] },
+      summaries,
+      rowState: {},
+    })
+    expect(draft.sessionOrderByAccount.workspace).toEqual(['missing', 'oldA', 'child', 'oldB'])
+  })
 })
