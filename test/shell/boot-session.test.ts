@@ -43,6 +43,64 @@ describe('desktop boot session', () => {
     expect(logs[0]).not.toContain('secret')
   })
 
+  it('ignores stale document refresh failures when counting generation fallbacks', async () => {
+    const session = new DesktopBootSession()
+    const gates: Array<{ reject: (error: Error) => void }> = []
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['published']),
+      refreshInjections: () => new Promise((_resolve, reject) => { gates.push({ reject }) })
+    })
+    await session.readBoot('document-a')
+    for (const documentId of ['document-b', 'document-c', 'document-d']) {
+      let current = true
+      const pending = session.readBoot(documentId, () => current)
+      await new Promise(resolve => { setImmediate(resolve) })
+      current = false
+      gates.shift()?.reject(new Error('refresh failed'))
+      await expect(pending).rejects.toThrow('Desktop Host is unavailable')
+    }
+    for (let i = 0; i < 3; i++) {
+      const pending = session.readBoot('document-e')
+      await new Promise(resolve => { setImmediate(resolve) })
+      gates.shift()?.reject(new Error('refresh failed'))
+      await expect(pending).resolves.toMatchObject({ stale: true, injections: ['published'] })
+    }
+    const exhausted = session.readBoot('document-e')
+    await new Promise(resolve => { setImmediate(resolve) })
+    gates.shift()?.reject(new Error('refresh failed'))
+    await expect(exhausted).rejects.toThrow('Desktop Host is unavailable')
+  })
+
+  it('does not let a stale document refresh success reset the current fallback budget', async () => {
+    const session = new DesktopBootSession()
+    const gates: Array<{ resolve: (value: readonly unknown[]) => void; reject: (error: Error) => void }> = []
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['published']),
+      refreshInjections: () => new Promise((resolve, reject) => { gates.push({ resolve, reject }) })
+    })
+    await session.readBoot('document-a')
+    for (let i = 0; i < 2; i++) {
+      const pending = session.readBoot('document-live')
+      await new Promise(resolve => { setImmediate(resolve) })
+      gates.shift()?.reject(new Error('refresh failed'))
+      await expect(pending).resolves.toMatchObject({ stale: true })
+    }
+    let staleCurrent = true
+    const stale = session.readBoot('document-stale', () => staleCurrent)
+    await new Promise(resolve => { setImmediate(resolve) })
+    staleCurrent = false
+    gates.shift()?.resolve(['fresh'])
+    await expect(stale).rejects.toThrow('Desktop Host is unavailable')
+    const remaining = session.readBoot('document-live')
+    await new Promise(resolve => { setImmediate(resolve) })
+    gates.shift()?.reject(new Error('refresh failed'))
+    await expect(remaining).resolves.toMatchObject({ stale: true })
+    const exhausted = session.readBoot('document-live')
+    await new Promise(resolve => { setImmediate(resolve) })
+    gates.shift()?.reject(new Error('refresh failed'))
+    await expect(exhausted).rejects.toThrow('Desktop Host is unavailable')
+  })
+
   it('refreshes the active theme on repair navigation and every subsequent reload', async () => {
     const session = new DesktopBootSession()
     let preference = 'light'

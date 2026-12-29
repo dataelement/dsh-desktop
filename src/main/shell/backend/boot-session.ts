@@ -77,17 +77,24 @@ export class DesktopBootSession {
     let injections = ready.injections
     let stale = false
     if (refresh) {
+      let refreshError: unknown
       try {
         injections = await refresh()
-        this.refreshFallbacks.delete(capturedGeneration)
       } catch (error) {
+        refreshError = error
+      }
+      // Retired documents must not spend or reset the current generation budget.
+      if (ready !== this.published || capturedGeneration !== this.generation || !isCurrent()) {
+        throw new Error('Desktop Host is unavailable')
+      }
+      if (refreshError === undefined) {
+        this.refreshFallbacks.delete(capturedGeneration)
+      } else {
         const count = (this.refreshFallbacks.get(capturedGeneration) ?? 0) + 1
         this.refreshFallbacks.set(capturedGeneration, count)
-        if (ready !== this.published || capturedGeneration !== this.generation || !isCurrent() || count > 3) {
-          throw new Error('Desktop Host is unavailable')
-        }
+        if (count > 3) throw new Error('Desktop Host is unavailable')
         stale = true
-        const detail = (error instanceof Error ? error.message : String(error))
+        const detail = (refreshError instanceof Error ? refreshError.message : String(refreshError))
           .replace(/\b(cookie|token|authorization|secret)=\S+/gi, '$1=<redacted>')
           .slice(0, 240)
         this.log(`[desktop] boot injection refresh failed; using published injections generation=${String(capturedGeneration)} stale=true fallback=${String(count)}/3 error=${detail}`)
