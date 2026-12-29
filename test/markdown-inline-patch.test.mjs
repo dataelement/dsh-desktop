@@ -43,6 +43,23 @@ describe('assistant Markdown inline extension', () => {
     expect(primitives.markdownInlineCopy(text, ranges)).toBe('X X `abc` [abc](https://example.org)')
   })
 
+  it.each(['&#91;a] ', '&lbrack;a] ', '\\[a] ', '&#x1f4da; \\* &#91;a] '])('maps the authored span after %s', prefix => {
+    const text = prefix + '[a] [a]'
+    const ranges = [token(prefix.length), token(prefix.length + 4)]
+    for (const streaming of [false, true]) {
+      expect(markup(text, ranges, streaming)).toContain('[a] <button>X</button> <button>X</button>')
+    }
+    expect(primitives.markdownInlineCopy(text, ranges)).toBe(prefix + 'X X')
+  })
+
+  it.each(['- item\n    body abc', '1. item\r\n    - list\r\n      body abc', '> quote\n> body abc'])('maps continuation text in %s', text => {
+    const ranges = [token(text.indexOf('abc'))]
+    for (const streaming of [false, true]) {
+      expect(markup(text, ranges, streaming)).toContain('body <button>X</button>')
+    }
+    expect(primitives.markdownInlineCopy(text, ranges)).toBe(text.replace('abc', 'X'))
+  })
+
   it('applies absolute offsets in the first and last streaming blocks', () => {
     const text = 'abc\n\nline 2\n\nline 3\n\nabc'
     expect(markup(text, [token(0), token(text.length - 3)], true).match(/<button>X<\/button>/g)).toHaveLength(2)
