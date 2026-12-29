@@ -82,17 +82,21 @@ if (appDocument) {
   if (!isSafeModeRenderer(process.argv)) mountPluginFailureNotice()
   mountSafeModeFrame()
   // Only acknowledge the Host that supplied this document's first boot payload.
+  const documentId = crypto.randomUUID()
+  const documentRegistered = ipcRenderer.invoke(DESKTOP_IPC.bootDocument, documentId)
+  void documentRegistered.catch(() => {})
   let bootGeneration: number | undefined
   contextBridge.exposeInMainWorld('dshDesktopBoot', {
     ready: async () => {
-      const payload: unknown = await readDesktopBoot(ipcRenderer)
+      await documentRegistered
+      const payload: unknown = await readDesktopBoot(ipcRenderer, documentId)
       if (payload !== null && typeof payload === 'object' && 'generation' in payload && typeof payload.generation === 'number') {
         bootGeneration ??= payload.generation
       }
       return payload
     },
-    mounted: () => { void ipcRenderer.invoke(DESKTOP_IPC.enterWorkspace, bootGeneration).catch(console.error) },
-    failed: (message: unknown) => ipcRenderer.invoke(DESKTOP_IPC.bootFailed, message) as Promise<void>
+    mounted: () => { void documentRegistered.then(() => ipcRenderer.invoke(DESKTOP_IPC.enterWorkspace, bootGeneration, documentId)).catch(console.error) },
+    failed: (message: unknown) => documentRegistered.then(() => ipcRenderer.invoke(DESKTOP_IPC.bootFailed, message, documentId)) as Promise<void>
   })
   contextBridge.exposeInMainWorld('__DSH_HOST_PATHS__', {
     pathFor: (file: File) => webUtils.getPathForFile(file)

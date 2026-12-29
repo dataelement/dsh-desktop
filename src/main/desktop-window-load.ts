@@ -19,11 +19,19 @@ export async function loadDesktopWindowAfterStop(
   window: LoadingWindow,
   url: string,
   cancelled: () => boolean,
-  drainTimeoutMs = 5_000
+  drainTimeoutMs = 5_000,
+  registerStopCurrentNavigation: (stop: () => void) => void = () => {}
 ): Promise<void> {
   const contents = window.webContents
   const inactive = () => cancelled() || window.isDestroyed() || contents.isDestroyed()
   if (inactive()) return
+  const stop = () => {
+    if (window.isDestroyed() || contents.isDestroyed()) return
+    contents.stop()
+  }
+  registerStopCurrentNavigation(() => {
+    try { stop() } catch { /* the recovery timeout remains authoritative */ }
+  })
   if (contents.isLoading()) {
     await new Promise<void>((resolve, reject) => {
       let finished = false
@@ -48,7 +56,7 @@ export async function loadDesktopWindowAfterStop(
       contents.once('did-stop-loading', stopped)
       contents.once('destroyed', stopped)
       try {
-        contents.stop()
+        stop()
       } catch (error) {
         finished = true
         cleanup()
@@ -58,5 +66,18 @@ export async function loadDesktopWindowAfterStop(
   }
   // A controller timeout or superseding navigation may finish while draining.
   if (inactive()) return
-  await window.loadURL(url)
+  try {
+    await window.loadURL(url)
+    if (inactive()) {
+      throw Object.assign(new Error('Desktop navigation was cancelled.'), { desktopNavigationCancelled: true })
+    }
+  } catch (error) {
+    if (inactive()) {
+      // A late abort after timeout/cancellation must not resolve this load as success.
+      throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+        desktopNavigationCancelled: true
+      })
+    }
+    throw error
+  }
 }

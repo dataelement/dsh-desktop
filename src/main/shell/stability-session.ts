@@ -124,11 +124,11 @@ export function attachMainWindowRecovery(
 ): PageRecovery {
   const contents = window.webContents
   const recovery = new RendererNavigationRecovery({
-    load: (url, cancelled) => loadDesktopWindowAfterStop(window, url, cancelled),
+    load: (url, cancelled, registerStopCurrentNavigation) => loadDesktopWindowAfterStop(window, url, cancelled, 5_000, registerStopCurrentNavigation),
     cancelled: () => stability.blocksNavigation() || stability.isQuitting() || window.isDestroyed() || contents.isDestroyed(),
     onError: options.onError,
     onDiagnostic: diagnostic => {
-      options.note(`[desktop] renderer recovery: ${diagnostic.phase} reload=${String(diagnostic.reloadCount)}`)
+      options.note(`[desktop] renderer recovery: ${diagnostic.phase} reload=${String(diagnostic.reloadCount)} navigation=${String(diagnostic.navigationId)} load=${String(diagnostic.loadId)} elapsedMs=${String(diagnostic.elapsedMs)}${diagnostic.code === undefined ? '' : ` code=${String(diagnostic.code)}`}`)
     },
     ...(options.cooldownMs === undefined ? {} : { cooldownMs: options.cooldownMs }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
