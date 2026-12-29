@@ -331,7 +331,7 @@ it('copies registered editable inputs into a new directory and rejects hashes, c
   await expect(materialize(linked, { directory: `office-templates/government-notice-${randomUUID()}`, files: prepared.files })).rejects.toThrow('regular workspace')
 })
 
-it('binds the reviewed meeting to built-in business and Office skills and copies its approved native file', async () => {
+it('uses the reviewed meeting with the unified Office skill and copies its approved native file', async () => {
   const f = await modesFixture(), item = library.entry('meeting-minutes'), id = 'meeting-session'
   await f.modes.select(id, 'word')
   await f.modes.selectTemplate(id, { id: item.id, mode: item.mode, revision: item.revision })
@@ -347,6 +347,7 @@ it('binds the reviewed meeting to built-in business and Office skills and copies
   expect(loaded).toEqual(['office'])
   expect(result.messages[0].content[0].text).toContain('office_template(template_id="meeting-minutes")')
   const prepared = await library.prepare(item.id, { id: item.id, mode: item.mode, revision: item.revision })
+  expect(prepared.guide).not.toMatch(/meeting-recap|work-report-writer|research-writer|saas-metrics-coach|dataset-health-audit/)
   const directory = `office-templates/meeting-minutes-${randomUUID()}`
   await materialize(f.root, { directory, files: prepared.files })
   expect(await readFile(join(f.root, directory, 'example.docx'))).toEqual(await readFile(resolve('packages/dsh-desktop-office/sources/curated/meeting-minutes/example.docx')))
@@ -387,6 +388,7 @@ it('keeps every catalogued template execution guide on the unified Office workfl
     const guide = await readFile(join(sourceRoot, item.source, 'design.md'), 'utf8')
     // The meeting's provenance records the historical authoring stack; it is not an execution instruction.
     const instructions = guide.split('\n').filter(line => !line.startsWith('此案例以用户认可的三页 DOCX 成品为权威模板输入。')).join('\n')
+    expect(instructions, item.id).not.toMatch(/meeting-recap|work-report-writer|research-writer|saas-metrics-coach|dataset-health-audit/)
     expect(instructions, item.id).not.toMatch(/office-(?:docx|xlsx|pptx)\b/)
     if (!migrated.has(item.id)) continue
     expect(instructions, item.id).toContain('office')
