@@ -17,6 +17,12 @@ const engine = {
   data: 'assets/dsoffice.data', metadata: 'assets/dsoffice.data.js.metadata'
 }
 const entries = [engine.loader, engine.wasm, engine.data, engine.metadata]
+const requiredAssets = ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata']
+
+it('keeps the four-file fallback contract explicit', async () => {
+  const { assets } = require('../build/office-wasm-cache.cjs')
+  expect([...assets]).toEqual(requiredAssets)
+})
 
 let root, directory, manifest
 beforeEach(async () => {

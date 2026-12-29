@@ -471,6 +471,32 @@ jobs:
       - name: Build isolated Windows development package
         if: ${{ !startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.mode == 'development') }}
         run: node scripts/verify/verify-target.mjs win32 x64 && node scripts/release/electron-builder-windows.mjs --win --x64 --publish never --config electron-builder.dev.cjs
+      - name: Verify packaged PPT bar line and pie round trip
+        if: >-
+          github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && (inputs.mode == 'development' || inputs.mode == 'signed' || inputs.mode == 'prerelease'))
+        shell: pwsh
+        env:
+          PACKAGE_DIR: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))) && 'dist' || 'dist-dev' }}
+          PACKAGE_EXE: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))) && 'DSH Desktop.exe' || 'DSH Desktop Dev.exe' }}
+        run: |
+          $exe = (Resolve-Path "$env:PACKAGE_DIR\win-unpacked\$env:PACKAGE_EXE").Path
+          $appAsar = (Resolve-Path "$env:PACKAGE_DIR\win-unpacked\resources\app.asar").Path
+          $start = [System.Diagnostics.ProcessStartInfo]::new($exe)
+          $start.WorkingDirectory = Split-Path $exe
+          $start.UseShellExecute = $false
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
+          $start.Environment['ELECTRON_RUN_AS_NODE'] = '1'
+          [void]$start.ArgumentList.Add((Resolve-Path 'scripts/verify/verify-packaged-ppt-charts.cjs').Path)
+          [void]$start.ArgumentList.Add($appAsar)
+          $child = [System.Diagnostics.Process]::Start($start)
+          $stdout = $child.StandardOutput.ReadToEnd()
+          $stderr = $child.StandardError.ReadToEnd()
+          $child.WaitForExit()
+          if ($stdout) { Write-Host $stdout }
+          if ($stderr) { Write-Host $stderr }
+          if ($child.ExitCode -ne 0) { throw "Packaged PPT chart round trip failed (exit code $($child.ExitCode))." }
       - name: Test installer failure cancellation on Windows
         env:
           DSH_TEST_NSIS: '1'

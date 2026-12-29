@@ -97,7 +97,12 @@ async function selectionFixture(bundle: 'index.js' | 'cli.js', native: 'absent' 
     }
   }
   await asar.createPackageWithOptions(app, archive, { unpack: '**/libreoffice-kit-*/**' })
-  if (windows) await packOfficeWasm(source, root)
+  if (windows) {
+    await packOfficeWasm(source, root)
+    expect(await readdir(join(root, 'office-wasm'))).toEqual([
+      'dsoffice.cjs.zst', 'dsoffice.data.js.metadata.zst', 'dsoffice.data.zst', 'dsoffice.wasm.zst'
+    ])
+  }
   return archive
 }
 

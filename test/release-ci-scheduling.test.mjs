@@ -162,6 +162,16 @@ describe('release CI scheduling', () => {
     }
   })
 
+  it('runs the packaged PPT chart round trip after the Windows package is built', () => {
+    const chart = step('windows-x64', 'Verify packaged PPT bar line and pie round trip')
+    expect(chart.run).toContain('ELECTRON_RUN_AS_NODE')
+    expect(chart.run).toContain('verify-packaged-ppt-charts.cjs')
+    expect(chart.run).toContain('app.asar')
+    const build = jobs['windows-x64'].steps.find(candidate => candidate.name === 'Build isolated Windows development package')
+    const chartIndex = jobs['windows-x64'].steps.indexOf(chart)
+    expect(chartIndex).toBeGreaterThan(jobs['windows-x64'].steps.indexOf(build))
+  })
+
   it('preserves source bytes before Windows checkout so template hashes remain reusable', () => {
     const steps = jobs['windows-x64'].steps
     const preserveIndex = steps.findIndex(candidate => candidate.name === 'Preserve shared asset fingerprints during checkout')

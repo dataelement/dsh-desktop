@@ -6,7 +6,10 @@ const { join, isAbsolute } = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const { createZstdDecompress } = require('node:zlib')
 
-const assets = ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata']
+// These four files are the complete offline Office fallback payload. Keep this
+// contract independent from the packaged-file inventory so a missing inventory
+// entry cannot make the tests silently stop checking a required asset.
+const assets = Object.freeze(['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata'])
 
 async function digest(file) {
   const hash = createHash('sha256')
