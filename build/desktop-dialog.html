@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:" />
+    <title>Desktop</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --dialog-label: #202124;
+        --dialog-label-secondary: #666b73;
+        --dialog-bg: #ffffff;
+        --dialog-bg-muted: #f0f2f5;
+        --dialog-border: #e5e7eb;
+        --dialog-button: #000000;
+        --dialog-button-text: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --dialog-label: #f3f4f6;
+          --dialog-label-secondary: #a9adb5;
+          --dialog-bg: #1f2023;
+          --dialog-bg-muted: #34363b;
+          --dialog-border: #41434a;
+          --dialog-button: #f9fafb;
+          --dialog-button-text: #191b1f;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #00000000;
+        color: var(--dialog-label);
+      }
+    </style>
+  </head>
+  <body></body>
+</html>

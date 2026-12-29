@@ -14,7 +14,7 @@ export interface CrashUploadDiagnostics {
 export interface CrashUploadOptions {
   diagnostics: () => CrashUploadDiagnostics | undefined
   flushLog: () => Promise<void>
-  pluginNames: (message: string, diagnostic: string) => Promise<readonly string[]>
+  pluginNames: (failure: unknown) => Promise<readonly string[]>
   /**
    * Commit a partial harness.log line and append the Host diagnostic before
    * the upload reads the file. The POST message is capped; the log tail is
@@ -67,7 +67,7 @@ export function createCrashUpload(options: CrashUploadOptions) {
       let names: readonly string[] = []
       if (current) {
         try {
-          names = await options.pluginNames(message, diagnostic)
+          names = await options.pluginNames(failure)
         } catch (error) {
           console.error(error)
         }

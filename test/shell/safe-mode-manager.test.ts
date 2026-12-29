@@ -285,6 +285,58 @@ describe('safe mode manager', () => {
     expect(await readFile(join(directory, 'package.json'), 'utf8')).not.toContain('@deepseek-ai/dsh-cua-bundle')
   })
 
+  it('lists and turns off Computer Use when the profile never wrote the switch', async () => {
+    const home = join(tmpdir(), `dsh-safe-cua-default-${Date.now()}`)
+    temporary.push(home)
+    const directory = join(home, 'profiles', 'desktop')
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: [] } } }))
+    const urls: string[] = []
+    await runSafeModeManager({
+      dshHome: home,
+      profile: DESKTOP_PROFILE,
+      locale: 'zh',
+      theme: 'light',
+      show: url => { urls.push(url) },
+      nextAction: async () => urls.length === 1
+        ? { action: 'apply', selection: { plugins: ['@deepseek-ai/dsh-cua'] } }
+        : { action: 'quit', selection: {} },
+      quit: () => {},
+      exitSafeMode: () => {},
+      isQuitting: () => false
+    })
+    const first = JSON.parse(new URL(urls[0] ?? '').searchParams.get('state') ?? '{}') as { pluginItems?: { displayName?: string }[] }
+    if (process.platform === 'linux') {
+      expect(first.pluginItems?.map(plugin => plugin.displayName) ?? []).not.toContain('自动电脑操作')
+      return
+    }
+    expect(first.pluginItems?.map(plugin => plugin.displayName)).toContain('自动电脑操作')
+    expect(await readFile(join(directory, 'cordis.patch.yml'), 'utf8')).toContain('enabled: false')
+  })
+
+  it('does not list Computer Use when only the home layer turned it off', async () => {
+    const home = join(tmpdir(), `dsh-safe-cua-home-off-${Date.now()}`)
+    temporary.push(home)
+    const directory = join(home, 'profiles', 'desktop')
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: [] } } }))
+    await writeFile(join(home, 'cordis.patch.yml'), "- id: ui-cua\n  name: '@deepseek-ai/dsh-cua'\n  config:\n    enabled: false\n")
+    const urls: string[] = []
+    await runSafeModeManager({
+      dshHome: home,
+      profile: DESKTOP_PROFILE,
+      locale: 'zh',
+      theme: 'light',
+      show: url => { urls.push(url) },
+      nextAction: async () => ({ action: 'quit', selection: {} }),
+      quit: () => {},
+      exitSafeMode: () => {},
+      isQuitting: () => false
+    })
+    const first = new URL(urls[0] ?? '').searchParams.get('state') ?? ''
+    expect(first).not.toContain('自动电脑操作')
+  })
+
   it('steps aside after the repair agent opens and stays when it fails', async () => {
     const home = join(tmpdir(), `dsh-safe-agent-${Date.now()}`)
     temporary.push(home)

@@ -33,9 +33,12 @@ function scheduled(job, name, input) {
 }
 
 describe('release CI scheduling', () => {
-  it('runs PR verification against the current V0.15.0 release branch', () => {
-    expect(workflow.on.pull_request.branches).toContain('V0.15.0')
-    expect(enabled(jobs['windows-x64'].if, { event: 'pull_request' })).toBe(true)
+  it.each(['V0.15.0', 'V0.17.0'])('runs Windows PR verification against %s', branch => {
+    expect(workflow.on.pull_request.branches).toContain(branch)
+    const pr = { event: 'pull_request', ref: 'refs/pull/1/merge' }
+    expect(scheduled('windows-x64', 'Typecheck shared code on Windows', pr)).toBe(true)
+    expect(scheduled('windows-x64', 'Run complete Windows test suite', pr)).toBe(true)
+    expect(scheduled('windows-x64', 'Build Windows release package', pr)).toBe(false)
   })
 
   it('installs the published Windows CUA payload instead of rebuilding it', () => {

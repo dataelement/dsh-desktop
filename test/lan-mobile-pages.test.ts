@@ -255,7 +255,7 @@ describe('LAN mobile page', () => {
     })
     const phone = renderPairingPinPage('en')
     for (const html of [desktop, phone]) {
-      expect(html).toContain('/brand-logo/light')
+      expect(html).toContain('prefers-color-scheme:dark')
       for (const script of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
         (match) => match[1]!
       ))
@@ -265,15 +265,18 @@ describe('LAN mobile page', () => {
     expect(desktop).toContain('class="pin-panel')
     expect(desktop).not.toContain('--request-bg:#f5f7ff')
     expect(desktop).toContain('prefers-color-scheme:dark')
-    expect(desktop).toContain('/brand-logo/dark')
-    expect(desktop).toContain('--bg:#141416')
-    expect(desktop).toContain('.qr{display:inline-flex;background:#fff')
-    expect(desktop).toContain('.qr:has(.qr-loading.show){background:var(--surface)}')
-    expect(desktop).toContain('.qr-loading{position:absolute;inset:0;background:var(--surface)')
-    expect(desktop).toContain('color:var(--ink);font-weight:550')
-    expect(desktop).toContain('.loading-value{min-width:32px;text-align:right;color:var(--muted)')
-    expect(desktop).toContain('.tunnel-progress{width:176px;height:5px;overflow:hidden;border-radius:999px;background:var(--line)}')
-    expect(desktop).toContain('Creating a global network link')
+    expect(phone).toContain('/brand-logo/light')
+    const home = renderMobilePage({ locale: 'en' })
+    expect(home).toContain('id="recentSessions"')
+    expect(home).toContain('Connected to your computer')
+    expect(desktop).toContain('<svg class="device"')
+    expect(desktop).toContain('class="toPhone"')
+    expect(desktop).toContain('class="onPhone"')
+    expect(desktop).toContain('--paper:#1d1d20')
+    expect(desktop).toMatch(/\.qr\{[^}]*background:#fff/)
+    expect(desktop).toContain('.qr:has(.qr-loading.show){background:var(--button)}')
+    expect(desktop).toMatch(/\.qr-loading\{[^}]*color:var\(--sub\)/)
+    expect(desktop).toContain('Connecting over the internet…')
     expect(desktop).toContain('Copied')
     expect(desktop).not.toContain('Link copied')
     expect(desktop).not.toContain('id="copyToast"')
@@ -282,44 +285,38 @@ describe('LAN mobile page', () => {
     expect(desktop).toContain('class="copy-icon"')
     expect(desktop).toContain('async function copyUrl()')
     expect(desktop).toContain('Switching to WiFi connection mode')
-    expect(desktop).toContain('class="mode-panel"')
-    expect(desktop).toContain('class="tunnel-progress" aria-hidden="true"')
-    expect(desktop).toContain('id="tunnelProgressValue" class="loading-value">0%</span>')
-    expect(desktop).toContain('id="tunnelProgressBar"')
-    expect(desktop).toContain('id="urlRow" class="url-row"')
+    expect(desktop).toContain('class="mode-switch" role="group"')
+    expect(desktop).toContain('id="qrLoading" class="qr-loading" role="status"')
+    expect(desktop).toContain('class="spinner" aria-hidden="true"')
+    expect(desktop).toContain('id="urlRow" class="meta"')
     expect(desktop).toContain('id="pinPanel" class="pin-panel')
     expect(desktop).toContain("Can't open? Try another link")
     expect(desktop).toContain('id="fallbackLink" class="fallback-link hide"')
     expect(desktop).toContain("fetch('/desktop/tunnel/fallback'")
     expect(desktop).toContain('async function switchFallback()')
     expect(desktop).toContain("pinAction('/desktop/pin/consent'")
-    expect(desktop).toContain('duration=enableTunnel?4500:800')
-    expect(desktop).toContain('Math.min(99,(Date.now()-tunnelProgressStartedAt)/duration*100)')
-    expect(desktop).toContain('setTunnelProgress(100)')
-    expect(desktop).not.toContain('width:88%')
-    expect(desktop).not.toContain('@keyframes tunnelProgress')
-    expect(desktop).not.toContain('animation:tunnelProgress')
-    expect(desktop).not.toContain('<div class="spinner">')
-    expect(desktop).toContain('id="qrCode"><svg></svg></div>')
+    expect(desktop).toContain('function startTunnelProgress(enableTunnel)')
+    expect(desktop).toContain("byId('qrLoading').classList.add('show')")
+    expect(desktop).toContain("byId('qrLoading').classList.remove('show')")
+    expect(desktop).not.toContain('tunnelProgressValue')
+    expect(desktop).not.toContain('tunnelProgressBar')
+    expect(desktop).toContain('aria-label="Phone pairing QR code"><svg></svg></div>')
     expect(desktop).toContain("byId('qrCode').innerHTML=j.qrSvg")
     expect(desktop).not.toContain("document.getElementById('qrContainer').innerHTML=j.qrSvg")
     expect(desktop).toContain('if(phoneConnected||modeSwitching||tunnelLoading||pinBusy)return')
-    expect(desktop).toContain('if(selectedTunnelTab===enableTunnel&&tunnelActive===enableTunnel)return')
-    expect(desktop).toContain('await finishTunnelProgress(completed,progressDuration)')
+    expect(desktop).toContain('if(selectedTunnelTab===enableTunnel&&tunnelActive===enableTunnel&&pairingUrl)return')
     expect(desktop).toContain('Phone connected')
-    expect(desktop).toContain('You can close this window now.')
+    expect(desktop).toContain('Keep this computer awake and DSH running.')
     expect(desktop).toContain('onclick="window.close()">Done</button>')
     expect(desktop).toContain("document.body.classList.toggle('phone-connected'")
     expect(desktop).toContain('function syncModeControls(connected)')
-    expect(desktop).toContain(
-      'if(selectedTunnelTab===enableTunnel&&tunnelActive===enableTunnel)return'
-    )
     expect(desktop).not.toContain('📶')
     expect(desktop).not.toContain('🌐')
     const modePanel = desktop.slice(
-      desktop.indexOf('class="mode-panel"'),
+      desktop.indexOf('class="lead"'),
       desktop.indexOf('<div id="pinPanel"')
     )
+    expect(modePanel).toContain('class="mode-switch"')
     expect(modePanel.indexOf('class="mode-switch"')).toBeLessThan(
       modePanel.indexOf('class="hint" id="modeHint"')
     )
@@ -335,6 +332,44 @@ describe('LAN mobile page', () => {
     expect(phone).toContain('Cannot reach the desktop. Start DSH Desktop and try again.')
     expect(phone).toContain("location.replace('/')")
     expect(phone).not.toContain("location.href='/'")
+  })
+
+  it.each([true, false])('moves one illustration per connection and respects motion preference (motion=%s)', motion => {
+    const html = renderDesktopPairingPage({
+      locale: 'en', connected: false, pairingUrl: 'http://localhost/pair', expiresAt: Date.now() + 60_000,
+      qrSvg: '<svg></svg>'
+    })
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+    const elements = pairingPageElements()
+    const lead = elements.get('lead')
+    const paired = elements.get('pairedArt')
+    const body = elements.get('body')
+    let animations = 0
+    const device = {
+      parentNode: lead,
+      getBoundingClientRect: () => ({ x: device.parentNode === lead ? 10 : 150, y: 20, width: 180, height: 100 }),
+      animate: () => { animations++; return { cancel() {} } }
+    }
+    for (const parent of [lead, paired]) {
+      Object.assign(parent, { prepend: () => { device.parentNode = parent }, addEventListener() {} })
+    }
+    const document = {
+      body, getElementById: elements.get,
+      querySelector: (selector: string) => selector === '.device' ? device : lead
+    }
+    const run = new Function('document', 'matchMedia', 'fetch', 'setInterval', script + ';return renderConnection')
+    const renderConnection = run(document, () => ({ matches: motion, addEventListener() {} }),
+      async () => ({ ok: false }), () => 0) as (connected: boolean) => void
+    renderConnection(true)
+    expect(device.parentNode).toBe(paired)
+    expect(body.classList.contains('justJoined')).toBe(motion)
+    expect(elements.get('btnTunnel').disabled).toBe(true)
+    renderConnection(true)
+    expect(animations).toBe(motion ? 1 : 0)
+    renderConnection(false)
+    expect(device.parentNode).toBe(lead)
+    expect(body.classList.contains('justJoined')).toBe(false)
+    expect(elements.get('btnTunnel').disabled).toBe(false)
   })
 
   it('keeps the loading layer intact across consecutive mode switches', async () => {
@@ -365,12 +400,13 @@ describe('LAN mobile page', () => {
     const ids = [
       'qrLoading',
       'tunnelLoadingText',
-      'tunnelProgressValue',
-      'tunnelProgressBar',
+      'arc',
+      'actionError',
       'btnLan',
       'btnTunnel',
       'url',
       'qrCode',
+      'fallbackLink',
       'modeHint',
       'tunnelError',
       'pinPanel',
@@ -407,6 +443,7 @@ describe('LAN mobile page', () => {
       ])
     )
     const document = {
+      ...pairingArtFixture(),
       body: { classList: classList() },
       getElementById: (id: string) => elements[id]
     }
@@ -465,19 +502,26 @@ describe('LAN mobile page', () => {
     ) as { switchMode: (enabled: boolean) => Promise<void> }
     const loadingNode = elements.qrLoading
 
-    await api.switchMode(true)
+    const enteringTunnel = api.switchMode(true)
+    expect(elements.qrLoading?.classList.contains('show')).toBe(true)
+    expect(elements.urlRow?.hidden).toBe(true)
+    expect(elements.qrContainer?.hidden).toBe(false)
+    expect(elements.qrCode?.hidden).toBe(true)
+    await enteringTunnel
     expect(elements.pinPanel?.hidden).toBe(false)
     expect(elements.qrPanel?.hidden).toBe(true)
     expect(elements.pinValue?.textContent).toBe('123456')
     expect(elements.qrCode?.innerHTML).toBe('<svg id="tunnel"></svg>')
     expect(elements.qrLoading).toBe(loadingNode)
     expect(elements.qrLoading?.classList.contains('show')).toBe(false)
-    expect(elements.tunnelLoadingText?.textContent).toBe('Creating a global network link')
-    expect(elements.tunnelProgressValue?.textContent).toBe('0%')
-    expect(elements.tunnelProgressBar?.style.width).toBe('0%')
+    expect(elements.tunnelLoadingText?.textContent).toBe('Connecting over the internet…')
     expect(elements.url?.textContent).toBe('https://example.trycloudflare.com/pair?token=test')
 
-    await api.switchMode(false)
+    const returningToWifi = api.switchMode(false)
+    expect(elements.qrLoading?.classList.contains('show')).toBe(true)
+    expect(elements.urlRow?.hidden).toBe(true)
+    await returningToWifi
+    expect(elements.urlRow?.hidden).toBe(false)
     expect(elements.qrCode?.innerHTML).toBe('<svg id="lan"></svg>')
     expect(elements.pinPanel?.hidden).toBe(true)
     expect(elements.qrPanel?.hidden).toBe(false)
@@ -502,6 +546,7 @@ describe('LAN mobile page', () => {
     const elements = pairingPageElements()
     elements.url.textContent = 'http://192.168.1.2/pair?token=test'
     elements.qrCode.innerHTML = '<svg id="lan"></svg>'
+    let active = false
     let release: (value: { ok: boolean; error?: string }) => void = () => undefined
     const fetch = async (input: string) => {
       if (input === '/desktop/tunnel/toggle') {
@@ -514,12 +559,16 @@ describe('LAN mobile page', () => {
         return { ok: true, json: async () => ({ connected: false }) }
       }
       if (input === '/desktop/tunnel/status') {
-        return { ok: true, json: async () => ({ active: false }) }
+        return { ok: true, json: async () => active
+          ? { active, pairingUrl: 'https://example.invalid/pair', qrSvg: '<svg id="remote"></svg>' }
+          : { active, pairingUrl: 'http://192.168.1.2/pair', qrSvg: '<svg id="lan"></svg>' }
+        }
       }
       throw new Error(`Unexpected request: ${input}`)
     }
     const api = runPairingScript(script ?? '', elements, fetch)
 
+    await new Promise<void>(resolve => setImmediate(resolve))
     const switching = api.switchMode(true)
     expect(elements.url.textContent).toBe('公网链接生成后会显示在这里')
     expect(elements.qrCode.innerHTML).toBe('')
@@ -528,8 +577,98 @@ describe('LAN mobile page', () => {
     await switching
     expect(elements.url.textContent).toBe('公网链接生成后会显示在这里')
     expect(elements.tunnelError.textContent).toContain('隧道建立失败')
+    await api.poll()
+    expect(elements.get('retryTunnel').hidden).toBe(false)
+    expect(elements.qrCode.innerHTML).toBe('')
     expect(elements.url.textContent).not.toContain('192.168')
+
+    // A late tunnel result must recover without a second click.
+    active = true
+    await api.poll()
+    expect(elements.get('retryTunnel').hidden).toBe(true)
+    expect(elements.tunnelError.hidden).toBe(true)
+    expect(elements.qrCode.hidden).toBe(false)
+    expect(elements.qrCode.innerHTML).toBe('<svg id="remote"></svg>')
+    expect(elements.url.textContent).toBe('https://example.invalid/pair')
   })
+
+  it.each(['refused', 'response lost', 'delayed switch', 'pin'] as const)(
+    'recovers from an unsuccessful switch to Wi-Fi (%s)', async outcome => {
+      const remote = 'https://example.invalid/pair?token=remote'
+      const lan = 'http://192.168.1.2/pair?token=lan'
+      const expiresAt = Date.now() + 60_000
+      const qrSvg = '<svg id="remote"></svg>'
+      const pin = outcome === 'pin'
+      const html = renderDesktopPairingPage({
+        qrSvg, pairingUrl: remote, expiresAt, locale: 'zh', connected: false,
+        tunnelActive: true, tunnelProvider: 'cloudflare', pinRevealed: pin, pairingPin: '123456'
+      })
+      const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? ''
+      const elements = pairingPageElements()
+      const { get, url, qrCode } = elements
+      url.textContent = remote
+      qrCode.innerHTML = qrSvg
+      const wifi = { active: false, pairingUrl: lan, qrSvg: '<svg id="lan"></svg>', expiresAt }
+      let switched = false
+      let count = 0
+      const api = runPairingScript(script, elements, async input => {
+        if (input === '/desktop/status') return { ok: true, json: async () => ({ connected: false }) }
+        if (input === '/desktop/tunnel/toggle') {
+          if (++count === 1) {
+            if (outcome === 'response lost') {
+              switched = true
+              throw new Error('Response lost')
+            }
+            return { ok: false, json: async () => ({ ok: false, error: 'Switch refused' }) }
+          }
+          switched = true
+          return { ok: true, json: async () => ({ ...wifi, ok: true }) }
+        }
+        expect(input).toBe('/desktop/tunnel/status')
+        return { ok: true, json: async () => switched ? wifi : {
+          active: true, provider: 'cloudflare', pairingUrl: remote, qrSvg, expiresAt,
+          pinRevealed: pin, pairingPin: '123456'
+        } }
+      })
+
+      // Let the initial status poll finish before testing a second, fresh poll.
+      await new Promise<void>(resolve => setImmediate(resolve))
+      const switching = api.switchMode(false)
+      expect(qrCode.hidden).toBe(true)
+      expect(get('urlRow').hidden).toBe(true)
+      await switching
+      expect(get('btnTunnel').classList.contains('active')).toBe(true)
+      expect(get('btnLan').disabled).toBe(false)
+      expect(get('modeHint').classList.contains('switch-error')).toBe(true)
+      expect(get('modeHint').textContent).toContain('Wi-Fi')
+      expect(get('pinPanel').hidden).toBe(!pin)
+      expect(get('qrPanel').hidden).toBe(pin)
+      expect(qrCode.innerHTML).toBe(qrSvg)
+      expect(url.textContent).toBe(remote)
+      if (!pin) expect(get('urlRow').hidden).toBe(false)
+
+      await api.poll()
+      if (outcome !== 'response lost') {
+        expect(get('modeHint').classList.contains('switch-error')).toBe(true)
+        expect(get('btnTunnel').classList.contains('active')).toBe(true)
+        if (pin) expect(get('pinValue').textContent).toBe('123456')
+        else expect(qrCode.hidden).toBe(false)
+        if (outcome === 'delayed switch') {
+          switched = true
+          await api.poll()
+        } else {
+          await api.switchMode(false)
+        }
+      }
+      expect(get('modeHint').classList.contains('switch-error')).toBe(false)
+      expect(get('modeHint').textContent).toContain('同一 Wi-Fi')
+      expect(get('btnLan').classList.contains('active')).toBe(true)
+      expect(get('pinPanel').hidden).toBe(true)
+      expect(qrCode.hidden).toBe(false)
+      expect(qrCode.innerHTML).toBe(wifi.qrSvg)
+      expect(url.textContent).toBe(lan)
+    }
+  )
 
   it('localizes both pairing surfaces from the desktop preference', () => {
     const desktop = renderDesktopPairingPage({
@@ -541,20 +680,33 @@ describe('LAN mobile page', () => {
     })
     const phone = renderPairingPinPage('zh')
     expect(desktop).toContain('<html lang="zh-CN">')
-    expect(desktop).toContain('连接移动设备')
-    expect(desktop).toContain('WiFi连接模式')
-    expect(desktop).toContain('互联网连接模式')
-    expect(desktop).toContain('移动设备与电脑需连接至同一 WiFi，同步实时性高')
-    expect(desktop).toContain('正在创建全球网络链接')
-    expect(desktop).toContain('扫码即可连接')
+    expect(desktop).toContain('用手机继续对话')
+    expect(desktop).toContain('同一 Wi-Fi')
+    expect(desktop).toContain('互联网')
+    expect(desktop).toContain('将手机和电脑连到同一 Wi-Fi。')
+    expect(desktop).toContain('正在建立互联网连接…')
+    expect(desktop).toContain('用手机相机扫码，在浏览器中打开 DSH。')
+    expect(desktop).toContain('无需安装 App。')
+    const footer = desktop.split('<footer>')[1]?.split('</footer>')[0] ?? ''
+    expect(footer.match(/<a /g)).toHaveLength(1)
+    const connected = desktop.split('id="connection"')[1]?.split('</section>')[0] ?? ''
+    expect(connected).toContain('utm_content=phone#mobile-access')
+    expect(connected).toContain('企业版提供独立 App')
+    expect(connected).not.toContain('token=test')
+    expect(footer).toContain('>企业版提供独立 App<svg')
+    expect(footer).not.toContain('了解企业版')
+    expect(footer).not.toContain('安卓 App 需接入')
+    expect(footer).not.toContain('token=test')
+    expect(footer).toContain('utm_content=phone#mobile-access')
+    expect(footer).toContain('target="_blank" rel="noreferrer noopener"')
     expect(desktop).toContain('生成长期密码')
     expect(desktop).toContain('id="pinPanel" class="pin-panel" hidden')
-    expect(desktop).toContain('[hidden]{display:none!important}')
+    expect(desktop).toContain('[hidden],.hide,')
     expect(desktop).toContain(
-      '请确认移动设备已联网。打开相机扫描下方二维码，或在移动设备上打开链接。'
+      '跨网络连接，扫码后输入 6 位密码。'
     )
     expect(desktop).toContain('断开连接')
-    expect(desktop).toContain('现在可以关闭此窗口。')
+    expect(desktop).toContain('请保持电脑唤醒，并让 DSH 继续运行。')
     expect(desktop).toContain('onclick="window.close()">完成</button>')
     expect(desktop).toContain('已复制')
     expect(desktop).not.toContain('链接已复制')
@@ -596,16 +748,13 @@ describe('LAN mobile page', () => {
       locale: 'en',
       connected: true
     })
-    expect(desktop).toContain('class="phone-connected manage-connected"')
-    expect(desktop).toContain('Manage phone connection')
-    expect(desktop).toContain('.manage-connected .connection-hint,.manage-connected .done{display:none}')
-    expect(desktop).toContain(
-      'onclick="switchMode(false)" disabled>WiFi Connection Mode</button>'
-    )
-    expect(desktop).toContain(
-      'onclick="switchMode(true)" disabled>Internet Connection Mode</button>'
-    )
-    expect(desktop).toContain('.mode-btn:disabled{cursor:not-allowed;opacity:.5}')
+    expect(desktop).toContain('<body class="phone-connected">')
+    expect(desktop).toContain('class="connection show"')
+    expect(desktop).toContain('Phone connected')
+    expect(desktop).toContain('.phone-connected .pairing,.phone-connected footer')
+    expect(desktop).toContain('onclick="switchMode(false)" disabled>')
+    expect(desktop).toContain('onclick="switchMode(true)" disabled>')
+    expect(desktop).toContain('button:disabled{cursor:default;opacity:.58}')
     expect(desktop).toContain('id="fallbackLink" class="fallback-link hide"')
   })
 
@@ -666,12 +815,13 @@ describe('LAN mobile page', () => {
     const ids = [
       'qrLoading',
       'tunnelLoadingText',
-      'tunnelProgressValue',
-      'tunnelProgressBar',
+      'arc',
+      'actionError',
       'btnLan',
       'btnTunnel',
       'url',
       'qrCode',
+      'fallbackLink',
       'modeHint',
       'tunnelError',
       'pinPanel',
@@ -708,6 +858,7 @@ describe('LAN mobile page', () => {
       ])
     )
     const document = {
+      ...pairingArtFixture(),
       body: { classList: classList() },
       getElementById: (id: string) => elements[id]
     }
@@ -771,7 +922,7 @@ describe('LAN mobile page', () => {
     expect(elements.tunnelError?.classList.contains('show')).toBe(true)
     expect(elements.tunnelError?.textContent).toContain('隧道建立失败：')
     expect(elements.tunnelError?.textContent).toContain('Unable to create an internet tunnel')
-    expect(elements.modeHint?.textContent).toContain('请确认移动设备已联网')
+    expect(elements.modeHint?.textContent).toContain('跨网络连接，扫码后输入 6 位密码。')
 
     await api.switchMode(false)
     expect(api.selectedTunnelTab()).toBe(false)
@@ -899,6 +1050,15 @@ describe('desktop pairing page expiry copy', () => {
   })
 })
 
+function pairingArtFixture() {
+  const lead = {}
+  const device = { parentNode: lead }
+  return {
+    documentElement: { lang: 'zh-CN' },
+    querySelector: (selector: string) => selector === '.device' ? device : lead
+  }
+}
+
 interface PairingElement {
   id: string
   setAttribute: (name: string, value: string) => void
@@ -960,7 +1120,7 @@ function runPairingScript(
   script: string,
   elements: { get(id: string): PairingElement },
   fetch: (input: string) => Promise<{ ok: boolean; json: () => Promise<unknown> }>
-): { switchMode: (enabled: boolean) => Promise<void> } {
+): { switchMode: (enabled: boolean) => Promise<void>; poll: () => Promise<void> } {
   const classList = () => {
     const values = new Set<string>()
     return {
@@ -983,10 +1143,11 @@ function runPairingScript(
     'setTimeout',
     'location',
     'window',
-    `${script};return {switchMode}`
+    `${script};return {switchMode,poll}`
   )
   return run(
     {
+      ...pairingArtFixture(),
       body: { classList: classList() },
       getElementById: (id: string) => elements.get(id)
     },
@@ -999,5 +1160,5 @@ function runPairingScript(
     },
     { reload: () => undefined },
     { close: () => undefined }
-  ) as { switchMode: (enabled: boolean) => Promise<void> }
+  ) as { switchMode: (enabled: boolean) => Promise<void>; poll: () => Promise<void> }
 }

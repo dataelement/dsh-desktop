@@ -1,6 +1,4 @@
 import { EventEmitter } from 'node:events'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { attachDiagnostics } from '../../src/main/desktop-service/diagnostics'
 import type { DesktopService } from '../../src/main/desktop-service/service'
@@ -87,7 +85,11 @@ describe('crash upload', () => {
   it('attributes a startup failure to the profile that is actually running', async () => {
     expect(crashUploadProfile(false)).toBe('desktop')
     expect(crashUploadProfile(true)).toBe(SAFE_MODE_PROFILE)
-    const source = await readFile(join(import.meta.dirname, '../../src/main/shell/app.ts'), 'utf8')
-    expect(source.includes('listInstalledProfilePlugins(harnessHome(), crashUploadProfile(safeMode))')).toBe(true)
+    const failure = new DesktopHostFatalError('stopped', 'diagnostic')
+    const pluginNames = vi.fn(async () => [])
+    const { diagnostics } = session([])
+    await createCrashUpload({ diagnostics: () => diagnostics, pluginNames, flushLog: async () => {} }).reportHostFailure(failure)
+    expect(pluginNames.mock.calls[0]).toEqual([failure])
+    diagnostics.dispose()
   })
 })

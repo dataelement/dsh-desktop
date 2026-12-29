@@ -636,22 +636,18 @@
       document.getElementById('community-discord').title = model.locale === 'zh'
         ? '在浏览器中打开 Discord 社区'
         : 'Open the DSH Discord community in your browser'
-      // No plugin to repair: the primary action itself enters Safe Mode, so the
-      // row collapses to that button and its note, centered together.
+      // Legacy pages enter the repair Agent via the primary action. The new
+      // shell can offer Safe Mode independently of a one-time plugin skip.
       const safeModeOnly = model.safeModeOnly ?? (!model.canUninstall && !model.upgradeCandidate && !model.marketPrimary)
       document.getElementById('decision-row').classList.toggle('safe-mode-only', safeModeOnly)
       const safeModeBtn = document.getElementById('safe-mode')
       if (safeModeBtn) {
-        // The primary action already enters Safe Mode when no repair is available.
-        safeModeBtn.hidden = true
+        safeModeBtn.hidden = !model.showSafeMode
         safeModeBtn.textContent = model.safeModeLabel || (model.locale === 'zh' ? '进入安全模式' : 'Enter Safe Mode')
         safeModeBtn.addEventListener('click', () => {
-          safeModeBtn.disabled = true
-          primary.disabled = true
-          if (secondary) secondary.disabled = true
-          document.querySelectorAll('.plugin-upgrade-btn').forEach((btn) => { btn.disabled = true })
+          document.querySelectorAll('button').forEach(control => { control.disabled = true })
           safeModeBtn.textContent = model.locale === 'zh' ? '正在进入安全模式…' : 'Entering Safe Mode…'
-          void window.dshRecovery.action('agent', { prompt: repairAgentPrompt })
+          navigate('safe-mode')
         })
       }
 
@@ -707,7 +703,8 @@
       primary.addEventListener('click', () => {
         document.querySelectorAll('button').forEach(control => { control.disabled = true })
         primary.textContent = model.primaryBusyLabel
-        if (model.canRepair) navigate('auto-process')
+        if (model.primaryAction) navigate(model.primaryAction)
+        else if (model.canRepair) navigate('auto-process')
         else void window.dshRecovery.action('agent', { prompt: repairAgentPrompt })
       })
       document.getElementById('show-log').addEventListener('click', () => navigate('show-log'))

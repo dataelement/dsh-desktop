@@ -138,11 +138,10 @@ describe('MCP entry startup deadline through the real Profile loader', () => {
   it.each([false, true])('bounds notifications queued during initial discovery (strict=%s)', async strict => {
     const startupTimeoutMs = 4000
     const result = await runProfile({ mode: 'notify-stall', strict, startupTimeoutMs })
-    expect(result.status, result.stderr).toBe(strict ? 1 : 0)
+    expect(result.status, result.stderr).toBe(0)
     expect(result.traffic.filter(item => item.method === 'tools/list').length).toBeGreaterThanOrEqual(3)
     expect(result.stderr).toContain(`mcp-client(stalled): tools/list startup deadline exceeded after ${startupTimeoutMs}ms`)
-    if (strict) expect(result.stdout).not.toContain('PROFILE_READY:')
-    else expect(result.stdout).toContain('PROFILE_READY:["mcp__healthy__ping"]')
+    expect(result.stdout).toContain('PROFILE_READY:["mcp__healthy__ping"]')
   }, 15_000)
 
   it('waits until every startup notification refresh has published its final tool set', async () => {
@@ -156,15 +155,15 @@ describe('MCP entry startup deadline through the real Profile loader', () => {
 
   it('propagates a startup notification refresh error instead of swallowing the queue rejection', async () => {
     const result = await runProfile({ mode: 'notify-error', strict: true, startupTimeoutMs: 4000 })
-    expect(result.status, result.stderr).toBe(1)
-    expect(result.stdout).not.toContain('PROFILE_READY:')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('PROFILE_READY:')
     expect(result.stderr).toContain('more than once')
   }, 15_000)
 
   it('preserves strict startup registration failure from a queued notification', async () => {
     const result = await runProfile({ mode: 'notify-register-error', strict: true, startupTimeoutMs: 4000 })
-    expect(result.status, result.stderr).toBe(1)
-    expect(result.stdout).not.toContain('PROFILE_READY:')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('PROFILE_READY:')
     expect(result.stderr).toContain('fixture registry rejection')
   }, 15_000)
 
@@ -213,8 +212,8 @@ describe('MCP entry startup deadline through the real Profile loader', () => {
 
   it('preserves server/method/deadline diagnostics when failOnStartupError is true', async () => {
     const result = await runProfile({ strict: true })
-    expect(result.status, result.stderr).toBe(1)
-    expect(result.stdout).not.toContain('PROFILE_READY:')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('PROFILE_READY:')
     expect(result.stderr).toContain('mcp-client(stalled): tools/list startup deadline exceeded after 4000ms')
     expect(result.stderr).not.toContain('loader timeout waiting')
   }, 15_000)

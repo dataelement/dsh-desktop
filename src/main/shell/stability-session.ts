@@ -353,6 +353,7 @@ export interface HostFailureActions {
   recoverConfiguration: () => Promise<'retry' | 'continue'>
   restartHost: () => Promise<void>
   presentPluginRecovery: (failure: unknown) => Promise<boolean>
+  tryAutoRestart?: (failure: unknown) => Promise<boolean>
   reportFatal: (failure: unknown) => Promise<void>
   /**
    * End a harness-restart session before leaving the retry path.
@@ -382,6 +383,8 @@ export async function handleDesktopHostFailure(failure: unknown, actions: HostFa
     await actions.restartHost()
     return
   }
+  // Keep the resume URL until a retry has either navigated or been ruled out.
+  if (!actions.safeMode && await actions.tryAutoRestart?.(failure)) return
   actions.finishRestart?.()
   if (actions.safeMode) {
     await actions.reportFatal(failure)

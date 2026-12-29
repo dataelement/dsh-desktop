@@ -19,7 +19,7 @@ interface ShellContext {
 
 interface ShellRuntime {
   Context: new () => ShellContext
-  boot(options: { ctx: ShellContext; modules: ClientModuleSystem; manifest: ClientModuleSystem['manifest'] }): Promise<void>
+  boot(options: { ctx: ShellContext; modules: ClientModuleSystem; manifest: ClientModuleSystem['manifest']; deadline?: number }): Promise<void>
   mount(ctx: ShellContext, container: object): Promise<void>
   audit(ctx: ShellContext, modules: ClientModuleSystem): void | Promise<void>
 }
@@ -33,11 +33,11 @@ interface ClientApi {
   createClientModuleSystem(
     target: { mode: string; pendingQueue: Registration[]; load?: (registration: Registration) => void },
     bootstrap: { id: string; exports: unknown },
-    options: { boot: unknown; staticModules: Iterable<readonly [string, unknown]> }
+    options: { boot: unknown; staticModules: Iterable<readonly [string, unknown]>; loadBundle?: (url: string) => Promise<void> }
   ): ClientModuleSystem
 }
 
-async function loadShellRuntime(): Promise<ShellRuntime> {
+async function loadShellRuntime(mounted?: () => void): Promise<ShellRuntime> {
   const assets = join(projectRoot, 'node_modules/@deepseek-ai/dsh-web-frontend/dist/assets')
   const candidates = (await readdir(assets)).filter((name) => /^index-.*[.]js$/.test(name))
   expect(candidates).toHaveLength(1)
@@ -126,29 +126,49 @@ async function loadShellRuntime(): Promise<ShellRuntime> {
   const executable = ts.createPrinter().printFile(transformed.transformed[0] ?? executableFile)
   transformed.dispose()
   return vm.runInNewContext(`${executable};({ Context: ${context.name}, boot: ${boot.name}, audit: ${audit.name}, mount: ${mount.name} })`, {
-    console: { ...console, error: vi.fn() }, setTimeout, clearTimeout, structuredClone
+    ...(mounted ? { window: { dshDesktopBoot: { mounted } } } : {}),
+    console: { ...console, error: vi.fn() }, Date, setTimeout, clearTimeout, structuredClone
   }) as ShellRuntime
 }
 
-async function fixture(failure: 'import' | 'apply' | 'pending', optional = true, requiredConsumer = false) {
-  const shell = await loadShellRuntime()
+type Failure = 'import' | 'apply' | 'pending' | 'invalid' | 'script' | 'factory' | 'activation'
+
+async function fixture(failure: Failure, optional = true, requiredConsumer = false, brokenId = 'broken-plugin', desktop = false, pageScripts = false) {
+  const mounted = vi.fn()
+  const shell = await loadShellRuntime(desktop ? mounted : undefined)
   const source = await readFile(join(projectRoot, 'node_modules/@deepseek-ai/dsh-client-modules/lib/client.js'), 'utf8')
   let api: ClientApi | undefined
+  const scripts: Array<{ src: string; dispatchEvent(event: Event): boolean }> = []
+  const document = {
+    currentScript: undefined as typeof scripts[number] | undefined,
+    createElement: () => Object.assign(new EventTarget(), { remove() {} }),
+    head: { append: (element: typeof scripts[number]) => scripts.push(element) }
+  }
   vm.runInNewContext(source, {
+    document,
     window: { __ModuleLoader__: { load({ factory }: { factory: () => ClientApi }) { api = factory() } } },
-    console: { ...console, error: vi.fn() }, structuredClone
+    console: { ...console, error: vi.fn() }, Date, setTimeout, clearTimeout, structuredClone
   })
   if (!api) throw new Error('client module bootstrap did not register')
   const mount = vi.fn(() => () => {})
+  let release = (): void => {}
+  const promise = new Promise<void>(resolve => { release = resolve })
+  const stalled = { promise, resolve: release }
+  const lateApply = vi.fn()
   const registrations: Registration[] = [
     { id: 'dsh-desktop-workbenches', factory: () => ({ apply() {} }) },
     {
-      id: 'broken-plugin',
+      id: brokenId,
       factory: () => {
         if (failure === 'import') throw new Error('incompatible third-party API')
+        if (failure === 'invalid') return {}
+        if (failure === 'factory') return stalled.promise.then(() => ({ apply: lateApply }))
         return {
           inject: failure === 'pending' ? ['missingWorkbenchAPI'] : [],
-          apply() { if (failure === 'apply') throw new Error('workbench activation failed') }
+          apply() {
+            if (failure === 'apply') throw new Error('workbench activation failed')
+            if (failure === 'activation') return stalled.promise
+          }
         }
       }
     },
@@ -157,27 +177,186 @@ async function fixture(failure: 'import' | 'apply' | 'pending', optional = true,
   ]
   if (requiredConsumer) registrations.push({
     id: 'required-consumer',
-    factory: () => ({ inject: ['missingWorkbenchAPI'], apply() {} })
+    factory: () => ({ inject: ['missingConsumerAPI'], apply() {} })
   })
   const entries = registrations.map(({ id }) => ({
     id, url: `/??${id}/client.js&rev=1`, rev: '1',
-    inject: id === 'broken-plugin' && optional ? ['dsh-desktop-workbenches'] : []
+    inject: id === brokenId && optional ? ['dsh-desktop-workbenches'] : []
   }))
-  const target = { mode: 'queue', pendingQueue: registrations, load: undefined as ((row: Registration) => void) | undefined }
+  const target = { mode: 'queue', pendingQueue: registrations.filter(row => failure !== 'script' || row.id !== brokenId), load: undefined as ((row: Registration) => void) | undefined }
+  const loadBundle = vi.fn((_url: string) => stalled.promise)
+  const graph = (rows = entries) => ({ rev: '1', entries: rows, batches: [{ phase: 'application', url: '/??all/client.js&rev=1', rev: '1', entries: rows.map(({ id }) => id) }] })
   const modules = api.createClientModuleSystem(target, { id: '@deepseek-ai/dsh-client-modules', exports: api }, {
-    boot: { rev: '1', entries, batches: [{ phase: 'application', url: '/??all/client.js&rev=1', rev: '1', entries: entries.map(({ id }) => id) }] },
-    staticModules: []
+    boot: graph(),
+    staticModules: [], ...(pageScripts ? {} : { loadBundle })
   })
   const ctx = new shell.Context()
-  const bootAndMount = async (): Promise<void> => {
-    await shell.boot({ ctx, modules, manifest: modules.manifest })
+  const bootAndMount = async (budget = 15000): Promise<void> => {
+    await shell.boot({ ctx, modules, manifest: modules.manifest, deadline: Date.now() + budget })
     await shell.mount(ctx, {})
   }
-  return { shell, modules, ctx, mount, bootAndMount, target }
+  return { shell, modules, ctx, mount, bootAndMount, target, mounted, stalled, loadBundle, lateApply, graph, entries, document, scripts }
+}
+
+async function settleWithin(task: Promise<void>, ms: number) {
+  const done = vi.fn()
+  const result = task.then(() => done('ok'), (error: unknown) => done(String(error)))
+  await vi.advanceTimersByTimeAsync(ms)
+  expect(done).toHaveBeenCalledOnce()
+  await result
+  return done.mock.calls[0]?.[0]
 }
 
 describe('real web shell workbench failure isolation', () => {
-  it.each(['import', 'apply', 'pending'] as const)('mounts healthy UI after an optional workbench %s failure', async (failure) => {
+  it('drops a late active entry from page failures without syncing the whole graph or clearing an unrelated failure', async () => {
+    const test = await fixture('pending', true, true)
+    const update = vi.fn()
+    const dispose = test.modules.entries.state.subscribe(update)
+    try {
+      await test.bootAndMount()
+      const failures = () => test.modules.entries.state.getSnapshot().failures.map(row => row.id)
+      expect(failures()).toEqual(['broken-plugin', 'required-consumer'])
+      update.mockClear()
+      test.ctx.reflect.provide('missingWorkbenchAPI', true)
+      await vi.waitFor(() => expect(failures()).toEqual(['required-consumer']))
+      expect(update).toHaveBeenCalled()
+      test.ctx.reflect.provide('missingConsumerAPI', true)
+      await vi.waitFor(() => expect(failures()).toEqual([]))
+      expect(test.ctx.get('marketActive')).toBe(true)
+    } finally {
+      dispose()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('rejects a late script at registration instead of labeling its factory with the new revision', async () => {
+    vi.useFakeTimers()
+    const test = await fixture('script', true, false, 'broken-plugin', true, true)
+    try {
+      const { modules, scripts, target, document, lateApply } = test
+      expect(await settleWithin(test.bootAndMount(100), 101)).toBe('ok')
+      const replacement = modules.entries.reload('broken-plugin', '2')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(scripts.map(script => script.src)).toEqual(['/??all/client.js&rev=1', '/??broken-plugin/client.js&rev=2'])
+      const fixed = vi.fn()
+      for (const [index, script] of scripts.entries()) {
+        document.currentScript = script
+        target.load?.({ id: 'broken-plugin', factory: () => ({ apply: index === 0 ? lateApply : fixed }) })
+        document.currentScript = undefined
+        script.dispatchEvent(new Event('load'))
+      }
+      expect(await settleWithin(replacement, 500)).toBe('ok')
+      expect(lateApply).not.toHaveBeenCalled()
+      expect(fixed).toHaveBeenCalledOnce()
+      expect(modules.entries.state.getSnapshot()).toEqual({ syncing: false, failures: [] })
+    } finally {
+      vi.useRealTimers()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses an ambiguous custom transport until its old request settles', async () => {
+    vi.useFakeTimers()
+    const test = await fixture('script')
+    try {
+      const { modules, loadBundle, target, lateApply, stalled } = test
+      expect(await settleWithin(test.bootAndMount(100), 101)).toBe('ok')
+      const fixed = vi.fn()
+      loadBundle.mockImplementation(async () => { target.load?.({ id: 'broken-plugin', factory: () => ({ apply: fixed }) }) })
+      expect(await settleWithin(modules.entries.reload('broken-plugin', '2'), 50)).toContain('unverified load')
+      target.load?.({ id: 'broken-plugin', factory: () => ({ apply: lateApply }) })
+      stalled.resolve()
+      await vi.advanceTimersByTimeAsync(5)
+      expect(await settleWithin(modules.entries.retry(), 100)).toBe('ok')
+      expect(lateApply).not.toHaveBeenCalled()
+      expect(fixed).toHaveBeenCalledOnce()
+    } finally {
+      test.stalled.resolve()
+      vi.useRealTimers()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('starts independent graph additions before another module consumes the live change budget', async () => {
+    vi.useFakeTimers()
+    const test = await fixture('activation')
+    try {
+      const { modules, entries, graph, loadBundle, target, stalled } = test
+      expect(await settleWithin(test.bootAndMount(100), 101)).toBe('ok')
+      const healthy = vi.fn()
+      loadBundle.mockImplementation(async (url: string) => {
+        if (url.includes('bad-new')) return stalled.promise
+        target.load?.({ id: 'good-new', factory: () => ({ apply: healthy }) })
+      })
+      const added = ['bad-new', 'good-new'].map(id => ({ id, url: `/??${id}/client.js&rev=1`, rev: '1', inject: [] }))
+      const sync = modules.entries.sync(graph([...entries, ...added]))
+      await vi.advanceTimersByTimeAsync(50)
+      expect(healthy).toHaveBeenCalledOnce()
+      expect(await settleWithin(sync, 15050)).toBe('ok')
+      expect(modules.entries.state.getSnapshot().failures.map(f => f.id)).toEqual(['bad-new', 'broken-plugin'])
+    } finally {
+      test.stalled.resolve()
+      vi.useRealTimers()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['remove', 'reload', 'retry'])('does not await a timed-out activation during %s or block the next sync', async action => {
+    vi.useFakeTimers()
+    const test = await fixture('activation')
+    try {
+      const { modules, entries, graph, target, loadBundle } = test
+      expect(await settleWithin(test.bootAndMount(100), 101)).toBe('ok')
+      const fixed = vi.fn()
+      loadBundle.mockImplementation(async () => { target.load?.({ id: 'broken-plugin', factory: () => ({ apply: fixed }) }) })
+      const remaining = graph(entries.filter(row => row.id !== 'broken-plugin'))
+      const change = action === 'remove' ? modules.entries.sync(remaining) : action === 'retry'
+        ? modules.entries.retry() : modules.entries.reload('broken-plugin', '2')
+      expect(await settleWithin(change, 500)).toBe('ok')
+      expect(fixed).toHaveBeenCalledTimes(action === 'remove' ? 0 : 1)
+      expect(await settleWithin(modules.entries.sync(remaining), 500)).toBe('ok')
+      test.stalled.resolve()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(modules.entries.state.getSnapshot()).toEqual({ syncing: false, failures: [] })
+      expect([...test.ctx.loader.entries()].some(entry => entry.options.name === 'broken-plugin')).toBe(false)
+    } finally {
+      test.stalled.resolve()
+      vi.useRealTimers()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['factory', 'activation', 'cleanup'])('bounds %s during live replacement and ignores late results after recovery', async failure => {
+    vi.useFakeTimers()
+    const test = await fixture('import')
+    try {
+      const { modules, target, loadBundle, stalled, lateApply } = test
+      await test.bootAndMount()
+      const fixed = vi.fn()
+      loadBundle.mockImplementationOnce(async () => {
+        target.load?.({ id: 'broken-plugin', factory: () => failure === 'factory' ? stalled.promise.then(() => ({ apply: lateApply })) : {
+          apply(ctx: { effect: (setup: () => () => Promise<void>) => void }) {
+            if (failure === 'activation') return stalled.promise
+            ctx.effect(() => () => stalled.promise)
+          }
+        } })
+      }).mockImplementation(async () => { target.load?.({ id: 'broken-plugin', factory: () => ({ apply: fixed }) }) })
+      expect(await settleWithin(modules.entries.retry(), 15050)).toBe('ok')
+      if (failure !== 'cleanup') expect(modules.entries.state.getSnapshot().failures[0]?.id).toBe('broken-plugin')
+      expect(await settleWithin(modules.entries.reload('broken-plugin', '2'), 15050)).toBe('ok')
+      expect(fixed).toHaveBeenCalledOnce()
+      stalled.resolve()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(lateApply).not.toHaveBeenCalled()
+      expect(modules.entries.state.getSnapshot()).toEqual({ syncing: false, failures: [] })
+      expect(test.ctx.get('marketActive')).toBe(true)
+    } finally {
+      test.stalled.resolve()
+      vi.useRealTimers()
+      await test.ctx.fiber.dispose()
+    }
+  })
+  it.each(['import', 'apply', 'pending', 'invalid'] as const)('mounts healthy UI after an optional workbench %s failure', async (failure) => {
     const test = await fixture(failure)
     try {
       await test.bootAndMount()
@@ -192,21 +371,48 @@ describe('real web shell workbench failure isolation', () => {
     }
   })
 
-  it.each(['import', 'apply', 'pending'] as const)('keeps a required %s failure fatal', async (failure) => {
-    const test = await fixture(failure, false)
+  it.each(['import', 'apply', 'pending', 'invalid', 'script', 'activation', 'factory'] as const)('keeps a required %s failure fatal', async (failure) => {
+    const id = '@deepseek-ai/dsh-client-ui-layout'
+    const test = await fixture(failure, false, false, id, true)
     try {
-      await expect(test.bootAndMount()).rejects.toThrow()
+      await expect(test.bootAndMount(100)).rejects.toMatchObject({ entries: [id] })
       expect(test.mount).not.toHaveBeenCalled()
+      expect(test.mounted).not.toHaveBeenCalled()
     } finally {
+      test.stalled.resolve()
       await test.ctx.fiber.dispose()
     }
   })
 
-  it('keeps a required consumer waiting for an optional plugin service fatal', async () => {
+  it.each(['script', 'factory', 'activation'] as const)('bounds optional %s and only notifies Desktop after mounting', async failure => {
+    const test = await fixture(failure, true, false, 'broken-plugin', true)
+    try {
+      await test.bootAndMount(100)
+      expect(test.mount).toHaveBeenCalledOnce()
+      expect(test.mounted).toHaveBeenCalledOnce()
+      expect(test.mount).toHaveBeenCalledBefore(test.mounted)
+      expect(test.modules.entries.state.getSnapshot().failures.map(item => item.id)).toEqual(['broken-plugin'])
+      if (failure === 'script') {
+        expect(test.loadBundle).toHaveBeenCalled()
+        test.target.load?.({ id: 'broken-plugin', factory: () => ({ apply: test.lateApply }) })
+      }
+      test.stalled.resolve()
+      await new Promise(resolve => setTimeout(resolve, 15))
+      expect(test.lateApply).not.toHaveBeenCalled()
+    } finally {
+      test.stalled.resolve()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('isolates a non-core consumer waiting for an optional plugin service', async () => {
     const test = await fixture('import', true, true)
     try {
-      await expect(test.bootAndMount()).rejects.toThrow('required-consumer')
-      expect(test.mount).not.toHaveBeenCalled()
+      await test.bootAndMount()
+      expect(test.mount).toHaveBeenCalledOnce()
+      expect(test.modules.entries.state.getSnapshot().failures.map(item => item.id)).toEqual(
+        expect.arrayContaining(['broken-plugin', 'required-consumer'])
+      )
     } finally {
       await test.ctx.fiber.dispose()
     }

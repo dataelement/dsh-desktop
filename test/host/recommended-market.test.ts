@@ -3,10 +3,12 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { listGenerations, readDesired } from 'dsh-desktop-market-installer/generations/registry'
 import { prepareGenerationsForLaunch } from '../../src/main/profile/generation-launch'
 import { DesktopHostProcess } from '../../src/main/shell/backend/host-process'
+import { createPluginRecoveryController } from '../../src/main/shell/plugin-recovery-controller'
+import { readPluginSkipRecords, rememberPluginSkip } from '../../src/main/shell/plugin-skip-record'
 import { writeDesktopProductPatch } from '../../src/main/shell/product-patch'
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
 
@@ -27,6 +29,8 @@ it('installs recommended dshmarket through ordinary Remote RPC generations and p
   const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-recommended-market-')))
   const profile = join(home, 'profiles', 'desktop')
   const fixture = join(home, 'fixture', 'dshmarket')
+  const recovery = createPluginRecoveryController(home, false, '4')
+  const uninstalled: string[] = []
   let host: DesktopHostProcess | undefined
   let origin = ''
   let cookie = ''
@@ -41,7 +45,14 @@ it('installs recommended dshmarket through ordinary Remote RPC generations and p
       projectDir: profile,
       dshHome: home,
       profile: 'desktop',
+      onPluginOperation: ({ operation }) => {
+        if (operation.phase === 'settled' && operation.desktopUninstalled && operation.target) {
+          uninstalled.push(operation.target)
+          void recovery.uninstalled(operation.target)
+        }
+      },
       environment: {
+        DSH_DESKTOP_SKIP_PLUGINS: await recovery.prepare(false),
         DSH_DESKTOP_PATCH_FILE: await writeDesktopProductPatch(home),
         npm_config_offline: 'true',
         npm_config_update_notifier: 'false',
@@ -98,7 +109,13 @@ it('installs recommended dshmarket through ordinary Remote RPC generations and p
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } }
     }))
     await writeFile(join(profile, 'cordis.yml'), '[]\n')
-    await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+    await writeFile(join(profile, 'cordis.patch.yml'), [
+      '- id: ui-cua',
+      "  name: '@deepseek-ai/dsh-cua'",
+      '  config:',
+      '    enabled: false',
+      ''
+    ].join('\n'))
     await writeFile(join(fixture, 'package.json'), JSON.stringify({
       name: 'dshmarket', version: '1.66.47', private: true,
       dsh: { bundle: { patch: 'cordis.patch.yml' } }
@@ -147,6 +164,23 @@ it('installs recommended dshmarket through ordinary Remote RPC generations and p
     expect(await market()).toMatchObject({ installed: true, enabled: true })
     const disabledAgain = await rpc('setBundleEnabled', { name: 'dshmarket', enabled: false })
     expect(record(disabledAgain).application, JSON.stringify(disabledAgain)).toMatch(/^(applied|restart-required)$/u)
+
+    // Exercise the actual Remote gateway and diagnostic parser. A switch is
+    // not an uninstall, and a same-version reinstall still needs a new Host.
+    expect(uninstalled).toEqual([])
+    await rpc('setBundleEnabled', { name: 'dshmarket', enabled: true })
+    await rememberPluginSkip(home, { packageName: 'dshmarket', pluginVersion: '1.66.47', dshVersion: '4', reason: 'crash' })
+    await restart()
+    expect(recovery.skippedPackages.has('dshmarket')).toBe(true)
+    await rpc('removeBundle', { name: 'dshmarket' })
+    await vi.waitFor(() => expect(uninstalled).toEqual(['dshmarket']))
+    expect(await readPluginSkipRecords(home)).toEqual([])
+    const reinstalled = await rpc('installBundle', { spec: fixture })
+    expect(record(reinstalled).application, JSON.stringify(reinstalled)).toBe('restart-required')
+    await restart()
+    expect(recovery.skippedPackages.has('dshmarket')).toBe(false)
+    expect(await market()).toMatchObject({ installed: true, enabled: true, version: '1.66.47' })
+    await rpc('setBundleEnabled', { name: 'dshmarket', enabled: false })
 
     const removed = await rpc('removeBundle', { name: 'dshmarket' })
     expect(record(removed).application, JSON.stringify(removed)).toMatch(/^(applied|restart-required)$/u)

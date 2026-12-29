@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManager } from '@deepseek-ai/dsh-plugin-manager'
 import { parse } from 'yaml'
-import { composeEntries, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { boot, composeEntries, enableDesktopTrialProfile, loadProfileDirectory, readProfilePatches, recomposeProfile } from '@deepseek-ai/dsh-app-boot'
 import { createGenerationPackageBackend } from '../packages/dsh-desktop-market-installer/generations/package-backend.mjs'
 
 const roots = []
@@ -48,6 +48,53 @@ async function fixture({ selected = false, patch = '[]\n' } = {}) {
 }
 
 describe('Plugin Manager switch preflight', () => {
+  it.each([
+    ['package', { packageName: 'demo-plugin' }, []],
+    ['launch', { packageName: 'demo-plugin', thisLaunch: true }, []],
+    ['row', { packageName: 'demo-plugin', entryId: 'demo-row' }, ['healthy']],
+    ['other', { packageName: 'other-plugin' }, ['demo-row', 'healthy']]
+  ])('reports the actual outcome when enabling a bundle: %s skip', async (mode, skipped, expected) => {
+    const { manager, dir, plugin, selection } = await fixture({ selected: true, patch: '- id: demo-row\n  config: { retained: true }\n' })
+    const config = join(dir, 'cordis.yml')
+    await writeFile(config, '[]\n')
+    await writeFile(join(plugin, 'cordis.patch.yml'), '- insert:\n  - id: demo-row\n    name: demo-plugin/index.js\n  - id: healthy\n    name: demo-plugin/ok.js\n')
+    for (const file of ['index.js', 'ok.js']) await writeFile(join(plugin, file), 'exports.apply = () => {}\n')
+    const profile = { ...manager.profile, home: join(dir, '../..'), patchPath: join(dir, 'cordis.patch.yml'), overlayPaths: [] }
+    const revoke = enableDesktopTrialProfile(dir)
+    vi.stubEnv('DSH_DESKTOP_SKIP_PLUGINS', JSON.stringify([skipped]))
+    let ctx
+    try {
+      const layers = () => readProfilePatches('dsh', profile)
+      ctx = await boot('dsh', config, layers())
+      const active = () => [...ctx.loader.entries()].filter(row => row.fiber?.state === 2 && row.options.id !== 'include').map(row => row.options.id).sort()
+      expect(active()).toEqual(expected)
+      // Recompose real Profile layers and Loader rows; the fixture has no module files to replace.
+      const hmr = {
+        runExclusive: apply => apply(),
+        reconcileProfile: async requiredIds => ({ pending: [], ...await recomposeProfile(ctx, layers(), 'dsh', { requiredIds }) })
+      }
+      const get = manager.ownerContext.get
+      manager.ownerContext.get = key => key === 'hmr' ? hmr : get(key)
+      delete manager.publishAndReload
+      delete manager.reload
+      expect((await manager.setBundleEnabled('demo-plugin', false)).application).toBe('applied')
+      expect(active()).toEqual([])
+      const result = await manager.setBundleEnabled('demo-plugin', true)
+      expect(await selection()).toEqual(['demo-plugin'])
+      expect(parse(await readFile(profile.patchPath, 'utf8'))).toEqual([{ id: 'demo-row', config: { retained: true } }])
+      expect(active()).toEqual(expected)
+      const application = mode === 'other' ? 'applied' : 'restart-required'
+      expect(result).toMatchObject({ application, changed: true, enabled: true })
+      if (mode === 'other') expect(result.warnings).toEqual([])
+      else expect(result.warnings.join(' ')).toContain(mode === 'launch' ? 'Restart Harness' : 'Retry')
+      expect(manager.listApplications()).toMatchObject([{ application, enabled: true }])
+    } finally {
+      vi.unstubAllEnvs()
+      revoke()
+      await ctx?.fiber.dispose()
+    }
+  })
+
   it('rejects before selection is saved, even when the mutation hook also rejects', async () => {
     const { manager, backend, bytes } = await fixture()
     const before = await bytes()

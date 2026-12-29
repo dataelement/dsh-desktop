@@ -56,7 +56,8 @@ const en = {
   starting: 'Starting {app}',
   firstLaunch: 'First launch may take a moment.',
   stalled: 'Startup is taking longer than usual',
-  stillLoading: 'Still loading. You can keep waiting; the app continues on its own once ready.'
+  stillLoading: 'Still loading. You can keep waiting; the app continues on its own once ready.',
+  updateDialogUnavailable: 'Unable to open the update dialog.'
 } as const
 export type UpdateMessageKey = keyof typeof en
 type Messages = Record<UpdateMessageKey, string>
@@ -119,7 +120,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: '正在启动 {app}',
     firstLaunch: '首次启动可能需要一点时间。',
     stalled: '启动时间较长',
-    stillLoading: '仍在加载，可以继续等待；准备就绪后会自动进入。'
+    stillLoading: '仍在加载，可以继续等待；准备就绪后会自动进入。',
+    updateDialogUnavailable: '无法打开更新对话框。'
   },
   ja: {
     checkForUpdates: '更新を確認…',
@@ -177,7 +179,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: '{app} を起動中',
     firstLaunch: '初回起動には時間がかかる場合があります。',
     stalled: '起動に通常より時間がかかっています',
-    stillLoading: '読み込み中です。そのままお待ちください。準備ができると自動的に進みます。'
+    stillLoading: '読み込み中です。そのままお待ちください。準備ができると自動的に進みます。',
+    updateDialogUnavailable: '更新ダイアログを開けません。'
   },
   es: {
     checkForUpdates: 'Buscar actualizaciones…',
@@ -235,7 +238,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: 'Iniciando {app}',
     firstLaunch: 'El primer inicio puede tardar un momento.',
     stalled: 'El inicio está tardando más de lo habitual',
-    stillLoading: 'Sigue cargando. Puedes esperar; la aplicación continuará automáticamente cuando esté lista.'
+    stillLoading: 'Sigue cargando. Puedes esperar; la aplicación continuará automáticamente cuando esté lista.',
+    updateDialogUnavailable: 'No se pudo abrir el diálogo de actualización.'
   },
   fr: {
     checkForUpdates: 'Rechercher des mises à jour…',
@@ -293,7 +297,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: 'Démarrage de {app}',
     firstLaunch: 'Le premier lancement peut prendre un moment.',
     stalled: 'Le démarrage prend plus de temps que prévu',
-    stillLoading: 'Chargement en cours. Vous pouvez patienter ; l’application continuera automatiquement une fois prête.'
+    stillLoading: 'Chargement en cours. Vous pouvez patienter ; l’application continuera automatiquement une fois prête.',
+    updateDialogUnavailable: 'Impossible d’ouvrir la boîte de dialogue de mise à jour.'
   },
   de: {
     checkForUpdates: 'Nach Updates suchen…',
@@ -351,7 +356,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: '{app} wird gestartet',
     firstLaunch: 'Der erste Start kann etwas dauern.',
     stalled: 'Der Start dauert länger als gewöhnlich',
-    stillLoading: 'Wird noch geladen. Du kannst warten; die Anwendung fährt automatisch fort, sobald sie bereit ist.'
+    stillLoading: 'Wird noch geladen. Du kannst warten; die Anwendung fährt automatisch fort, sobald sie bereit ist.',
+    updateDialogUnavailable: 'Das Update-Dialogfeld konnte nicht geöffnet werden.'
   },
   ru: {
     checkForUpdates: 'Проверить обновления…',
@@ -409,7 +415,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: 'Запуск {app}',
     firstLaunch: 'Первый запуск может занять некоторое время.',
     stalled: 'Запуск занимает больше времени, чем обычно',
-    stillLoading: 'Загрузка продолжается. Можно подождать: приложение откроется автоматически, когда будет готово.'
+    stillLoading: 'Загрузка продолжается. Можно подождать: приложение откроется автоматически, когда будет готово.',
+    updateDialogUnavailable: 'Не удалось открыть диалог обновления.'
   },
   pt: {
     checkForUpdates: 'Verificar atualizações…',
@@ -467,7 +474,8 @@ const messages: Record<DesktopLocale, Messages> = {
     starting: 'Iniciando {app}',
     firstLaunch: 'A primeira inicialização pode levar um momento.',
     stalled: 'A inicialização está demorando mais que o normal',
-    stillLoading: 'Ainda carregando. Você pode aguardar; o aplicativo continuará automaticamente quando estiver pronto.'
+    stillLoading: 'Ainda carregando. Você pode aguardar; o aplicativo continuará automaticamente quando estiver pronto.',
+    updateDialogUnavailable: 'Não foi possível abrir o diálogo de atualização.'
   }
 }
 

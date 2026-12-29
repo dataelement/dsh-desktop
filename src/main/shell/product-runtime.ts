@@ -10,6 +10,9 @@ export interface DesktopProductContext {
 
 export interface DesktopProductServices {
   checkForUpdates(): Promise<void>
+  showAbout(): Promise<void>
+  dismissDesktopDialog(): void
+  restackDesktopDialog(): void
   showLogs(): Promise<void>
   restartInSafeMode(): void
 }

@@ -1,6 +1,7 @@
-/** Files the published alpha.4 Windows helper must contain beside the provider executable. */
+/** Files the published 0.3.0-rc.4 Windows helper must contain beside the provider executable. */
 const officialWindowsPayloadFiles = [
   'CuaProtocol.dll',
+  'CuaProtocol.pdb',
   'Humanizer.dll',
   'Json.More.dll',
   'JsonPointer.Net.dll',
@@ -41,4 +42,8 @@ const officialWindowsPayloadFiles = [
   'zh-Hant/System.CommandLine.resources.dll'
 ]
 
-module.exports = { officialWindowsPayloadFiles }
+// The upstream archive includes debugging symbols, which electron-builder
+// excludes by default. Keep every runtime sidecar mandatory in the product.
+const runtimeWindowsPayloadFiles = officialWindowsPayloadFiles.filter(name => name !== 'CuaProtocol.pdb')
+
+module.exports = { officialWindowsPayloadFiles, runtimeWindowsPayloadFiles }

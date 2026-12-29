@@ -8,18 +8,23 @@ import {
 } from 'dsh-desktop-market-installer/windows-hide-console'
 import { desktopNodeEnvironment } from './node-environment'
 import { DesktopParentAuthentication } from './parent-authentication'
+import { readPluginActivations, readPluginStartupFailureList, type PluginActivation, type PluginStartupFailure } from '../../../shared/plugin-startup-failure'
 
-interface ReadyEvent {
+interface ReadyEvent extends DesktopHostReady {
   readonly type: 'ready'
-  readonly url: string
-  readonly injections?: readonly unknown[]
-  readonly enabledPlugins?: readonly string[]
 }
 
 interface FatalEvent {
   readonly type: 'fatal'
   readonly message: string
   readonly diagnostic?: string
+  readonly pluginFailures?: readonly PluginStartupFailure[]
+}
+
+interface PluginStatusEvent {
+  readonly type: 'plugin-status'
+  readonly pluginFailures?: readonly PluginStartupFailure[]
+  readonly pluginActivations?: readonly PluginActivation[]
 }
 
 interface PlatformSessionEvent {
@@ -27,10 +32,15 @@ interface PlatformSessionEvent {
   readonly session: PlatformSession | null
 }
 
-type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
+type DesktopHostEvent = ReadyEvent | FatalEvent | PluginStatusEvent | PlatformSessionEvent | {
   readonly type: 'starting'
   readonly runId: string
 } | { readonly type: 'shutdown-complete' } | {
+  readonly type: 'boot-injections'
+  readonly requestId: number
+  readonly injections?: readonly unknown[]
+  readonly error?: string
+} | {
   readonly type: 'file-drag-resource'
   readonly requestId: number
   readonly resource: { readonly path: string, readonly sha256: string, readonly size: number } | null
@@ -72,12 +82,16 @@ export function hostStartupDeadline(override?: number): number {
 }
 
 const MAX_HOST_DIAGNOSTIC_CHARS = 64 * 1024
+const DISCONNECT_GRACE_MS = 300
+const EXIT_DRAIN_MS = 100
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 
 export interface DesktopHostReady {
   readonly url: string
   readonly injections?: readonly unknown[]
   readonly enabledPlugins?: readonly string[]
+  readonly pluginFailures?: readonly PluginStartupFailure[]
+  readonly pluginActivations?: readonly PluginActivation[]
 }
 
 /** The child exited, but task teardown did not finish successfully. */
@@ -89,14 +103,24 @@ export class DesktopHostUncleanExitError extends Error {}
  */
 export class DesktopHostFatalError extends Error {
   readonly #diagnostic: string | undefined
+  readonly #pluginFailures: readonly PluginStartupFailure[] | undefined
 
-  constructor(message: string, diagnostic: string | undefined) {
+  constructor(
+    message: string,
+    diagnostic: string | undefined,
+    pluginFailures?: readonly PluginStartupFailure[]
+  ) {
     super(message)
     this.#diagnostic = diagnostic
+    this.#pluginFailures = pluginFailures
   }
 
   get diagnostic(): string | undefined {
     return this.#diagnostic
+  }
+
+  get pluginFailures(): readonly PluginStartupFailure[] | undefined {
+    return this.#pluginFailures
   }
 }
 
@@ -119,6 +143,7 @@ export interface DesktopHostProcessOptions {
   onFailure?: (error: Error) => void
   onPlatformSession?: (session: PlatformSession | null) => void
   onPluginOperation?: (record: PluginOperationRecord) => void
+  onPluginStatus?: (failures: readonly PluginStartupFailure[], recovered: readonly PluginActivation[]) => void
   /** Raw child output, before the harness log prefixes it. */
   onOutput?: (source: 'stdout' | 'stderr', chunk: string) => void
   /**
@@ -207,9 +232,22 @@ export class DesktopHostProcess {
       this.fail(new Error('dsh desktop host authentication/startup timed out'))
       child.kill('SIGTERM')
     }, hostStartupDeadline(this.options.startupDeadlineMs))
-    child.once('disconnect', () => { this.fail(new Error('dsh desktop host authentication channel disconnected')) })
+    // IPC disconnect normally precedes exit. Revoke access immediately but
+    // let the fatal IPC or final process diagnostic own the failure report.
+    let disconnected: ReturnType<typeof setTimeout> | undefined
+    let exited = false
+    child.once('disconnect', () => {
+      this.ready = false
+      if (exited || this.failureReported || this.stopping) return
+      disconnected = setTimeout(() => {
+        if (!exited && !this.failureReported && !this.stopping) {
+          this.fail(new Error('dsh desktop host authentication channel disconnected'))
+          child.kill('SIGTERM')
+        }
+      }, DISCONNECT_GRACE_MS)
+    })
     const capture = (source: 'stdout' | 'stderr') => (chunk: string): void => {
-      this.stderr = redactHostOutput(this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS)
+      if (source === 'stderr') this.stderr = redactHostOutput(this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS)
       try {
         this.options.onOutput?.(source, chunk)
       } catch (error) {
@@ -230,15 +268,28 @@ export class DesktopHostProcess {
       // time out and prevents restart even after SIGKILL. Process lifetime ends
       // at `exit`; pipe cleanup is not proof that the old Host is still alive.
       child.once('exit', (code, signal) => {
-        try {
-          this.options.onProcessExit?.(code, signal)
-        } catch (error) {
-          console.error('desktop host log finish failed', error)
-        }
-        const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
-        if (code !== 0 && code !== null) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
-        else this.fail(new Error(`dsh desktop host stopped${suffix}`))
+        exited = true
+        this.ready = false
+        clearTimeout(disconnected)
+        clearTimeout(this.startupTimer)
         resolve()
+        const finish = (): void => {
+          child.off('close', finish)
+          clearTimeout(drain)
+          try {
+            this.options.onProcessExit?.(code, signal)
+          } catch (error) {
+            console.error('desktop host log finish failed', error)
+          }
+          if (this.failureReported) return
+          const reason = code !== 0 && code !== null ? `exited with ${code}` : signal ? `stopped (${signal})` : 'stopped'
+          this.fail(new DesktopHostFatalError(`dsh desktop host ${reason}`, this.stderr.trim() || undefined))
+        }
+        // A crash can leave its last stack chunk queued after exit. Never
+        // wait indefinitely for a grandchild that inherited the output pipes.
+        const drain = setTimeout(finish, EXIT_DRAIN_MS)
+        if (this.stopping || this.failureReported) finish()
+        else child.once('close', finish)
       })
     })
     return this.readyPromise
@@ -260,6 +311,14 @@ export class DesktopHostProcess {
     )
     if (response.type !== 'update-tasks') throw new Error('desktop update: Host answered with a different control response')
     return response.active
+  }
+
+  async refreshBootInjections(): Promise<readonly unknown[]> {
+    const response = await this.control(
+      { type: 'boot-injections' }, 10_000, 'Desktop boot injection refresh timed out', 'desktop boot'
+    )
+    if (response.type !== 'boot-injections' || !response.injections) throw new Error('Invalid desktop boot response')
+    return response.injections
   }
 
   async inspectQuit(): Promise<DesktopQuitInspection> {
@@ -348,7 +407,9 @@ export class DesktopHostProcess {
         this.readyResolve({
           url: event.url,
           injections: event.injections,
-          ...(event.enabledPlugins === undefined ? {} : { enabledPlugins: event.enabledPlugins })
+          ...(event.enabledPlugins === undefined ? {} : { enabledPlugins: event.enabledPlugins }),
+          ...(event.pluginActivations === undefined ? {} : { pluginActivations: event.pluginActivations }),
+          ...(event.pluginFailures === undefined ? {} : { pluginFailures: event.pluginFailures })
         })
       }).catch((error: Error) => { this.fail(error); child.kill('SIGTERM') })
     }
@@ -356,7 +417,13 @@ export class DesktopHostProcess {
     else if (event.type === 'shutdown-complete') {
       if (this.stopping) this.shutdownCompleted = true
       else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
-    } else if (event.type === 'fatal') this.fail(new DesktopHostFatalError(event.message, event.diagnostic))
+    } else if (event.type === 'plugin-status') {
+      try {
+        this.options.onPluginStatus?.(event.pluginFailures ?? [], event.pluginActivations ?? [])
+      } catch (error) {
+        console.error('desktop plugin status listener failed', error)
+      }
+    } else if (event.type === 'fatal') this.fail(new DesktopHostFatalError(event.message, event.diagnostic, event.pluginFailures))
     else {
       const request = this.controlRequests.get(event.requestId)
       if (event.error === undefined) request?.resolve(event)
@@ -366,6 +433,7 @@ export class DesktopHostProcess {
 
   private async control(
     request: { readonly type: 'update-tasks', readonly action: 'inspect' | 'lock' | 'unlock' }
+      | { readonly type: 'boot-injections' }
       | { readonly type: 'quit-inspection' }
       | { readonly type: 'file-drag-resource', readonly address: string },
     deadlineMs: number,
@@ -440,14 +508,30 @@ export function readDesktopHostEvent(message: unknown): DesktopHostEvent | undef
         type: 'ready',
         url: candidate.url,
         injections: injections(candidate.injections),
-        ...pluginIds(candidate.enabledPlugins)
+        ...pluginIds(candidate.enabledPlugins),
+        ...activationField(candidate.pluginActivations),
+        ...pluginFailuresField(candidate.pluginFailures)
       } : undefined
     case 'platform-session':
       return platformSession(candidate.session)
     case 'fatal':
       return typeof candidate.message === 'string' && (candidate.diagnostic === undefined || typeof candidate.diagnostic === 'string')
-        ? { type: 'fatal', message: candidate.message, ...(typeof candidate.diagnostic === 'string' ? { diagnostic: candidate.diagnostic } : {}) }
+        ? {
+          type: 'fatal',
+          message: candidate.message,
+          ...(typeof candidate.diagnostic === 'string' ? { diagnostic: candidate.diagnostic } : {}),
+          ...pluginFailuresField(candidate.pluginFailures)
+        }
         : undefined
+    case 'boot-injections': {
+      if (!isSafeInteger(candidate.requestId)) return undefined
+      const requestId = candidate.requestId
+      if (typeof candidate.error === 'string') return { type: 'boot-injections', requestId, error: candidate.error }
+      return Array.isArray(candidate.injections) && candidate.error === undefined
+        ? { type: 'boot-injections', requestId, injections: candidate.injections } : undefined
+    }
+    case 'plugin-status':
+      return { type: 'plugin-status', ...pluginFailuresField(candidate.pluginFailures), ...activationField(candidate.pluginActivations) }
     case 'update-tasks':
       return isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -494,6 +578,16 @@ function injections(value: unknown): readonly unknown[] | undefined {
 function pluginIds(value: unknown): { readonly enabledPlugins: readonly string[] } | Record<string, never> {
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return {}
   return { enabledPlugins: value }
+}
+
+function activationField(value: unknown) {
+  const pluginActivations = readPluginActivations(value)
+  return pluginActivations.length ? { pluginActivations } : {}
+}
+
+function pluginFailuresField(value: unknown): { readonly pluginFailures: readonly PluginStartupFailure[] } | Record<string, never> {
+  const failures = readPluginStartupFailureList(value)
+  return failures === undefined || failures.length === 0 ? {} : { pluginFailures: failures }
 }
 
 function platformSession(session: unknown): PlatformSessionEvent | undefined {
