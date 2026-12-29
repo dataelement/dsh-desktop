@@ -4,6 +4,45 @@ import { DesktopBootSession, retainDesktopBoot, type DesktopBootReady } from '..
 import { dispatchAppDocument } from '../../src/main/shell/window/web-document'
 
 describe('desktop boot session', () => {
+  it('uses the published injections once per document and refreshes after a successful boot', async () => {
+    const session = new DesktopBootSession()
+    let refreshes = 0
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['system']),
+      refreshInjections: async () => { refreshes += 1; return ['refreshed'] }
+    })
+    await expect(session.readBoot('document-a')).resolves.toMatchObject({ injections: ['system'] })
+    await expect(session.readBoot('document-a')).resolves.toMatchObject({ injections: ['refreshed'] })
+    await expect(session.readBoot('document-b')).resolves.toMatchObject({ injections: ['system'] })
+    expect(refreshes).toBe(1)
+  })
+
+  it('keeps a failed first boot pending so its retry still uses published injections', async () => {
+    const session = new DesktopBootSession()
+    session.publish(session.capture(), bootReady('4010', ['system']))
+    let current = false
+    await expect(session.readBoot('document-a', () => current)).rejects.toThrow('Desktop Host is unavailable')
+    current = true
+    await expect(session.readBoot('document-a')).resolves.toMatchObject({ injections: ['system'] })
+  })
+
+  it('limits generation fallback and records a redacted log entry', async () => {
+    const logs: string[] = []
+    const session = new DesktopBootSession({ log: line => logs.push(line) })
+    session.publish(session.capture(), {
+      ...bootReady('4010', ['system']),
+      refreshInjections: async () => { throw new Error('timeout with cookie=secret') }
+    })
+    await session.readBoot('document-a')
+    for (let i = 0; i < 3; i++) {
+      await expect(session.readBoot('document-a')).resolves.toMatchObject({ stale: true })
+    }
+    await expect(session.readBoot('document-a')).rejects.toThrow('Desktop Host is unavailable')
+    expect(logs).toHaveLength(3)
+    expect(logs[0]).toContain('generation=')
+    expect(logs[0]).not.toContain('secret')
+  })
+
   it('refreshes the active theme on repair navigation and every subsequent reload', async () => {
     const session = new DesktopBootSession()
     let preference = 'light'
@@ -49,7 +88,7 @@ describe('desktop boot session', () => {
       }
     })
     await session.readBoot()
-    await expect(session.readBoot()).resolves.toEqual({ retryRefresh: true })
+    await expect(session.readBoot()).resolves.toMatchObject({ injections: ['dark'], stale: true })
     fail = false
     await expect(session.readBoot()).rejects.toThrow('Desktop Host is unavailable')
     await expect(session.readBoot()).resolves.toMatchObject({ injections: ['light'] })

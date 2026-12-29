@@ -493,6 +493,10 @@ async function loadDesktopPage(window: BrowserWindow, url: string): Promise<bool
   windowState?.captureApplicationZoom()
   try {
     if (pageRecovery === undefined) {
+      if (url.startsWith(`${SCHEME}://`)) {
+        console.error(`[desktop] application navigation unavailable before recovery attachment: ${url}`)
+        return false
+      }
       await window.loadURL(url)
       return !window.isDestroyed()
     }
@@ -878,7 +882,30 @@ async function main(): Promise<void> {
   const hostEntry = fileURLToPath(new URL('./host.js', import.meta.url))
   const frontend = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist')
   attachDesktopStorage(ipcMain, desktopStorage, () => mainWindow?.webContents)
-  const bootSession = new DesktopBootSession()
+  const bootSession = new DesktopBootSession({ log: line => harnessLog.note(line) })
+  const desktopDocuments = new Map<number, string>()
+  const documentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  function assertDocument(event: Electron.IpcMainInvokeEvent, documentId: unknown, allowRegister = false): string {
+    assertDesktopSender(event, ['app'])
+    if (typeof documentId !== 'string' || !documentIdPattern.test(documentId)) throw new Error('dsh desktop: invalid document id')
+    const webContentsId = event.sender.id
+    const existing = desktopDocuments.get(webContentsId)
+    if (existing !== undefined && existing !== documentId) throw new Error('dsh desktop: document id mismatch')
+    if (allowRegister) {
+      for (const [id, bound] of desktopDocuments) {
+        if (id !== webContentsId && bound === documentId) throw new Error('dsh desktop: document id is already bound')
+      }
+      desktopDocuments.set(webContentsId, documentId)
+    }
+    if (desktopDocuments.get(webContentsId) !== documentId) throw new Error('dsh desktop: document is not registered')
+    return documentId
+  }
+  window.webContents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace && url.startsWith(`${SCHEME}://`)) {
+      desktopDocuments.delete(window.webContents.id)
+    }
+  })
+  window.webContents.once('destroyed', () => { desktopDocuments.delete(window.webContents.id) })
   bootSession.suspend()
   function hostUrl(): string | undefined {
     return bootSession.ready?.url
@@ -1483,17 +1510,22 @@ async function main(): Promise<void> {
     assertMain(event)
     return { ok: typeof sessionId === 'string' && typeof token === 'string' && repairDrafts.acknowledge(sessionId, token) }
   })
-  ipcMain.handle(DESKTOP_IPC.boot, async event => {
-    assertDesktopSender(event, ['app'])
+  ipcMain.handle(DESKTOP_IPC.boot, async (event, documentId: unknown) => {
+    const currentDocumentId = assertDocument(event, documentId)
     const generation = bootSession.capture()
-    return bootSession.readBoot().then(payload => ({ ...payload, generation }))
+    return bootSession.readBoot(currentDocumentId, () => desktopDocuments.get(event.sender.id) === currentDocumentId)
+      .then(payload => ({ ...payload, generation }))
+  })
+  ipcMain.handle(DESKTOP_IPC.bootDocument, (event, documentId: unknown) => {
+    assertDocument(event, documentId, true)
+    return { ok: true }
   })
   ipcMain.handle(DESKTOP_IPC.pluginFailures, event => {
     assertDesktopSender(event, ['app'])
     return recovery.failures
   })
-  ipcMain.handle(DESKTOP_IPC.enterWorkspace, async (event, generation: unknown) => {
-    assertDesktopSender(event, ['app'])
+  ipcMain.handle(DESKTOP_IPC.enterWorkspace, async (event, generation: unknown, documentId: unknown) => {
+    assertDocument(event, documentId)
     if (generation !== bootSession.capture() || !bootSession.ready || quitting) return { ok: false }
     return { ok: await recovery.enterWorkspace() }
   })
@@ -1717,8 +1749,8 @@ async function main(): Promise<void> {
       return { ok: true }
     })
   }
-  ipcMain.handle(DESKTOP_IPC.bootFailed, async (event, payload: unknown) => {
-    assertMain(event)
+  ipcMain.handle(DESKTOP_IPC.bootFailed, async (event, payload: unknown, documentId: unknown) => {
+    assertDocument(event, documentId)
     const report = readWebBootFailure(payload)
     if (report === undefined) {
       throw new Error('dsh desktop: startup failure must be text')

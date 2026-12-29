@@ -97,11 +97,11 @@ function setup(timeoutMs = 5_000) {
     event, windowId, elapsedMs: Date.now() - startedAt, activeLoad: loads, ...details
   }))
   const owner = new RendererNavigationRecovery({
-    load: async (url, cancelled) => {
+    load: async (url, cancelled, registerStopCurrentNavigation) => {
       const id = ++loads
       trace('load-start', { id, url, loading: window.webContents.isLoading() })
       try {
-        await loadDesktopWindowAfterStop(window, url, cancelled)
+        await loadDesktopWindowAfterStop(window, url, cancelled, 5_000, registerStopCurrentNavigation)
       } catch (error) {
         trace('load-rejected', { id, url, code: error.code, errno: error.errno, message: error.message })
         throw error
