@@ -283,7 +283,9 @@ window.__ModuleLoader__.load({
       // Internal errors follow language changes. Keep external diagnostics verbatim.
       const message = error && (error.key ? t(error.key) : error.diagnostic)
       const label = menuText('settings')
-      const anchor = h(Tooltip, { label: message || label, disabled: expanded || (wide && !message), side: 'top', portal: true },
+      const anchor = h(Tooltip, {
+        label: message || label, disabled: expanded, onlyWhenClipped: wide && !message, side: 'top', portal: true
+      },
         h('button', {
           type: 'button', 'data-dsh-settings-trigger': true, 'aria-label': label,
           'aria-haspopup': 'menu', 'aria-expanded': expanded, 'aria-keyshortcuts': settingsShortcut?.aria,
@@ -754,6 +756,8 @@ window.__ModuleLoader__.load({
           [data-dsh-settings-trigger]:hover, [data-dsh-settings-trigger][aria-expanded=true] {
             background-color:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary);
           }
+          /* Menu suppresses the automatic return ring even on Escape. Restore it only for keyboard input. */
+          html[data-input-modality="keyboard"] [data-dsh-settings-trigger][data-dsh-automatic-focus]:focus,
           [data-dsh-settings-trigger]:focus-visible {
             outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-2px;
           }
@@ -761,6 +765,8 @@ window.__ModuleLoader__.load({
             width:7px; height:7px; border-radius:50%; position:absolute; top:-2px; right:-2px;
             background:var(--dsw-alias-state-success-primary);
           }
+          /* onlyWhenClipped checks every descendant, so the badge must not overflow the wide icon. */
+          [data-dsh-desktop-utilities][data-wide="true"] [data-connected] { top:0; right:0; }
           .dsh-desktop-launcher-menu { min-width:min(224px, calc(100vw - 24px)); }
           .dsh-desktop-launcher-menu [data-dsh-team-entry], .dsh-desktop-launcher-menu [data-dsh-mobile-entry] {
             display:flex; align-items:center; gap:12px;
