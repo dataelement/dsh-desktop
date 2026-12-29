@@ -27,7 +27,8 @@
         "Linux 与 Windows 复用隐藏标题栏、原生窗口按钮 overlay 及应用/编辑菜单；托盘仍仅 Windows 启用",
         "认证成功后清掉同一主机名上旧端口留下的 dsh-auth-* Cookie",
         "macOS 编辑菜单把粘贴并匹配样式绑到 Shift+Command+V，并保留 Option+Shift+Command+V 隐藏别名",
-        "P1 从 alpha.3 841f76d3 选择性接入私有认证、退出确认和有界诊断；原 9c267 壳及上述产品差异继续保留，不代表全壳同步"
+        "P1 从 alpha.3 841f76d3 选择性接入私有认证、退出确认和有界诊断；原 9c267 壳及上述产品差异继续保留，不代表全壳同步",
+        "主进程启动时忽略 stdout/stderr 上的 EPIPE，避免读端关闭后写日志弹出未捕获异常对话框"
       ],
       "sourceCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
       "sourceDshVersion": "0.2.3-alpha.3"

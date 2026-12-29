@@ -117,6 +117,9 @@ import {
   handleDesktopHostFailure,
   type PageRecovery
 } from './stability-session'
+import { installStdioErrorGuard } from './stdio-error-guard'
+
+installStdioErrorGuard()
 
 protocol.registerSchemesAsPrivileged([{
   scheme: SCHEME,
