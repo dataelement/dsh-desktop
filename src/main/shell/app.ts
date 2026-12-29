@@ -885,21 +885,6 @@ async function main(): Promise<void> {
   const bootSession = new DesktopBootSession({ log: line => harnessLog.note(line) })
   const desktopDocuments = new Map<number, string>()
   const documentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-  function assertDocument(event: Electron.IpcMainInvokeEvent, documentId: unknown, allowRegister = false): string {
-    assertDesktopSender(event, ['app'])
-    if (typeof documentId !== 'string' || !documentIdPattern.test(documentId)) throw new Error('dsh desktop: invalid document id')
-    const webContentsId = event.sender.id
-    const existing = desktopDocuments.get(webContentsId)
-    if (existing !== undefined && existing !== documentId) throw new Error('dsh desktop: document id mismatch')
-    if (allowRegister) {
-      for (const [id, bound] of desktopDocuments) {
-        if (id !== webContentsId && bound === documentId) throw new Error('dsh desktop: document id is already bound')
-      }
-      desktopDocuments.set(webContentsId, documentId)
-    }
-    if (desktopDocuments.get(webContentsId) !== documentId) throw new Error('dsh desktop: document is not registered')
-    return documentId
-  }
   window.webContents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace && url.startsWith(`${SCHEME}://`)) {
       desktopDocuments.delete(window.webContents.id)
@@ -1288,6 +1273,21 @@ async function main(): Promise<void> {
       throw new Error('dsh desktop: rejected IPC from an unowned renderer')
     }
     return mainWindow
+  }
+  function assertDocument(event: Electron.IpcMainInvokeEvent, documentId: unknown, allowRegister = false): string {
+    assertMain(event)
+    if (typeof documentId !== 'string' || !documentIdPattern.test(documentId)) throw new Error('dsh desktop: invalid document id')
+    const webContentsId = event.sender.id
+    const existing = desktopDocuments.get(webContentsId)
+    if (existing !== undefined && existing !== documentId) throw new Error('dsh desktop: document id mismatch')
+    if (allowRegister) {
+      for (const [id, bound] of desktopDocuments) {
+        if (id !== webContentsId && bound === documentId) throw new Error('dsh desktop: document id is already bound')
+      }
+      desktopDocuments.set(webContentsId, documentId)
+    }
+    if (desktopDocuments.get(webContentsId) !== documentId) throw new Error('dsh desktop: document is not registered')
+    return documentId
   }
   const iconPath = existsSync(packagedPagePath('app-icon.png')) ? packagedPagePath('app-icon.png') : undefined
   const brandLogos = desktopBrandLogoPaths([runtimeDir, primaryRuntime])

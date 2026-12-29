@@ -169,6 +169,8 @@ async function start(safe: boolean, attemptSkip?: string): Promise<void> {
 async function verifyRetry(owner: BrowserWindow): Promise<void> {
   // A refresh failure falls back to the published injections and keeps the
   // current document usable; it no longer renders the retired retry button.
+  const published = boot.ready?.injections
+  assert.ok(published)
   const child = new DesktopHostProcess({ node: process.execPath, entry: join(root ?? '', 'test/host/fixtures/host-child.mjs'),
     runtimeDir: home, projectDir: home, dshHome: home, environment: { FIXTURE_MODE: 'refresh-errors' } })
   try {
@@ -183,7 +185,7 @@ async function verifyRetry(owner: BrowserWindow): Promise<void> {
       injections?: unknown[]
     }
     assert.equal(refreshPayload.stale, true)
-    assert.deepEqual(refreshPayload.injections, ['boot'])
+    assert.deepEqual(refreshPayload.injections, published)
     assert.equal(await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry") === null'), true)
     assert.deepEqual(errors, [])
     console.log('PASS refresh-retry')

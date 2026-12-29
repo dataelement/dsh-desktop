@@ -23,10 +23,10 @@ export interface DesktopBootDocument {
  * Leaving ready drops both, and a publish from an older start cannot put them back.
  */
 export class DesktopBootSession {
+  private initialDocument = true
   private generation = 0
   private published: DesktopBootReady | undefined
   private attempt: Promise<void> = Promise.resolve()
-  private readonly documents = new Map<string, { generation: number; state: 'pending' | 'booted' }>()
   private readonly refreshFallbacks = new Map<number, number>()
   private readonly log: (line: string) => void
 
@@ -38,7 +38,7 @@ export class DesktopBootSession {
   suspend(): number {
     this.generation += 1
     this.published = undefined
-    this.documents.clear()
+    this.initialDocument = true
     this.refreshFallbacks.clear()
     return this.generation
   }
@@ -51,7 +51,7 @@ export class DesktopBootSession {
   publish(generation: number, ready: DesktopBootReady): void {
     if (generation !== this.generation) return
     this.published = ready
-    this.documents.clear()
+    this.initialDocument = true
     this.refreshFallbacks.clear()
   }
 
@@ -70,11 +70,10 @@ export class DesktopBootSession {
     const capturedGeneration = this.generation
     const ready = this.published
     if (ready === undefined || !isCurrent()) throw new Error('Desktop Host is unavailable')
-    const state = this.documents.get(documentId)
-    const firstBoot = state === undefined || state.generation !== capturedGeneration
-    if (firstBoot) this.documents.set(documentId, { generation: capturedGeneration, state: 'pending' })
-    // Repair navigation and reload must see settings changed since Host startup.
-    const refresh = firstBoot || state?.state !== 'booted' ? undefined : ready.refreshInjections
+    // Document identity stays in the IPC layer. Refresh follows the Host generation:
+    // the first successful boot uses published injections, later documents reload
+    // the current Host settings.
+    const refresh = this.initialDocument ? undefined : ready.refreshInjections
     let injections = ready.injections
     let stale = false
     if (refresh) {
@@ -102,7 +101,7 @@ export class DesktopBootSession {
       streamBaseUrl: new URL(ready.url).origin,
       ...(stale ? { stale: true } : {})
     }
-    this.documents.set(documentId, { generation: capturedGeneration, state: 'booted' })
+    this.initialDocument = false
     return payload
   }
 

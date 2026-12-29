@@ -4,7 +4,7 @@ import { DesktopBootSession, retainDesktopBoot, type DesktopBootReady } from '..
 import { dispatchAppDocument } from '../../src/main/shell/window/web-document'
 
 describe('desktop boot session', () => {
-  it('uses the published injections once per document and refreshes after a successful boot', async () => {
+  it('uses the published injections on the first boot and refreshes later documents', async () => {
     const session = new DesktopBootSession()
     let refreshes = 0
     session.publish(session.capture(), {
@@ -13,8 +13,8 @@ describe('desktop boot session', () => {
     })
     await expect(session.readBoot('document-a')).resolves.toMatchObject({ injections: ['system'] })
     await expect(session.readBoot('document-a')).resolves.toMatchObject({ injections: ['refreshed'] })
-    await expect(session.readBoot('document-b')).resolves.toMatchObject({ injections: ['system'] })
-    expect(refreshes).toBe(1)
+    await expect(session.readBoot('document-b')).resolves.toMatchObject({ injections: ['refreshed'] })
+    expect(refreshes).toBe(2)
   })
 
   it('keeps a failed first boot pending so its retry still uses published injections', async () => {
@@ -34,10 +34,10 @@ describe('desktop boot session', () => {
       refreshInjections: async () => { throw new Error('timeout with cookie=secret') }
     })
     await session.readBoot('document-a')
-    for (let i = 0; i < 3; i++) {
-      await expect(session.readBoot('document-a')).resolves.toMatchObject({ stale: true })
-    }
-    await expect(session.readBoot('document-a')).rejects.toThrow('Desktop Host is unavailable')
+    await expect(session.readBoot('document-b')).resolves.toMatchObject({ stale: true })
+    await expect(session.readBoot('document-b')).resolves.toMatchObject({ stale: true })
+    await expect(session.readBoot('document-c')).resolves.toMatchObject({ stale: true })
+    await expect(session.readBoot('document-c')).rejects.toThrow('Desktop Host is unavailable')
     expect(logs).toHaveLength(3)
     expect(logs[0]).toContain('generation=')
     expect(logs[0]).not.toContain('secret')
@@ -50,10 +50,10 @@ describe('desktop boot session', () => {
       ...bootReady('4010', ['system']),
       refreshInjections: async () => [preference]
     })
-    await expect(session.readBoot()).resolves.toMatchObject({ injections: ['system'] })
-    for (const theme of ['light', 'dark', 'system']) {
+    await expect(session.readBoot('document-a')).resolves.toMatchObject({ injections: ['system'] })
+    for (const [documentId, theme] of [['document-b', 'light'], ['document-c', 'dark'], ['document-d', 'system']] as const) {
       preference = theme
-      await expect(session.readBoot()).resolves.toMatchObject({ injections: [theme] })
+      await expect(session.readBoot(documentId)).resolves.toMatchObject({ injections: [theme] })
     }
   })
 
