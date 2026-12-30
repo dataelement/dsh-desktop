@@ -1,3 +1,4 @@
+import { pptWorkspace, publishWorkspaceTree, copyGeneratedTree } from './ppt-workspace-files.js';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -588,12 +589,13 @@ export function registerPptMasterTools(ctx, service, helpers) {
     if(exec.name==='present'){
       const allowed=delivered.get(exec.agent.id);
       if(!allowed||!allowed.revision&&allowed.templateId!==state.selectedTemplateId) return {kind:'deny',reason:'请先通过当前 PPT Master 会话导出文件'};
-      const root=await workspaceDirectory(ctx,exec);
+      const {root,files:workspaceFiles}=await pptWorkspace(ctx,exec,workspaceDirectory);
       const files=exec.arguments?.files;
       try {
         if(!Array.isArray(files)||files.length!==1) throw new Error('请选择当前会话唯一已登记的 PPTX');
-        const file=await existingWorkspacePath(root,files[0].path,'file');
-        if(file!==allowed.file||digest(await readFile(file))!==allowed.hash) throw new Error('成品路径或版本与当前会话导出不匹配');
+        const relative=files[0].path;
+        const file=workspaceFiles ? path.join(root,relative) : await existingWorkspacePath(root,relative,'file');
+        if(file!==allowed.file||digest(workspaceFiles ? await workspaceFiles.read(relative,512*1024*1024) : await readFile(file))!==allowed.hash) throw new Error('成品路径或版本与当前会话导出不匹配');
       } catch(error) {return {kind:'deny',reason:error.message};}
     }
     return decision;
@@ -813,10 +815,11 @@ export function registerPptMasterTools(ctx, service, helpers) {
     if (existing?.templateId===template.id && existing.exportIssues?.length) return exportRevision(existing,true);
     if (repair) return repair.outputPath ? completedRepairReply(repair) :
       {report:fmt({status:'repair_pending',repair:repairInstructions(existing,repair)})};
-    const realWorkspace=await workspaceDirectory(ctx,execution);
+    const {root:realWorkspace,files}=await pptWorkspace(ctx,execution,workspaceDirectory);
     if(Boolean(args.mother_file)===Boolean(args.mother_json)) throw new Error('只传 mother_file 或 mother_json 中的一项');
     let text=args.mother_json;
-    if(args.mother_file){
+    if(args.mother_file && files) text=(await files.read(args.mother_file,160_000)).toString('utf8');
+    else if(args.mother_file){
       const file=await existingWorkspacePath(realWorkspace,args.mother_file,'mother_file');
       const info=await stat(file);
       if(!info.isFile()||info.size>160_000) throw new Error('冻结母稿应为有限大小的 JSON 文件');
@@ -830,42 +833,51 @@ export function registerPptMasterTools(ctx, service, helpers) {
     const templateFidelity=args.template_fidelity??sessionState?.templateFidelity??'brand-shell';
     if(!['brand-shell','strict-template'].includes(templateFidelity)) throw new Error('template_fidelity 仅支持 brand-shell 或 strict-template');
     if(args.project && mode!=='native') throw new Error('项目工作区使用 native 模式');
-    if(existing?.templateId===template.id&&existing.hash===hash&&existing.mode===mode&&existing.templateFidelity===templateFidelity&&Boolean(existing.project)===Boolean(args.project)) {
+    if(existing?.workspace===realWorkspace&&existing.templateId===template.id&&existing.hash===hash&&existing.mode===mode&&existing.templateFidelity===templateFidelity&&Boolean(existing.project)===Boolean(args.project)) {
       return existing.prepared;
     }
     const base=await cachedSource(template,execution.signal);
     const local=await mkdtemp(path.join(hostRoot,'job-'));
     await writeFile(path.join(local,'mother.json'),text,{mode:0o600});
+    const {roster,sourceDetails,...importEvidence}=base.receipt;
+    const designTokens=buildDesignTokens(roster,sourceDetails);
+    await writeFile(path.join(local,'design.json'),fmt(designTokens),{mode:0o600});
     let project, projectInfo;
     if(args.project){
       await invokeUpstream('attribution_guard.py',[],local,execution.signal);
-      project=await mkdtemp(path.join(await realpath(realWorkspace),'ppt-master-'));
-      await mkdir(path.join(project,'authoring-svg-flat'),{mode:0o700});
-      await mkdir(path.join(project,'source-pages'),{mode:0o700});
-      for(const {source} of base.receipt.roster){
-        const filename='slide_'+String(source).padStart(2,'0')+'.svg';
-        await copyFile(path.join(base.dir,'roundtrip','authoring-svg-flat',filename),
-          path.join(project,'source-pages',filename));
-      }
-      await writeFile(path.join(project,'mother.json'),text,{mode:0o600});
-      for(const file of projectReferences){
-        const target=path.join(project,file);
-        await mkdir(path.dirname(target),{recursive:true,mode:0o700});
-        await copyFile(path.join(path.dirname(scripts),file),target);
+      const createProject=async(directory)=>{
+        const make=relative=>files ? files.mkdir(directory+'/'+relative) : mkdir(path.join(directory,relative),{mode:0o700});
+        const write=(relative,content)=>files ? files.write(directory+'/'+relative,Buffer.from(content)) :
+          writeFile(path.join(directory,relative),content,{mode:0o600});
+        const copy=async(source,relative)=>files ? files.write(directory+'/'+relative,await readFile(source)) :
+          copyFile(source,path.join(directory,relative));
+        await make('authoring-svg-flat');
+        await make('source-pages');
+        for(const {source} of roster){
+          const filename='slide_'+String(source).padStart(2,'0')+'.svg';
+          await copy(path.join(base.dir,'roundtrip','authoring-svg-flat',filename),'source-pages/'+filename);
+        }
+        await write('mother.json',text);
+        await write('design.json',fmt(designTokens));
+        for(const parent of new Set(projectReferences.map(file=>path.posix.dirname(file)))){
+          if(parent!=='.') await make(parent);
+        }
+        for(const file of projectReferences) await copy(path.join(path.dirname(scripts),file),file);
+      };
+      if(files){
+        const folder='ppt-master-'+randomUUID();
+        await publishWorkspaceTree(files,folder,createProject);
+        project=path.join(realWorkspace,folder);
+      }else{
+        project=await mkdtemp(path.join(realWorkspace,'ppt-master-'));
+        await createProject(project);
       }
       const rel=relativeToWorkspace(realWorkspace,project);
-      projectInfo={directory:rel,motherFile:rel+'/mother.json',authoringDirectory:rel+'/authoring-svg-flat',
+      projectInfo={directory:rel,motherFile:rel+'/mother.json',designFile:rel+'/design.json',authoringDirectory:rel+'/authoring-svg-flat',
         sourceDirectory:rel+'/source-pages',
         workflow:rel+'/workflows/edit-native-pptx.md',skill:rel+'/SKILL.md',
         routing:rel+'/workflows/routing.md',chartReference:rel+'/references/executor-chart.md',
         requiredData:nativeDataContract(mother)};
-    }
-    const {roster,sourceDetails,...importEvidence}=base.receipt;
-    const designTokens=buildDesignTokens(roster,sourceDetails);
-    await writeFile(path.join(local,'design.json'),fmt(designTokens),{mode:0o600});
-    if(project){
-      await writeFile(path.join(project,'design.json'),fmt(designTokens),{mode:0o600});
-      projectInfo.designFile=relativeToWorkspace(realWorkspace,path.join(project,'design.json'));
     }
     const placement=await buildPptMasterPlacement({sources:sourceDetails,mother,templateFidelity});
     const offered=[...new Set(placement.fit.flatMap(page=>page.candidates))].slice(0,6);
@@ -892,7 +904,7 @@ export function registerPptMasterTools(ctx, service, helpers) {
       next:project ? (templateFidelity==='strict-template'
         ? '当前为 strict-template 模式（严格保留原模板各页图形）。请用母稿和上游原生编辑说明选版并保存计划，正文用原生原位替换或贴合原结构的 SVG。'
         : '当前为 brand-shell 模式（保留品牌底壳 + 宿主咨询级组件排版）。优先选 full-body/split-body 干净底壳保存计划，正文直接传 layout 组件即可。') : mode==='native' ? '按 targetPageCount 交付，每个 targetPages 里的目标页选一个角色匹配的源页，候选可以复用。用 pptx_master_plan_native 保存；模板源页数量不影响交付页数。' : LEGACY_GUIDE}),images:previews};
-    jobs.set(sid,{local,base,project,templateId:template.id,hash,mother,placement,designTokens,mode,templateFidelity,plans:new Map(),drafts:new Map(),prepared});
+    jobs.set(sid,{local,base,project,workspace:realWorkspace,templateId:template.id,hash,mother,placement,designTokens,mode,templateFidelity,plans:new Map(),drafts:new Map(),prepared});
     delivered.delete(sid);
     return prepared;
   }));
@@ -968,7 +980,7 @@ export function registerPptMasterTools(ctx, service, helpers) {
     if(job.mode!=='native') throw new Error('请先用 native 模式准备');
     const data=await readPptMasterWorkflowPage(job,args.source);
     if(job.project){
-      const workspace=await workspaceDirectory(ctx,execution);
+      const {root:workspace}=await pptWorkspace(ctx,execution,workspaceDirectory);
       data.sourceFile=relativeToWorkspace(workspace,path.join(job.project,'source-pages','slide_'+String(args.source).padStart(2,'0')+'.svg'));
       if(!args.include_svg) delete data.svg;
     }
@@ -989,14 +1001,15 @@ export function registerPptMasterTools(ctx, service, helpers) {
     }
     const repair=activeRepair(job,execution);
     if(repair?.outputPath) return completedRepairReply(repair);
-    const workspace=await workspaceDirectory(ctx,execution);
+    const {root:workspace,files}=await pptWorkspace(ctx,execution,workspaceDirectory);
     const projectDir=path.join(job.project,'authoring-svg-flat');
     const projectRel=relativeToWorkspace(workspace,projectDir);
-    if(await existingWorkspacePath(workspace,projectRel,'authoring_directory')!==projectDir) {
+    if(!files && await existingWorkspacePath(workspace,projectRel,'authoring_directory')!==projectDir) {
       throw new Error('项目编辑目录已移动，请重新准备');
     }
     let content=args.pages_json;
-    if(content===undefined){
+    if(content===undefined && files) content=(await files.read(projectRel+'/'+args.file,680_000)).toString('utf8');
+    else if(content===undefined){
       const rel=relativeToWorkspace(workspace,path.join(projectDir,args.file));
       const file=await existingWorkspacePath(workspace,rel,'authoring_file');
       if(path.relative(projectDir,file)!==args.file) throw new Error('请使用本项目的普通编辑文件');
@@ -1011,7 +1024,8 @@ export function registerPptMasterTools(ctx, service, helpers) {
       new Set(pages.map(page=>page.page)).size!==pages.length) {
       throw new Error('批次需要 1–6 个不同的目标页');
     }
-    if(args.pages_json!==undefined){
+    if(args.pages_json!==undefined && files) await files.replace(projectRel+'/'+args.file,Buffer.from(content));
+    else if(args.pages_json!==undefined){
       const tmp=path.join(projectDir,'.'+randomUUID()+'.tmp');
       try{
         await writeFile(tmp,content,{flag:'wx',mode:0o600});
@@ -1028,7 +1042,8 @@ export function registerPptMasterTools(ctx, service, helpers) {
           throw new Error('svg_file 只能是同目录的 SVG 文件名，且不能与 svg 同时提交');
         }
         let svg=input.svg??retained?.svg;
-        if(input.svg_file){
+        if(input.svg_file && files) svg=(await files.read(projectRel+'/'+input.svg_file,110_000)).toString('utf8');
+        else if(input.svg_file){
           const svgRel=relativeToWorkspace(workspace,path.join(projectDir,input.svg_file));
           const svgPath=await existingWorkspacePath(workspace,svgRel,'authoring_svg');
           const svgStat=await stat(svgPath);
@@ -1334,9 +1349,9 @@ export function registerPptMasterTools(ctx, service, helpers) {
     if (job.exportIssues?.length) return exportRevision(job,true);
     const missing=job.mother.pages.filter(p=>!job.plans.has(p.page)).map(p=>p.page);
     if(missing.length)return {report:fmt({status:'needs_revision',pending:missing})};
-    const workspace=await workspaceDirectory(ctx,execution);
-    const out=await outputWorkspacePath(workspace,args.output_directory,'output_directory');
-    const existing=await stat(out).catch(error=>{if(error.code==='ENOENT')return undefined;throw error;});
+    const {root:workspace,files}=await pptWorkspace(ctx,execution,workspaceDirectory);
+    const out=files ? undefined : await outputWorkspacePath(workspace,args.output_directory,'output_directory');
+    const existing=out && await stat(out).catch(error=>{if(error.code==='ENOENT')return undefined;throw error;});
     if(existing) return {report:fmt({status:'needs_revision',issue:'输出目录已存在，请为此次导出使用新的工作区相对目录'})};
     const stage=await mkdtemp(path.join(job.local,'export-'));
     const filename=`${args.title.replace(/[\\/:*?"<>|\u0000-\u001f]/gu,'-').trim().slice(0,90)||'PPT Master'}.pptx`;
@@ -1450,14 +1465,23 @@ export function registerPptMasterTools(ctx, service, helpers) {
       const {authored,quality,built,bytes,coverage,count,structural,preview,renderIssue,visualReview,renderDir}=result;
       const selection=await selected(sid);
       if(selection.id!==template.id)throw new Error('模板已切换，请重新准备');
-      await publishPptdDirectory(out,false,async(dir)=>{
-        await writeFile(path.join(dir,filename),bytes,{flag:'wx',mode:0o600});
-        if(preview){
+      const writeOutput=async(dir)=>{
+        const write=(name,content)=>files ? files.write(dir+'/'+name,Buffer.from(content)) :
+          writeFile(path.join(dir,name),content,{flag:'wx',mode:0o600});
+        await write(filename,bytes);
+        if(preview && files){
+          await files.mkdir(dir+'/preview');
+          await copyGeneratedTree(files,dir+'/preview',path.join(renderDir,'preview'));
+          const pdf=await readFile(path.join(renderDir,'rendered.pdf')).catch(error=>{
+            if(error.code!=='ENOENT') throw error;
+          });
+          if(pdf) await write('rendered.pdf',pdf);
+        }else if(preview){
           await cp(path.join(renderDir,'preview'),path.join(dir,'preview'),{recursive:true});
           await copyFile(path.join(renderDir,'rendered.pdf'),path.join(dir,'rendered.pdf')).catch(()=>{});
         }
         execution.signal.throwIfAborted();
-        await writeFile(path.join(dir,'ppt-master-audit.json'),fmt({mode:job.mode,sourceHash:job.base.receipt.sourceHash,
+        await write('ppt-master-audit.json',fmt({mode:job.mode,sourceHash:job.base.receipt.sourceHash,
           motherHash:job.hash,sourcePages:plans.map(p=>p.source),templateRepairs:job.base.receipt.repairs,
           ...(job.nativePlan&&{contentMoves:job.nativePlan.moves,authoringContract:'ppt-master.roundtrip-page-plan.v1'}),
           pagePlan:plans.map(p=>({page:p.page,source:p.source,role:job.placement.sources[p.source-1].role,
@@ -1467,9 +1491,11 @@ export function registerPptMasterTools(ctx, service, helpers) {
           ...(job.project&&{dataContract:job.nativePlan.dataContract}),
           ...(repair?.decisions&&{repairDecisions:repair.decisions}),
           coverage,notesPages:notes.map(note=>note.page),quality,export:trimLog(built.stdout+'\n'+built.stderr),structural,preview,renderIssue,visualReview,
-          contrastAdjustments:authored.contrastAdjustments}),{mode:0o600});
-      });
-      const file=await existingWorkspacePath(workspace,relativeToWorkspace(workspace,path.join(out,filename)),'output');
+          contrastAdjustments:authored.contrastAdjustments}));
+      };
+      if(files) await publishWorkspaceTree(files,args.output_directory,writeOutput);
+      else await publishPptdDirectory(out,false,writeOutput);
+      const file=files ? path.join(workspace,args.output_directory,filename) : await existingWorkspacePath(workspace,relativeToWorkspace(workspace,path.join(out,filename)),'output');
       const outputPath=relativeToWorkspace(workspace,file);
       const hash=digest(bytes);
       delivered.set(sid,{file,hash,templateId:template.id});
@@ -1478,18 +1504,23 @@ export function registerPptMasterTools(ctx, service, helpers) {
       const images=[];
       if(visualReview.pages?.length && !repair){
         const numbers=visualReview.pages.slice(0,4).map(p=>p.page);
-        images.push(...await picture(await sheet(path.join(out,'preview/pages'),numbers,'Review',true),'office-issue-pages.jpg'));
+        images.push(...await picture(await sheet(path.join(files ? renderDir : out,'preview/pages'),numbers,'Review',true),'office-issue-pages.jpg'));
       } else if(preview && !repair){
         for(let i=0;i<count;i+=6){
           const numbers=Array.from({length:Math.min(6,count-i)},(_,j)=>i+j+1);
-          images.push(...await picture(await sheet(path.join(out,'preview/pages'),numbers,'Output'),'actual-office-pages.jpg'));
+          images.push(...await picture(await sheet(path.join(files ? renderDir : out,'preview/pages'),numbers,'Output'),'actual-office-pages.jpg'));
         }
       }
       await service.mutate(sid,'export-ppt-master-native',{kind:'agent'},state=>({state,value:true,summary:'PPT Master 原生 PPTX 已导出',facts:{pageCount:count,outputSha256:hash}}));
       let instructions;
       if (repair) repair.outputPath=outputPath;
       else if (turn!==undefined && visualReview.status==='repair_suggested') {
-        job.visualRepair={turn,previousPath:outputPath,outputDirectory:out,
+        let reviewOutput=out;
+        if(files){
+          reviewOutput=await mkdtemp(path.join(job.local,'review-'));
+          await cp(path.join(renderDir,'preview'),path.join(reviewOutput,'preview'),{recursive:true});
+        }
+        job.visualRepair={turn,previousPath:outputPath,outputDirectory:reviewOutput,
           review:new Map(visualReview.pages.map(page=>[page.page,page])),
           exportedPlans:new Map(job.plans),blockedPages:new Map(),rejections:0};
         instructions=repairInstructions(job,job.visualRepair);
