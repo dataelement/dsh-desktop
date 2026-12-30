@@ -58,6 +58,7 @@ vm.runInNewContext(code, {
   document,
   setTimeout: (...args) => setTimeout(...args), clearTimeout: (...args) => clearTimeout(...args), AbortController
 })
+clientWindow.confirm = () => true
 
 function marketCard(service, tab = 'market') {
   let renderMarket
@@ -173,7 +174,7 @@ function sidebarSwitcher({ pinned = [], active = null, title = '工作台', work
   return { render, find, service, window: sandbox.window, runMenuLayout: () => layoutEffects.at(-1)(), selectPanel: id => { activePanelId = id } }
 }
 
-afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); sidebarWide = false; sidebarCollapsed = false; sessionStorage.clear() })
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); sidebarWide = false; sidebarCollapsed = false; sessionStorage.clear(); clientWindow.confirm = () => true })
 
 function deferred() {
   let resolve
@@ -603,6 +604,38 @@ describe('desktop workbench client navigation', () => {
     expect(saved().state.sessionBindings[sessionId]).toBe('writer')
     expect(saved().state.hiddenWorkspaces).toEqual({})
     expect(service.workspaceVisible(workspace.workspaceId)).toBe(true)
+  })
+
+  it('asks before adding a workbench folder inside the installation directory', async () => {
+    const { service, ctx } = await fixture()
+    await service.add('writer')
+    await service.open('writer')
+    const refused = Object.assign(new Error('workspace create failed: workspace/installation-directory'), {
+      name: 'WorkspaceCreateError',
+      rpcError: { code: 'workspace/installation-directory', details: { path: '/chosen/new-project' } }
+    })
+    ctx.workspaces.create.mockRejectedValueOnce(refused)
+    clientWindow.confirm = vi.fn(() => true)
+    const sessionId = await service.newWorkspaceSession()
+    expect(clientWindow.confirm).toHaveBeenCalledOnce()
+    expect(ctx.workspaces.create).toHaveBeenNthCalledWith(1, { path: '/chosen/new-project' })
+    expect(ctx.workspaces.create).toHaveBeenNthCalledWith(2, { path: '/chosen/new-project', acceptInstallationDirectory: true })
+    expect(sessionId).toMatch(/^fresh-/)
+  })
+
+  it('does not create a workbench workspace when the installation-directory prompt is declined', async () => {
+    const { service, ctx } = await fixture()
+    await service.add('writer')
+    await service.open('writer')
+    const refused = Object.assign(new Error('workspace create failed: workspace/installation-directory'), {
+      name: 'WorkspaceCreateError',
+      rpcError: { code: 'workspace/installation-directory', details: { path: '/chosen/new-project' } }
+    })
+    ctx.workspaces.create.mockRejectedValueOnce(refused)
+    clientWindow.confirm = vi.fn(() => false)
+    await expect(service.newWorkspaceSession()).rejects.toThrow('已取消添加安装目录内的文件夹。')
+    expect(ctx.workspaces.create).toHaveBeenCalledTimes(1)
+    expect(ctx.sessions.create).not.toHaveBeenCalled()
   })
 
   it('keeps the sidebar state unchanged when a workbench enters the foreground', async () => {

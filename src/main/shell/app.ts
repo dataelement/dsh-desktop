@@ -12,6 +12,9 @@ import { ShellProfileMaintenance } from './profile-maintenance'
 import { FATAL_REPORT_NAME, recordFatalFailure, redactFatalText } from '../recovery/fatal-entry'
 import { restoreLegacyModelLists } from '../profile/legacy-model-list'
 import { migrateWebProfile } from '../profile/profile-rename'
+import { backupStorageBeforeUpgrade } from '../profile/storage-upgrade-backup'
+import { migrateLegacyAgentPresets, rewriteSessionModePresets } from '../profile/legacy-preset-migration'
+import { installationDirectoryEnvironment } from './installation-directory'
 import { desktopDiagnostics, initializeDesktopService } from '../desktop-service'
 import { emptyGpuExitContext, type GpuExitContext } from '../gpu-fallback'
 import { appBundlePathFromExecutable, quarantineAppBundleLaunchAgents } from '../desktop-service/launch-agent-audit'
@@ -856,6 +859,18 @@ async function main(): Promise<void> {
     if (imported !== 'not-offered') await showSplash(window, splashPage)
   }
   await migrateWebProfile(dshHome)
+  await backupStorageBeforeUpgrade(dshHome, (line) => {
+    console.warn(line)
+    harnessLog.note(line)
+  })
+  await migrateLegacyAgentPresets(dshHome, (line) => {
+    console.warn(line)
+    harnessLog.note(line)
+  })
+  await rewriteSessionModePresets(dshHome, (line) => {
+    console.warn(line)
+    harnessLog.note(line)
+  })
   if (!safeMode) {
     try {
       await restoreLegacyModelLists(dshHome, (line) => console.warn(line))
@@ -1115,6 +1130,7 @@ async function main(): Promise<void> {
         DSH_DESKTOP_PRODUCT_NAME: app.getName(),
         DSH_CLIENT_VERSION: app.getVersion(),
         DSH_DESKTOP_PATCH_FILE: productPatch,
+        ...installationDirectoryEnvironment(process.platform, app.isPackaged, process.execPath),
         DSH_DESKTOP_SKIP_PLUGINS: safeMode ? '[]' : skipEnvironmentJson,
         ...(safeMode ? {} : officeEnvironment(primaryRuntime))
       },

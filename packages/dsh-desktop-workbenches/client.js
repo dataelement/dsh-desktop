@@ -1704,6 +1704,22 @@ Start by asking for the first piece of information still missing.`,
         })
         return bound
       }
+      installationDirectoryRefusal(error) {
+        return error?.rpcError?.code === 'workspace/installation-directory' || error?.code === 'workspace/installation-directory'
+      }
+      async createWorkspace(path) {
+        try {
+          return await this.ctx.workspaces.create({ path })
+        } catch (error) {
+          if (!this.installationDirectoryRefusal(error)) throw error
+          const accepted = typeof window.confirm === 'function' && window.confirm(both(
+            '所选文件夹位于 DSH 安装目录内。更新 DSH 时会替换整个安装目录，保存在其中的文件可能会丢失。仍要添加吗？',
+            'The selected folder is inside the DSH installation directory. Updating DSH replaces the whole installation directory, and files saved there may be lost. Add anyway?'
+          ))
+          if (!accepted) throw new Error(both('已取消添加安装目录内的文件夹。', 'The folder inside the installation directory was not added.'))
+          return await this.ctx.workspaces.create({ path, acceptInstallationDirectory: true })
+        }
+      }
       async createOwnedSession(owner, workspaceId, ticket, signal) {
         const pending = { owner, workspaceId, sessionId: null }
         this.pendingSessionOwners.add(pending)
@@ -1743,7 +1759,7 @@ Start by asking for the first piece of information still missing.`,
             if (owner && owner !== id) throw new Error('此会话已属于另一个工作台，不能重新绑定。')
           } else {
             if (typeof folder !== 'string' || !folder.trim()) throw new Error('创建会话需要业务项目文件夹。')
-            const workspace = await this.ctx.workspaces.create({ path: folder })
+            const workspace = await this.createWorkspace(folder)
             if (this.disposed || !this.state.added.includes(id) || !this.catalog.has(id)) throw new Error('工作台已移除或不可用。')
             await this.showWorkspace(workspace.workspaceId, id)
             const result = await this.createOwnedSession(id, workspace.workspaceId, ticket, signal)
@@ -1778,7 +1794,7 @@ Start by asking for the first piece of information still missing.`,
         this.workspaceCreation = (async () => {
           const path = await this.ctx.uiWorkspace.pickDirectory()
           if (!path || !current()) return
-          const workspace = await this.ctx.workspaces.create({ path })
+          const workspace = await this.createWorkspace(path)
           if (!current()) return
           await this.showWorkspace(workspace.workspaceId, id)
           if (!current()) return

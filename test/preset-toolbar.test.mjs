@@ -48,6 +48,7 @@ function renderPresetSection({ lang, rows = [], fetch = vi.fn() }) {
   const tree = render({
     useAgentPresetSection: fn => fn({ rows, view: null, error: null }),
     useDeveloperTools: fn => fn(false),
+    usePresetSettings: fn => fn({}),
     t: key => key
   })
   const nodes = []

@@ -49,6 +49,10 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
     useEntryActions: select => select(true), useShortcuts: select => select([]),
     usePanelInfo: select => select({ activePanelId: 'plugins' }), useRemoteAccess: () => true,
     t: key => key,
+    renderFactorySlot(name, owner, options) {
+      calls.push({ name, owner, options })
+      return { type: 'factory-slot', props: { name, owner, options } }
+    },
     renderSlot(name, owner, options) {
       calls.push({ name, owner, options })
       if (name === 'sidebar.primaryNavigation') return contribution ? contribution(owner) : options.fallback

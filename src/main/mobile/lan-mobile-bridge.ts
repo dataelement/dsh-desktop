@@ -2059,9 +2059,26 @@ function workspaceIdOf(value: unknown): string | undefined {
  * ignored, because there is no projection to apply them to.
  */
 export function applyWorkspaceFollowFrame(snapshot: unknown, frame: Record<string, unknown>): unknown {
-  if (frame.type === 'baseline') return frame.value
+  if (frame.type === 'baseline' || frame.type === 'replace') return frame.value
   const current = isWorkspaceSnapshot(snapshot) ? snapshot : undefined
   if (current === undefined) return snapshot
+  if (frame.type === 'environment' && isRecord(frame.environment)) {
+    const environmentId = typeof frame.environment.environmentId === 'string' ? frame.environment.environmentId : undefined
+    if (environmentId === undefined || environmentId.length === 0) return snapshot
+    const environments = Array.isArray(current.environments) ? current.environments.slice() : []
+    const index = environments.findIndex((item) => isRecord(item) && item.environmentId === environmentId)
+    if (index >= 0) environments[index] = frame.environment
+    else environments.push(frame.environment)
+    return { ...current, environments }
+  }
+  if (frame.type === 'environmentRemoved') {
+    const environmentId = typeof frame.environmentId === 'string' ? frame.environmentId : undefined
+    if (environmentId === undefined || environmentId.length === 0) return snapshot
+    const environments = Array.isArray(current.environments)
+      ? current.environments.filter((item) => !(isRecord(item) && item.environmentId === environmentId))
+      : []
+    return { ...current, environments }
+  }
   if (frame.type === 'upsert') {
     const workspaceId = workspaceIdOf(frame.workspace)
     if (workspaceId === undefined || !isRecord(frame.workspace)) return snapshot

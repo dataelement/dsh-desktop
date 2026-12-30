@@ -79,23 +79,32 @@ describe('startup configuration recovery', () => {
     expect(shown[0]).toEqual(['Reveal Original File', 'Check Again', 'Back'])
   })
 
-  it('backs up and migrates legacy workflow-worker-thread to workflow-ptc without disabling the preset', async () => {
+  it('backs up and disables a removed workflow package without disabling the preset', async () => {
     const text = '- insert:\n    - id: preset-custom\n      name: "@deepseek-ai/dsh-agent-preset"\n      config:\n        plugins:\n          - id: workflow-worker-thread\n            name: "@deepseek-ai/dsh-workflow-worker-thread"\n    - id: preset-kept\n      name: "@deepseek-ai/dsh-agent-preset"\n'
     const path = await file('profiles/web/cordis.patch.yml', text)
     const [problem] = await inspectStartupConfiguration(home)
     if (!problem) throw new Error('Missing problem')
     expect(problem.kind).toBe('legacy-workflow')
+    expect(problem.repair).toBe('disable-legacy')
     expect(problem.source).toContain('owner=preset-custom')
     const backup = await repairStartupConfig(home, problem)
     expect(await readFile(backup, 'utf8')).toBe(text)
     const fixed = parse(await readFile(path, 'utf8'))
     expect(fixed[0].insert[0].disabled).toBeUndefined()
     expect(fixed[0].insert[1].disabled).toBeUndefined()
-    expect(fixed[0].insert[0].config.plugins[0].name).toBe('@deepseek-ai/dsh-workflow-ptc')
-    expect(fixed[0].insert[0].config.plugins[0].id).toBe('workflow-ptc')
-    expect(fixed[0].insert[0].config.plugins[0].config).toEqual({ provider: 'spawn' })
-    expect(await readFile(path, 'utf8')).not.toContain('@deepseek-ai/dsh-workflow-worker-thread')
+    expect(fixed[0].insert[0].config.plugins[0].name).toBe('@deepseek-ai/dsh-workflow-worker-thread')
+    expect(fixed[0].insert[0].config.plugins[0].disabled).toBe(true)
     expect(await inspectStartupConfiguration(home)).toEqual([])
+  })
+
+  it('disables a leftover workflow-ptc row instead of pointing at a removed package', async () => {
+    const text = '- id: workflow-ptc\n  name: "@deepseek-ai/dsh-workflow-ptc"\n'
+    const path = await file('profiles/web/cordis.patch.yml', text)
+    const [problem] = await inspectStartupConfiguration(home)
+    if (!problem) throw new Error('Missing problem')
+    expect(problem.kind).toBe('legacy-workflow')
+    await repairStartupConfig(home, problem)
+    expect(parse(await readFile(path, 'utf8'))[0].disabled).toBe(true)
   })
 
   it('does not overwrite concurrent edits, unknown targets, or symlink destinations', async () => {

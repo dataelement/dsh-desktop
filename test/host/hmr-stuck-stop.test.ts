@@ -66,11 +66,11 @@ it('evicts the changed module only after ordinary cleanup finishes', async () =>
 
 it('observes an initialization once even if two callers share it', async () => {
   const notify = vi.fn()
-  const fiber = { await: vi.fn(async () => undefined), state: 2 }
+  const fiber = { await: vi.fn(async () => undefined), isReady: true, state: 2 }
   const entry = Object.create(Entry.prototype) as Entry
   Object.defineProperties(entry, { disabled: { value: false }, _dshEntryId: { value: 'demo' }, _dshOwner: { value: { packageName: 'demo' } } })
   Object.assign(entry, {
-    ctx: { registry: { plugin: () => fiber }, reflect: { notify } },
+    ctx: { registry: { use: () => fiber, plugin: () => fiber }, reflect: { notify }, logger: { error() {} } },
     loader: { getTasks: () => [], showLog() {}, unwrapExports() {} },
     options: { id: 'demo', name: 'demo' }, parent: { tree: { store: { demo: entry }, import: async () => ({}) } },
     _patchContext: async () => {}

@@ -56,7 +56,7 @@ const rangeRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingC
 beforeAll(() => {
   if (!rangeRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
   composer = loadRuntime('@deepseek-ai/dsh-client-ui-conversation', ['SessionInputShell', 'selectSpan', '$composerLayout'])
-  const triggers = loadRuntime('@deepseek-ai/dsh-client-ui-input-trigger', ['InputTriggerController'])
+  const triggers = loadRuntime('@deepseek-ai/dsh-client-input-trigger', ['InputTriggerController'])
   InputTriggerController = triggers.InputTriggerController
 })
 afterAll(() => {

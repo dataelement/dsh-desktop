@@ -47,12 +47,19 @@ describe('session deletion transaction', () => {
     const controller = new SessionCommandController({
       agents: { get: () => undefined },
       sessions: { get: () => undefined },
+      effect: () => () => {},
       workspaceRegistry: { forgetSession },
       sessionQuery: { readSession: vi.fn(async () => {
         if (!persisted) throw new Error('session should not be inspected after a successful delete')
         return { session: { origin: 'user' } }
       }) },
-      get: (name: string) => name === 'sessionPersistence' ? { delete: removePersistedSession } : undefined,
+      get: (name: string) => name === 'sessionPersistence' ? {
+        stat: async () => persisted ? { header: { id: sessionId } } : undefined,
+        reserveDeletion: async () => ({
+          delete: removePersistedSession,
+          release: async () => {}
+        })
+      } : undefined,
       emit: vi.fn()
     }, {
       disposeOwned: vi.fn(async () => false)

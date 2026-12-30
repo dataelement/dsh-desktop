@@ -104,6 +104,7 @@ async function runPersist(input: {
   const persist = vm.runInNewContext('(' + persistEffect(source) + ')', {
     list: { phase: input.phase ?? 'ready' },
     workspaceReady: input.workspaceReady ?? true,
+    workspacePhase: 'ready',
     orderBy: input.orderBy ?? 'manual',
     activeSessionOrders: input.activeSessionOrders,
     sessionOrderByAccount: input.sessionOrderByAccount,

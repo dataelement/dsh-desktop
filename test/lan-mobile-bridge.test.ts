@@ -2136,6 +2136,29 @@ describe('workspace follow snapshot', () => {
     expect(baseline.items[0]?.sessionIds).toEqual(['s1'])
   })
 
+  it('folds environment increments and replace frames into the workspace snapshot', () => {
+    const withEnvironment = applyWorkspaceFollowFrame({
+      ...baseline,
+      environments: [{ environmentId: 'e1', resources: [{ kind: 'dir', path: '/one' }] }]
+    }, {
+      type: 'environment',
+      environment: { environmentId: 'e1', resources: [{ kind: 'dir', path: '/one' }, { kind: 'dir', path: '/two' }] }
+    }) as typeof baseline & { environments: Array<{ environmentId: string; resources: Array<{ path: string }> }> }
+    expect(withEnvironment.environments[0]?.resources.map((item) => item.path)).toEqual(['/one', '/two'])
+
+    const removed = applyWorkspaceFollowFrame(withEnvironment, {
+      type: 'environmentRemoved',
+      environmentId: 'e1'
+    }) as typeof withEnvironment
+    expect(removed.environments).toEqual([])
+
+    const replaced = applyWorkspaceFollowFrame(removed, {
+      type: 'replace',
+      value: { items: [{ workspaceId: 'w3', title: 'Three' }], environments: [], archivedSessionIds: [] }
+    }) as { items: Array<{ workspaceId: string }> }
+    expect(replaced.items.map((item) => item.workspaceId)).toEqual(['w3'])
+  })
+
   it('serves a created session from workspace.list after the follow upsert', async () => {
     let client: TestWebSocket | undefined
     const harness = createServer((_request, response) => {

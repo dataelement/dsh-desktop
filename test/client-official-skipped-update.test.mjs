@@ -98,7 +98,8 @@ it.each([undefined, 'nested:panel'])('updates a launch-skipped bundle through th
     const noop = () => null
     await act(async () => root.render(React.createElement(ui.PackageDetail, {
       pkg, t, versions, resolveText: String, renderSlot: noop, sections: [], rowBusy: noop, renderFactory: noop,
-      onEnsureVersions: noop, onUpdateVersion: (item, version) => actions.openUpdate(item.name, version)
+      document: { name: pkg.name, version: pkg.version, fromNpm: false, language: 'en', details: {}, t, load: noop, retry: noop, image: noop },
+      onEnsureVersions: noop, onUpdateVersion: version => actions.openUpdate(pkg.name, version)
     })))
     const click = label => act(async () => [...mount.querySelectorAll('button')].find(el => el.textContent === label).click())
     await click('versionsUpdateLabel2.0.0')

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyEntryPatches, parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import {
   disableMigratedLegacyPreset,
-  migrateLegacyAgentPresets
+  migrateLegacyAgentPresets,
+  rewriteSessionModePresets
 } from '../src/main/profile/legacy-preset-migration'
 import { extractDuplicateAgentPresetId } from '../src/main/recovery/harness-log'
 
@@ -70,10 +71,24 @@ it('updates a shipped preset row and leaves an invalid legacy preset out of the 
   const migrated = parseEntryYaml(patch) as Array<Record<string, unknown>>
   const warnings: string[] = []
   const entries = applyEntryPatches(applyEntryPatches([], shipped, (warning) => warnings.push(warning)).data, migrated, (warning) => warnings.push(warning)).data
-  const standard = entries.find((entry) => entry.id === 'preset-standard') as { config?: { id?: string; plugins?: Array<{ id: string }> } } | undefined
+  const standard = entries.find((entry) => entry.id === 'preset-standard') as { config?: { id?: string; availability?: string; plugins?: Array<{ id: string }> } } | undefined
   expect(warnings).toEqual([])
   expect(standard?.config?.id).toBe('standard')
-  expect(standard?.config?.plugins?.map((entry) => entry.id)).toEqual(['persona'])
+  expect(standard?.config?.availability).toBe('legacy')
+  expect(standard?.config?.plugins?.map((entry) => entry.id)).toEqual(['persona', 'tool-registry-native', 'tool-cua'])
+})
+
+it('inserts a converted creator preset instead of overriding the removed built-in row', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-legacy-preset-'))
+  homes.push(home)
+  await mkdir(join(home, '.agent-presets', 'cordis'), { recursive: true })
+  await writeFile(join(home, '.agent-presets', 'cordis', 'agent.cordis.yml'), '- id: persona\n  name: "@deepseek-ai/dsh-persona"\n')
+  await migrateLegacyAgentPresets(home, () => {})
+  const patch = await readFile(join(home, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
+  expect(patch).toContain('- insert:\n    - id: preset-cordis')
+  expect(patch).not.toMatch(/^- id: preset-cordis$/mu)
+  expect(patch).toContain('tool-registry-ptc')
+  expect(patch).toContain('tool-cua')
 })
 
 it('appends a legacy preset to a fresh Profile patch with comments and an empty flow list', async () => {
@@ -167,6 +182,86 @@ describe('disableMigratedLegacyPreset', () => {
 # dsh-desktop legacy presets end
 `)
     expect(await disableMigratedLegacyPreset(home, 'aitoearn', () => {})).toBe(false)
+  })
+})
+
+describe('rewriteSessionModePresets', () => {
+  it('rewrites saved creator overrides in web and desktop and stays idempotent', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-preset-rewrite-'))
+    homes.push(home)
+    const original = `- id: preset-cordis
+  config:
+    id: cordis
+    plugins:
+      - id: persona
+        name: "@deepseek-ai/dsh-persona"
+        disabled: !!js process.platform === "win32"
+- id: preset-standard
+  config:
+    id: standard
+    plugins:
+      - id: persona
+        name: "@deepseek-ai/dsh-persona"
+`
+    for (const profile of ['web', 'desktop']) {
+      await mkdir(join(home, 'profiles', profile), { recursive: true })
+      await writeFile(join(home, 'profiles', profile, 'cordis.patch.yml'), original)
+    }
+    const notes: string[] = []
+    await rewriteSessionModePresets(home, (line) => notes.push(line))
+    for (const profile of ['web', 'desktop']) {
+      const patch = await readFile(join(home, 'profiles', profile, 'cordis.patch.yml'), 'utf8')
+      expect(patch).toContain('- insert:\n    - id: preset-cordis')
+      expect(patch).toContain('disabled: !!js process.platform === "win32"')
+      expect(patch).toContain('availability: legacy')
+      expect(patch).toContain('tool-cua')
+      expect(await readFile(join(home, 'profiles', profile, 'cordis.patch.yml.pre-0.4.1-backup'), 'utf8')).toBe(original)
+    }
+    const rewritten = await readFile(join(home, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
+    await rewriteSessionModePresets(home, (line) => notes.push(line))
+    expect(await readFile(join(home, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')).toBe(rewritten)
+    expect(notes).toHaveLength(2)
+  })
+
+  it('keeps a user-written availability and leaves the original file when rewrite cannot publish', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-preset-rewrite-'))
+    homes.push(home)
+    await mkdir(join(home, 'profiles', 'web'), { recursive: true })
+    const original = `- id: preset-minimal
+  config:
+    id: minimal
+    availability: legacy
+    plugins:
+      - id: tool-fs
+        name: "@deepseek-ai/dsh-tool-fs"
+        config:
+          write: false
+`
+    const patchPath = join(home, 'profiles', 'web', 'cordis.patch.yml')
+    await writeFile(patchPath, original)
+    await rewriteSessionModePresets(home, () => {})
+    const rewritten = await readFile(patchPath, 'utf8')
+    expect(rewritten).toContain('availability: legacy')
+    expect(rewritten).not.toContain('availability: hidden')
+    expect(rewritten).toContain('write: false')
+  })
+
+  it('leaves the original patch when the rewrite backup cannot be created', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-preset-rewrite-'))
+    homes.push(home)
+    await mkdir(join(home, 'profiles', 'web'), { recursive: true })
+    const original = `- id: preset-cordis
+  config:
+    id: cordis
+    plugins:
+      - id: persona
+        name: "@deepseek-ai/dsh-persona"
+`
+    const patchPath = join(home, 'profiles', 'web', 'cordis.patch.yml')
+    await writeFile(patchPath, original)
+    await mkdir(`${patchPath}.pre-0.4.1-backup`)
+    await expect(rewriteSessionModePresets(home, () => {})).rejects.toThrow()
+    expect(await readFile(patchPath, 'utf8')).toBe(original)
   })
 })
 

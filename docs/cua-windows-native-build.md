@@ -1,6 +1,6 @@
 # Windows CUA 载荷
 
-0.3.0-rc.4 的 `@deepseek-ai/dsh-cua-windows` 随包提供 framework-dependent helper。本仓不从旧版源码补建，也不在 Windows CI 安装 .NET SDK。
+0.4.1-alpha.1 的 `@deepseek-ai/dsh-cua-windows` 随包提供 framework-dependent helper。本仓不从旧版源码补建，也不在 Windows CI 安装 .NET SDK。
 
 [载荷清单](../scripts/cua-windows/official-payload.cjs) 区分两道检查：
 

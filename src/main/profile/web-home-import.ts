@@ -417,6 +417,13 @@ function countWorkspaceValue(value: unknown): number {
   if (Array.isArray(value)) return value.length
   if (!value || typeof value !== 'object') return 0
   const record = value as Record<string, unknown>
+  const tables = record.tables
+  if (tables && typeof tables === 'object' && !Array.isArray(tables)) {
+    const workspaces = (tables as Record<string, unknown>).workspaces
+    if (workspaces && typeof workspaces === 'object' && !Array.isArray(workspaces)) {
+      return Object.keys(workspaces).length
+    }
+  }
   for (const key of ['items', 'workspaces', 'entries']) {
     if (Array.isArray(record[key])) return record[key].length
   }

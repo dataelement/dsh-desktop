@@ -13,14 +13,9 @@ const projectRoot = path.resolve(import.meta.dirname, '..')
 
 const patchedPackages = [
   {
-    name: 'dsh-session-persistence',
-    file: 'lib/index.js',
-    markers: ['does not support deletion', 'delete(_id, _options)', 'Permanently remove one stored Session identity']
-  },
-  {
     name: 'dsh-session-persistence-jsonl',
     file: 'lib/index.js',
-    markers: ['async delete(id, options)', 'this.tracker.claimWrite(id)', 'this.coldLogMemo.delete(id)']
+    markers: ['SessionPersistenceCorruptionError', 'corrupt session log "${path}": requested id "${expectedId}" does not match header id "${meta.id}"']
   },
   {
     name: 'dsh-workspace',
@@ -30,7 +25,7 @@ const patchedPackages = [
   {
     name: 'dsh-api-session-controller',
     file: 'lib/index.js',
-    markers: ['disposeOwned(sessionId)', 'await persistence.delete(request.sessionId)', 'workspaceRegistry.forgetSession(request.sessionId)']
+    markers: ['disposeOwned(sessionId)', 'persistence.reserveDeletion(request.sessionId)', 'workspaceRegistry.forgetSession(request.sessionId)']
   },
   {
     name: 'dsh-api-session-controller',
@@ -80,7 +75,7 @@ describe('permanent session deletion dependency patches', () => {
       'utf8'
     )
     expect(ui).toMatch(/renderSlot\(["`]sidebar\.workspaces\.session\.menu\.item["`],\s*target\.value,\s*\{\s*hookContext\s*\}\)/)
-    expect(ui).toContain('groupBy === "flat"')
+    expect(ui).toMatch(/groupBy\s*===\s*[`"']flat[`"']/)
   })
 
   it('states the destructive retention boundary in both locales', async () => {
@@ -99,7 +94,17 @@ describe('permanent session deletion dependency patches', () => {
     await ctx.plugin(SessionStore)
     const fiber = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
     const persistence = ctx.sessionPersistence as typeof ctx.sessionPersistence & {
-      delete(id: ReturnType<typeof SessionId>): Promise<boolean>
+      reserveDeletion(id: ReturnType<typeof SessionId>): Promise<{ delete(): Promise<void>; release(): Promise<void> }>
+    }
+    const remove = async (id: ReturnType<typeof SessionId>): Promise<boolean> => {
+      if (await persistence.stat(id) === undefined) return false
+      const reservation = await persistence.reserveDeletion(id)
+      try {
+        await reservation.delete()
+        return true
+      } finally {
+        await reservation.release()
+      }
     }
     const removed = SessionId('desktop-delete-removed')
     const kept = SessionId('desktop-delete-kept')
@@ -122,13 +127,13 @@ describe('permanent session deletion dependency patches', () => {
       await seed(removed, 1)
       await seed(kept, 2)
 
-      expect(await persistence.delete(removed)).toBe(true)
+      expect(await remove(removed)).toBe(true)
       expect((await persistence.list()).map((snapshot) => snapshot.header.id)).toEqual([kept])
       expect(await persistence.stat(removed)).toBeUndefined()
       expect((await persistence.stat(kept))?.header.id).toBe(kept)
       // A second delete of the same id is a no-op, not a failure.
-      expect(await persistence.delete(removed)).toBe(false)
-      expect(await persistence.delete(SessionId('desktop-delete-missing'))).toBe(false)
+      expect(await remove(removed)).toBe(false)
+      expect(await remove(SessionId('desktop-delete-missing'))).toBe(false)
     } finally {
       await fiber.dispose()
       await rm(root, { recursive: true, force: true })

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { quitInspectionHost } from '../../src/host/upstream-api'
 import { installDesktopQuitInspection, type QuitInspectionHost } from '../../src/host/quit-inspection'
@@ -67,6 +68,46 @@ it('uses real Cordis waterfall composition and context disposal through the upst
     await context.fiber.dispose()
   }
   await expect(inspect()).rejects.toThrow('Host is stopping')
+})
+
+it('still lists a running attached foreground job so quit inspection can see it', async () => {
+  const context = new Context()
+  const fiber = context.use(LocalJobRegistry)
+  try {
+    await fiber
+    const jobs = context.jobs as LocalJobRegistry
+    const detachController = jobs.attachController('quit-inspection')
+    let finish: ((outcome: { status: 'killed' }) => void) | undefined
+    const id = jobs.start({
+      kind: 'bash',
+      label: 'sleep 30',
+      attached: true,
+      run: () => ({
+        cancel() { finish?.({ status: 'killed' }) },
+        done: new Promise(resolve => { finish = resolve })
+      })
+    })
+    try {
+      const listed = jobs.list()
+      expect(listed).toEqual([expect.objectContaining({ id, status: 'running', attached: true })])
+      const adapter = quitInspectionHost(context)
+      expect(adapter.jobs()).toEqual([expect.objectContaining({ id, status: 'running', attached: true })])
+      const inspect = installDesktopQuitInspection({
+        loadedAgents: () => [],
+        jobs: adapter.jobs,
+        activity: async () => [],
+        onDispose: adapter.onDispose
+      })
+      expect(await inspect()).toEqual({ activeTasks: true, scheduledTasks: false })
+    } finally {
+      jobs.kill(id)
+      await jobs.wait(id, 1_000)
+      detachController()
+    }
+  } finally {
+    await fiber.dispose()
+    await context.fiber.dispose()
+  }
 })
 
 it('rechecks disposal after awaiting session activity and propagates inspection errors', async () => {
