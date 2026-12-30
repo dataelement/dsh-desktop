@@ -49,20 +49,33 @@ ipcMain.handle('desktop-titlebar:set-theme', () => undefined)
 ipcMain.handle(DESKTOP_IPC.mobileStatus, () => ({ connected: false }))
 ipcMain.handle(DESKTOP_IPC.repairDraftGet, () => ({}))
 const shortcuts = installDesktopShortcuts(() => window, app.getPath('userData'), process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => undefined)
-ipcMain.handle(DESKTOP_IPC.boot, event => {
+const documentIds = new Map<number, string>()
+ipcMain.handle(DESKTOP_IPC.bootDocument, (event, documentId: unknown) => {
   assertDesktopSender(event, ['app'])
   assert.equal(event.sender.id, window?.webContents.id)
   assert.equal(event.senderFrame, event.sender.mainFrame)
-  return boot.readBoot().then(payload => ({ ...payload, generation: boot.capture() }))
+  assert.equal(typeof documentId, 'string')
+  documentIds.set(event.sender.id, documentId as string)
+  return { ok: true }
 })
-ipcMain.handle(DESKTOP_IPC.bootFailed, (event, message: unknown) => {
+ipcMain.handle(DESKTOP_IPC.boot, (event, documentId: unknown) => {
   assertDesktopSender(event, ['app'])
+  assert.equal(event.sender.id, window?.webContents.id)
+  assert.equal(event.senderFrame, event.sender.mainFrame)
+  assert.equal(documentIds.get(event.sender.id), documentId)
+  return boot.readBoot(String(documentId), () => documentIds.get(event.sender.id) === documentId)
+    .then(payload => ({ ...payload, generation: boot.capture() }))
+})
+ipcMain.handle(DESKTOP_IPC.bootFailed, (event, message: unknown, documentId: unknown) => {
+  assertDesktopSender(event, ['app'])
+  assert.equal(documentIds.get(event.sender.id), documentId)
   errors.push(typeof message === 'string' ? message : 'Non-text boot failure')
 })
 ipcMain.handle(DESKTOP_IPC.pluginFailures, () => [])
 let mountedGeneration: unknown
 let recovery: ReturnType<typeof createPluginRecoveryController> | undefined
-ipcMain.handle(DESKTOP_IPC.enterWorkspace, async (_event, generation: unknown) => {
+ipcMain.handle(DESKTOP_IPC.enterWorkspace, async (_event, generation: unknown, documentId: unknown) => {
+  assert.equal(documentIds.get(_event.sender.id), documentId)
   if (generation !== boot.capture()) return { ok: false }
   mountedGeneration = generation
   return { ok: recovery ? await recovery.enterWorkspace() : true }
@@ -154,7 +167,10 @@ async function start(safe: boolean, attemptSkip?: string): Promise<void> {
   await attempt
 }
 async function verifyRetry(owner: BrowserWindow): Promise<void> {
-  // The fixture ignores the first refresh and explicitly rejects the second.
+  // A refresh failure falls back to the published injections and keeps the
+  // current document usable; it no longer renders the retired retry button.
+  const published = boot.ready?.injections
+  assert.ok(published)
   const child = new DesktopHostProcess({ node: process.execPath, entry: join(root ?? '', 'test/host/fixtures/host-child.mjs'),
     runtimeDir: home, projectDir: home, dshHome: home, environment: { FIXTURE_MODE: 'refresh-errors' } })
   try {
@@ -163,13 +179,13 @@ async function verifyRetry(owner: BrowserWindow): Promise<void> {
     // Navigate from a settled document, not while the previous renderer is registering plugins.
     await new Promise(resolve => setTimeout(resolve, 1500))
     await owner.loadURL('dsh-app://app/')
-    await waitForVisible(owner, '[data-dsh-boot] #dsh-boot-retry button')
-    assert.equal(await owner.webContents.executeJavaScript('document.querySelector("dialog[open]") === null && document.querySelector("[data-dsh-boot-spinner]").hidden'), true)
-    await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry button").click()')
-    await waitForVisible(owner, '#dsh-boot-retry button')
-    failingHost = undefined
-    await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry button").click()')
     await waitForVisible(owner, '[data-composer-card] [data-composer-input][role="textbox"]')
+    const refreshPayload = await owner.webContents.executeJavaScript('window.dshDesktopBoot.ready()') as {
+      stale?: boolean
+      injections?: unknown[]
+    }
+    assert.equal(refreshPayload.stale, true)
+    assert.deepEqual(refreshPayload.injections, published)
     assert.equal(await owner.webContents.executeJavaScript('document.querySelector("#dsh-boot-retry") === null'), true)
     assert.deepEqual(errors, [])
     console.log('PASS refresh-retry')

@@ -68,7 +68,7 @@ if (process.env.FIXTURE_MODE === 'invalid') {
   let refreshCount = 0
   process.on('message', message => {
     if (process.env.FIXTURE_MODE === 'refresh-errors' && message?.type === 'boot-injections') {
-      if (++refreshCount === 1) return
+      ++refreshCount
       process.send?.({ type: 'boot-injections', requestId: message.requestId, error: 'Desktop boot injections unavailable' })
     }
     if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') {
