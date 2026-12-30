@@ -57,6 +57,24 @@ describe('permanent session deletion dependency patches', () => {
     }
   })
 
+  it('keeps the 0.4.1 session inbox snapshot on the patched client', async () => {
+    const [patch, installed] = await Promise.all([
+      readFile(patchPath('@deepseek-ai/dsh-api-session-controller'), 'utf8'),
+      readFile(
+        path.join(projectRoot, 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib', 'client.js'),
+        'utf8'
+      )
+    ])
+
+    // 0.4.1 InputBar reads snapshot.inbox.hasUnsettled. Replaying an older
+    // pendingSubmissions snapshot leaves inbox undefined and the composer slot
+    // crashes empty.
+    expect(installed).toContain('inbox:this.inboxDisplay')
+    expect(installed).toContain('hasUnsettled')
+    expect(installed).not.toContain('pendingSubmissions:this.acceptedSubmissions')
+    expect(patch).not.toContain('pendingSubmissions:this.acceptedSubmissions')
+  })
+
   it('migrates unavailable persisted presets to standard mode', async () => {
     const source = await readFile(
       path.join(projectRoot, 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib', 'index.js'),
