@@ -8,7 +8,11 @@ export const hostBundle = join(root, 'out', 'main', 'host.js')
 export async function ensureHostBundle(): Promise<void> {
   const sourceTimes = await Promise.all([
     'src/host/index.ts',
-    'src/host/upstream-api.ts'
+    'src/host/upstream-api.ts',
+    'src/host/fatal-diagnostic.ts',
+    'src/shared/plugin-startup-failure.ts',
+    'src/host/plugin-failure-status.ts',
+    'src/shared/plugin-package.ts'
   ].map(async file => (await stat(join(root, file))).mtimeMs))
   const sourceTime = Math.max(...sourceTimes)
   let builtTime = 0

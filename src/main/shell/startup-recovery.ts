@@ -12,7 +12,7 @@ import { installedPluginVersion } from './plugin-maintenance'
 const RECOVERY_PAGE = 'plugin-recovery.html'
 const PACKAGE_BOUNDARY = '[^A-Za-z0-9._@/-]'
 
-export type StartupRecoveryAction = 'auto-process' | 'quit' | 'show-log' | 'rollback' | 'agent'
+export type StartupRecoveryAction = 'auto-process' | 'quit' | 'show-log' | 'rollback' | 'agent' | 'skip-third-party' | 'safe-mode'
 
 /**
  * Select the built-in Computer Use switch when a loader or prepare failure
@@ -65,7 +65,8 @@ export function readStartupRecoveryNavigation(rawUrl: string): StartupRecoveryAc
   }
   if (url.protocol !== 'dsh-recovery:') return undefined
   if (url.hostname === 'auto-process' || url.hostname === 'quit' || url.hostname === 'show-log'
-    || url.hostname === 'rollback' || url.hostname === 'agent') return url.hostname
+    || url.hostname === 'rollback' || url.hostname === 'agent' || url.hostname === 'skip-third-party'
+    || url.hostname === 'safe-mode') return url.hostname
   return undefined
 }
 
@@ -87,8 +88,10 @@ export function startupRecoveryViewModel(options: {
   notice?: string
   logs?: readonly string[]
   plan?: RepairPlan
+  canSkipThirdParty?: boolean
+  canEnterSafeMode?: boolean
 }): PluginRecoveryViewModel {
-  return buildPluginRecoveryViewModel({
+  const model = buildPluginRecoveryViewModel({
     snapshot: {
       phase: 'failed',
       message: options.message,
@@ -102,6 +105,36 @@ export function startupRecoveryViewModel(options: {
     ...(options.notice === undefined ? {} : { notice: options.notice }),
     ...(options.plan === undefined ? {} : { repairPlan: options.plan })
   })
+  const zh = options.locale === 'zh'
+  const safeModeLabel = zh ? '进入安全模式' : 'Enter Safe Mode'
+  const primaryAction = model.canRepair ? 'auto-process' : options.canSkipThirdParty ? 'skip-third-party' : options.canEnterSafeMode ? 'safe-mode' : 'quit'
+  const showSafeMode = options.canEnterSafeMode === true && primaryAction !== 'safe-mode'
+  const shell = {
+    ...model,
+    safeModeLabel,
+    showSafeMode,
+    safeModeOnly: primaryAction === 'safe-mode',
+    // Version rollback is available only from the app's update card.
+    rollbackVisible: false,
+    rollbackUnavailableReason: undefined
+  }
+  if (primaryAction === 'auto-process') return {
+    ...shell, primaryAction,
+    summary: zh ? '别着急，我们已找到可尝试的修复方案。展开查看后，同意方案可点击“一键修复”。' : 'Review the repair plan below, then choose Repair now to apply it.'
+  }
+  if (primaryAction === 'skip-third-party') return {
+    ...shell, primaryAction,
+    primaryLabel: zh ? '本次不加载第三方插件启动' : 'Start without third-party plugins this time',
+    primaryBusyLabel: zh ? '正在重新启动…' : 'Restarting…',
+    summary: zh ? '可以暂时跳过第三方插件，检查应用能否正常启动。' : 'Try starting the app without third-party plugins to check whether it opens normally.',
+    safetyNote: zh ? '仅本次启动跳过第三方插件，不更改插件设置或数据。' : 'This skips third-party plugins for one launch only. Plugin settings and data are preserved.'
+  }
+  return {
+    ...shell, primaryAction,
+    primaryLabel: primaryAction === 'safe-mode' ? safeModeLabel : model.quitLabel,
+    primaryBusyLabel: primaryAction === 'safe-mode' ? (zh ? '正在进入安全模式…' : 'Entering Safe Mode…') : model.quitLabel,
+    summary: zh ? '暂时无法自动修复。请查看报错详情和日志。' : 'Automatic repair is unavailable. Check the error details and log.'
+  }
 }
 
 /**

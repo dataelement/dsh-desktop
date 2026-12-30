@@ -171,6 +171,10 @@ describe('0.2.3 workbench patch slots', () => {
     expect(warnings.join('')).toContain('third-party-workbench')
     const core = makeEntry('webserver', false)
     await expect(auditStartupEntries({ loader: { root: { data: [] }, entries: () => [optional, core] } }, 'test', () => {})).rejects.toBeInstanceOf(StartupError)
+    const thirdParty = makeEntry('third-party-plugin', false)
+    const isolated = []
+    await expect(auditStartupEntries({ loader: { root: { data: [] }, entries: () => [thirdParty] } }, 'test', line => isolated.push(line))).resolves.toBeUndefined()
+    expect(isolated.join('')).toContain('third-party-plugin')
   })
 
   it('keeps the native conversation as fallback for the workbench frame', async () => {

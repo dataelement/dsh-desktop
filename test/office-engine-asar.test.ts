@@ -144,6 +144,8 @@ describe.each(['index.js', 'cli.js'] as const)('LibreOfficeKit %s selection thro
     const archive = await selectionFixture(bundle, 'broken-executable')
     const result = select(archive, 'win32')
     expect(result.stderr).toContain('Windows helper startup probe failed')
+    expect(result.stderr).toContain('"signal":null')
+    expect(result.stderr).toContain('"killed":false')
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('wasm ')
     const cache = result.stdout.trim().split('wasm ').at(-1) ?? ''

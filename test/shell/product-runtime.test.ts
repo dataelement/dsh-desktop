@@ -7,6 +7,9 @@ const context = { userDataPath: '/temporary/desktop', dshHome: '/temporary/deskt
 const window = {} as BrowserWindow
 const services: DesktopProductServices = {
   checkForUpdates: async () => {},
+  showAbout: async () => {},
+  dismissDesktopDialog: () => {},
+  restackDesktopDialog: () => {},
   showLogs: async () => {},
   restartInSafeMode: () => {}
 }

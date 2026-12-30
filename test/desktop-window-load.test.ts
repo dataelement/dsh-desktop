@@ -60,7 +60,7 @@ describe('desktop window native load drain', () => {
     vi.useFakeTimers()
     const f = fixture()
     const owner = new RendererNavigationRecovery({
-      load: (url, cancelled) => loadDesktopWindowAfterStop(f.window, url, cancelled),
+      load: (url, cancelled, registerStop) => loadDesktopWindowAfterStop(f.window, url, cancelled, 5_000, registerStop),
       cancelled: () => false, onError: vi.fn(), timeoutMs: 100, cooldownMs: 50
     })
     const result = owner.navigate('file:///new')
@@ -135,7 +135,7 @@ describe('desktop window native load drain', () => {
     const f = fixture()
     const error = vi.fn()
     const owner = new RendererNavigationRecovery({
-      load: (url, cancelled) => loadDesktopWindowAfterStop(f.window, url, cancelled, 5_000),
+      load: (url, cancelled, registerStop) => loadDesktopWindowAfterStop(f.window, url, cancelled, 5_000, registerStop),
       cancelled: () => false, onError: error, timeoutMs: 100, cooldownMs: 50
     })
     const result = owner.navigate('file:///new')
@@ -156,7 +156,7 @@ describe('desktop window native load drain', () => {
     vi.useFakeTimers()
     const f = fixture()
     const owner = new RendererNavigationRecovery({
-      load: (url, cancelled) => loadDesktopWindowAfterStop(f.window, url, cancelled),
+      load: (url, cancelled, registerStop) => loadDesktopWindowAfterStop(f.window, url, cancelled, 5_000, registerStop),
       cancelled: () => false, onError: vi.fn()
     })
     const old = owner.navigate('file:///old')

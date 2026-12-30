@@ -214,5 +214,5 @@ test('missing installation bundle module preserves the original resolution error
   expect(result.chain[1].message).toContain(join(f.bundle, 'package.json'))
   expect(result.chain[2].code).toBe('ERR_MODULE_NOT_FOUND')
   expect(result.chain[2].message).toContain(missing)
-  expect(result.diagnostic).toMatchObject({ stage: 'prepare', packageName: bundleName })
+  expect(result.diagnostic).toMatchObject({ stage: 'prepare', packageName: bundleName, owner: { shipped: true } })
 })

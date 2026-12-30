@@ -134,7 +134,7 @@ Installed macOS and Windows builds use `electron-updater`. The app checks shortl
 
 Update metadata and artifacts are produced by the native release workflow. macOS arm64 and x64 metadata is merged for the generic provider; the signed Windows installer has its blockmap and metadata regenerated after signing.
 
-How this host differs from upstream `apps/desktop` and from anywhere-labs/dsh-desktop, and the plan to migrate onto the upstream `apps/desktop` and `apps/desktop-host` sources, are in [三套 Desktop 架构对照与迁移方案](three-desktop-architecture.zh.md).
+How this host differs from upstream `apps/desktop` and from anywhere-labs/dsh-desktop, and the plan to migrate onto the upstream `apps/desktop` and `apps/desktop-host` sources, are in [三套 Desktop 架构对照与迁移方案](design/three-desktop-architecture.zh.md).
 
 ## Desktop customization boundary
 

@@ -6,7 +6,7 @@ export interface RendererLoss {
   exitCode: number
 }
 export interface RendererRecoveryDiagnostic {
-  phase: 'load-started' | 'load-failed' | 'retry-scheduled' | 'load-completed' | 'budget-reset' | 'exhausted'
+  phase: 'load-started' | 'load-failed' | 'load-timeout-fired' | 'contents-stop-called' | 'retry-scheduled' | 'load-completed' | 'budget-reset' | 'exhausted'
   reloadCount: number
   navigationId: number
   loadId: number
@@ -16,7 +16,7 @@ export interface RendererRecoveryDiagnostic {
 }
 
 interface RecoveryOptions {
-  load: (url: string, cancelled: () => boolean) => Promise<void>
+  load: (url: string, cancelled: () => boolean, registerStopCurrentNavigation: (stop: () => void) => void) => Promise<void>
   cancelled: () => boolean
   onError: (error: unknown) => void
   onDiagnostic?: (diagnostic: RendererRecoveryDiagnostic) => void
@@ -33,6 +33,7 @@ interface Operation {
   superseded: () => boolean
   fail?: (error: Error) => void
   cancel: () => void
+  stopCurrentNavigation: () => void
 }
 
 function rendererError(): Error {
@@ -92,20 +93,57 @@ export class RendererNavigationRecovery {
     return this.disposed || operation.cancelled || operation.superseded() || this.options.cancelled()
   }
 
-  private async bounded<T>(operation: Operation, action: (cancelled: () => boolean) => Promise<T>, timeoutMs: number, signal = true): Promise<T | false> {
+  private async bounded<T>(operation: Operation, action: (cancelled: () => boolean, registerStopCurrentNavigation: (stop: () => void) => void) => Promise<T | false>, timeoutMs: number, signal = true): Promise<T | false> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let active = true
+    let terminal: 'cancelled' | 'timeout' | undefined
+    const timeoutError = Object.assign(lossError(), { code: 'RENDERER_LOAD_TIMEOUT' })
     const interrupted = new Promise<false>((resolve, reject) => {
-      operation.cancel = () => { active = false; operation.cancelled = true; resolve(false) }
+      operation.cancel = () => {
+        active = false
+        terminal = 'cancelled'
+        operation.cancelled = true
+        try { operation.stopCurrentNavigation() } catch { /* cancellation remains authoritative */ }
+        resolve(false)
+      }
       operation.fail = signal ? (error) => { active = false; reject(error) } : undefined
-      timer = setTimeout(() => { active = false; reject(Object.assign(lossError(), { code: 'RENDERER_LOAD_TIMEOUT' })) }, timeoutMs)
+      timer = setTimeout(() => {
+        active = false
+        terminal = 'timeout'
+        this.diagnose('load-timeout-fired', 'RENDERER_LOAD_TIMEOUT')
+        try { operation.stopCurrentNavigation() } catch { /* timeout remains authoritative */ }
+        reject(timeoutError)
+      }, timeoutMs)
       this.timers.add(timer)
     })
     try {
-      return await Promise.race([action(() => !active || this.inactive(operation)), interrupted])
+      const loadPromise: Promise<T | false> = action(
+        () => !active || this.inactive(operation),
+        stop => {
+          operation.stopCurrentNavigation = () => {
+            this.diagnose('contents-stop-called')
+            stop()
+          }
+        }
+      ).then((value): T | false => {
+        if (terminal === 'timeout') throw timeoutError
+        if (terminal === 'cancelled') return false
+        return value
+      }, error => {
+        if (terminal === 'timeout') throw timeoutError
+        if (terminal === 'cancelled') return false
+        throw error
+      })
+      // The timeout/cancel promise may settle first. Consume a late native
+      // load rejection explicitly so ERR_ABORTED cannot become an unhandled
+      // rejection or affect a later navigation attempt.
+      void loadPromise.catch(() => {})
+      return await Promise.race([loadPromise, interrupted])
     } finally {
       active = false
       operation.fail = undefined
+      operation.cancel = () => {}
+      operation.stopCurrentNavigation = () => {}
       if (timer !== undefined) { clearTimeout(timer); this.timers.delete(timer) }
     }
   }
@@ -114,7 +152,7 @@ export class RendererNavigationRecovery {
     this.loadSequence += 1
     this.diagnose('load-started')
     const result = await this.bounded(operation,
-      (cancelled) => this.options.load(operation.url, cancelled).then(() => true),
+      (cancelled, registerStopCurrentNavigation) => this.options.load(operation.url, cancelled, registerStopCurrentNavigation).then(() => true),
       this.options.timeoutMs ?? 30_000)
     return result !== false
   }
@@ -143,7 +181,7 @@ export class RendererNavigationRecovery {
     if (!replacement) this.lastRendererLoss = undefined
     const operation: Operation = {
       id: ++this.navigationSequence, startedAt: Date.now(), url,
-      cancelled: false, pending: true, superseded, cancel: () => {}
+      cancelled: false, pending: true, superseded, cancel: () => {}, stopCurrentNavigation: () => {}
     }
     this.operation = operation
     try {

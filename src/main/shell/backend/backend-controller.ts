@@ -82,7 +82,12 @@ export class DesktopBackendController<Host extends DesktopBackendHost> {
             failure = new AggregateError([error, cleanupError], 'desktop backend startup and cleanup failed')
           }
         }
-        if (!cancelled) this.update(errorState(failure))
+        if (!cancelled) {
+          // Cleanup is complete. A failure observer may start the replacement
+          // before this promise's finally runs; never hand it the failed start.
+          if (this.pending === pending) this.pending = undefined
+          this.update(errorState(failure))
+        }
         throw failure
       }
     }).finally(() => {

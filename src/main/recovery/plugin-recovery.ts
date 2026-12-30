@@ -5,6 +5,7 @@ import { parse } from 'yaml'
 import { removeTree } from '../profile/remove-tree'
 import { COMPUTER_USE_SWITCH, readComputerUseEnabled } from '../profile/computer-use-switch'
 import { bundleEntryIds, prunePatchLayer } from '../profile/patch-layer'
+import { isPackageName, isThirdPartyPackageName } from '../../shared/plugin-package'
 
 /**
  * Directories under the profile's node_modules that no longer belong to any
@@ -67,24 +68,6 @@ interface ProfileLockfile {
 
 export type ProfilePluginRemovalRunner = (pluginName: string) => Promise<boolean>
 
-/** Validate explicit loader provenance against enabled roots, without guessing ownership. */
-export async function resolveStartupFailureOwners(
-  dshHome: string,
-  owners: readonly string[],
-  excludedPlugins: readonly string[] = []
-): Promise<string[]> {
-  try {
-    const manifest = JSON.parse(await readFile(profilePackageJsonPath(dshHome), 'utf8')) as ProfileManifest
-    const configured = new Set(configuredProfilePlugins(manifest))
-    const excluded = new Set(excludedPlugins)
-    return [...new Set(owners)].filter((owner) => configured.has(owner) && !excluded.has(owner))
-  } catch {
-    return []
-  }
-}
-
-const CORE_BUNDLES = new Set(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
-const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
 
 function yamlPackageNamePattern(packageName: string): RegExp {
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -94,13 +77,7 @@ function yamlPackageNamePattern(packageName: string): RegExp {
   )
 }
 
-export function isThirdPartyPackageName(packageName: string): boolean {
-  return (
-    PACKAGE_NAME_PATTERN.test(packageName) &&
-    !packageName.startsWith('@deepseek-ai/') &&
-    !CORE_BUNDLES.has(packageName)
-  )
-}
+export { isThirdPartyPackageName } from '../../shared/plugin-package'
 
 // Shipped Computer Use is optional. Its profile switch is independent of market installation.
 export const COMPUTER_USE_BUNDLE = '@deepseek-ai/dsh-cua-bundle'
@@ -169,9 +146,9 @@ export async function isStaleGenerationBundle(
  * residue: its dependency is gone, while an active profile link still points
  * into the generation registry. Including it lets Safe Mode finish an
  * interrupted uninstall without treating arbitrary bundle entries as plugins.
- * The switchable scope also lists the built-in Computer Use switch while its
- * profile row is enabled, and a retired bundle a profile still selects before
- * migration.
+ * The switchable scope also lists the built-in Computer Use switch while it
+ * is on, including the default-on case, and a retired bundle a profile still
+ * selects before migration.
  */
 export async function listInstalledProfilePlugins(dshHome: string, profile = 'web', scope: 'market' | 'switchable' = 'market'): Promise<string[]> {
   try {
@@ -227,249 +204,47 @@ export async function listInstalledProfilePlugins(dshHome: string, profile = 'we
   }
 }
 
-async function bundleOwnsPackage(
-  profileDirectory: string,
-  bundle: string,
-  packageName: string
-): Promise<boolean> {
-  const packageDirectory = join(profileDirectory, 'node_modules', bundle)
-
+async function readBundlePatch(directory: string, manifest: BundleManifest): Promise<string> {
+  const patch = manifest.dsh?.bundle?.patch
+  if (typeof patch !== 'string' || !patch) return ''
   try {
-    const rawManifest = await readFile(join(packageDirectory, 'package.json'), 'utf8')
-    const manifest = JSON.parse(rawManifest) as BundleManifest
-    if (
-      packageName in (manifest.dependencies ?? {}) ||
-      packageName in (manifest.optionalDependencies ?? {})
-    ) {
-      return true
-    }
-
-    const patch = manifest.dsh?.bundle?.patch
-    if (!patch) return false
-    const rawPatch = await readFile(resolve(packageDirectory, patch), 'utf8')
-    return yamlPackageNamePattern(packageName).test(rawPatch)
+    return await readFile(resolve(directory, patch), 'utf8')
   } catch {
-    return false
+    // A missing patch must not erase other evidence from the manifest.
+    return ''
   }
 }
 
-function loaderEntryPattern(entryId: string): RegExp {
-  const escaped = entryId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(
-    `^\\s*-\\s+id:\\s*(?:["']${escaped}["']|${escaped})(?:\\s*(?:#.*)?)?$`,
-    'm'
-  )
-}
-
-async function bundleDeclaresLoaderEntry(
+/** A reference is a hint, not ownership. Check the union of package and row
+ * evidence in one pass; a second candidate is enough to reject attribution. */
+export async function bundleRecoveryHints(
   profileDirectory: string,
-  bundle: string,
-  entryId: string
-): Promise<boolean> {
-  const packageDirectory = join(profileDirectory, 'node_modules', bundle)
-  const packageJsonPath = join(packageDirectory, 'package.json')
-
-  try {
-    const rawManifest = await readFile(packageJsonPath, 'utf8')
-    const bundleManifest = JSON.parse(rawManifest) as BundleManifest
-    const patch = bundleManifest.dsh?.bundle?.patch
-    if (!patch) return false
-
-    const patchPath = resolve(packageDirectory, patch)
-    const rawPatch = await readFile(patchPath, 'utf8')
-    return loaderEntryPattern(entryId).test(rawPatch)
-  } catch {
-    return false
-  }
-}
-
-async function pluginMatchesSlot(
-  profileDirectory: string,
-  plugin: string,
-  slotName: string
-): Promise<boolean> {
-  const packageDir = join(profileDirectory, 'node_modules', plugin)
-  const filesToCheck = [
-    'cordis.patch.yml',
-    'client.js',
-    'lib/client.js',
-    'dist/client.js',
-    'package.json',
-    'index.js',
-    'lib/index.js',
-    'dist/index.js'
-  ]
-  for (const file of filesToCheck) {
-    try {
-      const content = await readFile(join(packageDir, file), 'utf8')
-      if (content.includes(slotName)) return true
-    } catch { }
-  }
-  return false
-}
-
-async function packagesProvidingSlot(
-  nodeModulesPath: string,
-  slotName: string
+  plugins: readonly string[],
+  packageNames: readonly string[],
+  entryIds: readonly string[]
 ): Promise<string[]> {
-  const scopeDirectory = join(nodeModulesPath, '@deepseek-ai')
-  const providers: string[] = []
-
-  try {
-    const entries = await readdir(scopeDirectory, { withFileTypes: true })
-    for (const entry of entries) {
-      if (!entry.name.startsWith('dsh-client-ui-')) continue
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-
-      const packageName = `@deepseek-ai/${entry.name}`
-      for (const file of ['client.js', 'lib/client.js', 'dist/client.js']) {
-        try {
-          const content = await readFile(join(scopeDirectory, entry.name, file), 'utf8')
-          if (content.includes(slotName)) {
-            providers.push(packageName)
-            break
-          }
-        } catch { }
-      }
-    }
-  } catch { }
-
-  return providers
-}
-
-async function pluginReferencesPackage(
-  profileDirectory: string,
-  plugin: string,
-  packageNames: ReadonlySet<string>
-): Promise<boolean> {
-  const packageDirectory = join(profileDirectory, 'node_modules', plugin)
-
-  try {
-    const rawManifest = await readFile(join(packageDirectory, 'package.json'), 'utf8')
-    const manifest = JSON.parse(rawManifest) as BundleManifest
-    const declaredPackages = new Set([
-      ...Object.keys(manifest.dependencies ?? {}),
-      ...Object.keys(manifest.optionalDependencies ?? {})
-    ])
-    if ([...packageNames].some((packageName) => declaredPackages.has(packageName))) return true
-  } catch { }
-
-  for (const file of ['cordis.patch.yml', 'index.js', 'lib/index.js', 'dist/index.js']) {
+  const names = [...new Set(packageNames.filter(isPackageName))]
+  const ids = new Set(entryIds)
+  if (!names.length && !ids.size) return []
+  const matches: string[] = []
+  for (const plugin of new Set(plugins)) {
+    if (!isThirdPartyPackageName(plugin)) continue
+    const directory = join(profileDirectory, 'node_modules', plugin)
     try {
-      const content = await readFile(join(packageDirectory, file), 'utf8')
-      if ([...packageNames].some((packageName) => content.includes(packageName))) return true
-    } catch { }
+      const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as BundleManifest
+      let matched = names.some(name => Object.hasOwn(manifest.dependencies ?? {}, name) || Object.hasOwn(manifest.optionalDependencies ?? {}, name))
+      if (!matched) {
+        const patch = await readBundlePatch(directory, manifest)
+        matched = (ids.size > 0 && bundleEntryIds(patch).some(id => ids.has(id))) ||
+          names.some(name => yamlPackageNamePattern(name).test(patch))
+      }
+      if (matched) matches.push(plugin)
+      if (matches.length > 1) break
+    } catch {
+      // An unreadable bundle supplies no evidence.
+    }
   }
-  return false
-}
-
-export async function resolveProfileRecoveryPlugins(
-  dshHome: string,
-  detectedPlugins: readonly string[],
-  duplicateLoaderEntryId?: string,
-  slotConflictName?: string,
-  excludedPlugins: readonly string[] = [],
-  slotProviderNodeModulesPaths: readonly string[] = []
-): Promise<string[]> {
-  const manifestPath = profilePackageJsonPath(dshHome)
-
-  try {
-    const raw = await readFile(manifestPath, 'utf8')
-    const manifest = JSON.parse(raw) as ProfileManifest
-    const excludedSet = new Set(excludedPlugins)
-    const configuredPlugins = configuredProfilePlugins(manifest).filter(
-      (plugin) => !excludedSet.has(plugin)
-    )
-    const configuredSet = new Set(configuredPlugins)
-    const profileDirectory = dirname(manifestPath)
-
-    // 1. Match an installed third-party root package directly, or prove that
-    // a reported sub-package is owned by one configured third-party bundle.
-    const directlyConfiguredFailures = new Set<string>()
-    const matchedPlugins = new Set<string>()
-    for (const detected of detectedPlugins) {
-      if (!PACKAGE_NAME_PATTERN.test(detected)) continue
-      if (configuredSet.has(detected)) {
-        directlyConfiguredFailures.add(detected)
-        continue
-      }
-      for (const configured of configuredPlugins) {
-        if (await bundleOwnsPackage(profileDirectory, configured, detected)) {
-          matchedPlugins.add(configured)
-        }
-      }
-    }
-    if (directlyConfiguredFailures.size > 0) return [...directlyConfiguredFailures]
-    if (matchedPlugins.size === 1) return [...matchedPlugins]
-
-    // A frontend loader error often names an official leaf package that a
-    // third-party bundle creates dynamically. Attribute that exact package
-    // reference back to the configured root without depending on the app's
-    // node_modules tree being available yet. This is especially important
-    // immediately after an install followed by a page refresh.
-    const dynamicallyReferencedOwners = new Set<string>()
-    for (const detected of detectedPlugins) {
-      if (!PACKAGE_NAME_PATTERN.test(detected) || configuredSet.has(detected)) continue
-      const packageNames = new Set([detected])
-      for (const configured of configuredPlugins) {
-        if (await pluginReferencesPackage(profileDirectory, configured, packageNames)) {
-          dynamicallyReferencedOwners.add(configured)
-        }
-      }
-    }
-    if (dynamicallyReferencedOwners.size === 1) return [...dynamicallyReferencedOwners]
-
-    // 2. Duplicate loader entry matching
-    if (duplicateLoaderEntryId) {
-      let offendingPlugin: string | undefined
-      for (const plugin of configuredPlugins) {
-        if (await bundleDeclaresLoaderEntry(profileDirectory, plugin, duplicateLoaderEntryId)) {
-          offendingPlugin = plugin
-        }
-      }
-      if (offendingPlugin) return [offendingPlugin]
-    }
-
-    // 3. Slot conflict matching
-    if (slotConflictName) {
-      const slotMatched = new Set<string>()
-      for (const plugin of configuredPlugins) {
-        if (await pluginMatchesSlot(profileDirectory, plugin, slotConflictName)) {
-          slotMatched.add(plugin)
-        }
-      }
-      if (slotMatched.size === 1) return [...slotMatched]
-
-      // Some plugins create official UI packages dynamically instead of
-      // containing the slot literal themselves. Attribute those packages back
-      // to the configured root bundle using its runtime code/dependencies.
-      const providerPackages = new Set<string>()
-      const searchPaths = [
-        join(profileDirectory, 'node_modules'),
-        ...slotProviderNodeModulesPaths
-      ]
-      for (const nodeModulesPath of searchPaths) {
-        for (const packageName of await packagesProvidingSlot(nodeModulesPath, slotConflictName)) {
-          providerPackages.add(packageName)
-        }
-      }
-      if (providerPackages.size > 0) {
-        const providerOwners = new Set<string>()
-        for (const plugin of configuredPlugins) {
-          if (await pluginReferencesPackage(profileDirectory, plugin, providerPackages)) {
-            providerOwners.add(plugin)
-          }
-        }
-        if (providerOwners.size === 1) return [...providerOwners]
-      }
-    }
-
-    // Never guess. A recovery action is only safe when one or more packages
-    // have direct evidence tying them to the reported failure.
-    return []
-  } catch {
-    return []
-  }
+  return matches
 }
 
 /**
@@ -485,9 +260,7 @@ export async function pluginDeclaredEntryIds(
     const manifest = JSON.parse(
       await readFile(join(packageDirectory, 'package.json'), 'utf8')
     ) as BundleManifest
-    const patch = manifest.dsh?.bundle?.patch
-    if (!patch) return []
-    return bundleEntryIds(await readFile(resolve(packageDirectory, patch), 'utf8'))
+    return bundleEntryIds(await readBundlePatch(packageDirectory, manifest))
   } catch {
     return []
   }

@@ -1,6 +1,6 @@
 # 会议纪要 发布会筹备
 
-此案例以用户认可的三页 DOCX 成品为权威模板输入。成品由 DSH 内置 `meeting-recap`、官方 `office-docx`、安装级 Python 和官方 Kit 实际制作，经同一 DSH 会话的内容与版式反馈修订，用户于 2026-10-12 确认可用。
+此案例以用户认可的三页 DOCX 成品为权威模板输入。成品曾由 DSH 的会议纪要工作流、官方 Office 能力、安装级 Python 和官方 Kit 实际制作，经同一 DSH 会话的内容与版式反馈修订，用户于 2026-10-12 确认可用。当前会议模板的做同款流程只加载官方 `office` 能力，不再绑定历史会议纪要 Skill。
 
 内容底稿来自飞书官方“发布会筹备对齐”演示；成品为重新整理后的 Word 案例。原始转写及模型执行日志保存在本地评估目录，安装资源包含认可的成品和本说明。
 
@@ -20,7 +20,7 @@
 
 ## 做同款流程
 
-所选案例 ID 为 `meeting-minutes`。先调用 `office_template(template_id="meeting-minutes")` 准备当前修订的原生工作副本；使用 `meeting-recap` 组织用户当前材料，加载统一 `office` 技能与 `load_workspace_dependencies` 提供的安装级 Python，用 `office_template_write` 按返回的段落 ID 更新当前内容，保持原生段落、标题、表格与页码；需要额外结构检查时使用 python-docx。
+所选案例 ID 为 `meeting-minutes`。先调用 `office_template(template_id="meeting-minutes")` 准备当前修订的原生工作副本；加载统一 `office` 技能与 `load_workspace_dependencies` 提供的安装级 Python，用 `office_template_write` 按返回的段落 ID 更新当前内容，保持原生段落、标题、表格与页码；需要额外结构检查时使用 python-docx。
 
 用 python-docx 核对段落、表格与页码结构；加载 `office` 后，在下一步使用 `document_convert` 导出 PDF、`document_render` 逐页检查。渲染路径、Python 与字体结果以当前安装资源为准，交付最终 DOCX。
 

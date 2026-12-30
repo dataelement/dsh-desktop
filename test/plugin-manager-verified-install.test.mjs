@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { enableDesktopTrialProfile } from '@deepseek-ai/dsh-app-boot'
 import { Context } from '@deepseek-ai/cordis'
 import { TYPERT } from '@deepseek-ai/dsh-plugin-manager/typert'
 import remote from '@deepseek-ai/dsh-plugin-manager/remote'
@@ -72,6 +73,43 @@ async function withRealDisposer(f) {
 const verified = { enabled: true, expectedName: 'demo-plugin', expectedVersion: '2.0.0', npmIntegrity: 'sha512-example' }
 
 describe('Plugin Manager verified install boundary', () => {
+  it.each(['registry-mismatch', 'manifest-mismatch', 'compatible'])('checks updates before and after Desktop replacement: %s', async mode => {
+    const { manager, backend, rollback, dir } = await fixture({ installed: true })
+    const revoke = enableDesktopTrialProfile(dir)
+    try {
+      // No HMR: updateBundle replaces an existing installation without first removing it.
+      manager.ownerContext.get = key => key === 'profileBundlePackageBackend' ? backend : undefined
+      manager.listing = () => [{ name: 'demo-plugin', version: '1.0.0', availability: 'profile',
+        installed: true, enabled: true, source: 'demo-plugin@1.0.0' }]
+      manager.registries = async () => ({ resolved: null, registry: 'https://registry.example.invalid/', fallbackRegistries: [] })
+      const mismatch = { engines: { dsh: '0.1.7-rc.1' } }
+      manager.askRegistries = async () => ({ answer: { dsh: { bundle: {} }, ...(mode === 'registry-mismatch' ? mismatch : {}) } })
+      if (mode === 'manifest-mismatch') {
+        const install = backend.install.getMockImplementation()
+        backend.install.mockImplementation(async request => {
+          const mutation = await install(request)
+          const path = join(dir, 'node_modules/demo-plugin/package.json')
+          await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), ...mismatch }))
+          return mutation
+        })
+      }
+      const update = await manager.updateBundle('demo-plugin', '2.0.0')
+      if (mode === 'registry-mismatch') {
+        expect(update).toMatchObject({ step: 'check', result: { error: { code: 'incompatible-version' } } })
+        expect(backend.install).not.toHaveBeenCalled()
+      } else {
+        expect(backend.install).toHaveBeenCalledWith(expect.objectContaining({ expectedName: 'demo-plugin', expectedVersion: '2.0.0' }))
+        if (mode === 'manifest-mismatch') {
+          expect(update).toMatchObject({ step: 'install', result: { error: { code: 'incompatible-version' } } })
+          expect(rollback).toHaveBeenCalledOnce()
+        } else {
+          expect(update.result.application).not.toBe('failed')
+          expect(manager.selectBundle).toHaveBeenCalledOnce()
+        }
+      }
+    } finally { revoke() }
+  })
+
   it('advertises the verified boundary without claiming backend support', async () => {
     const { manager, backend } = await fixture({ backendSupported: false })
     expect(manager.verifiedInstallContract).toBe(1)
@@ -246,6 +284,16 @@ describe('Plugin Manager verified install boundary', () => {
     await writeFile(join(source, 'package.json'), JSON.stringify({ name: 'other-plugin' }))
     expect(await manager.installBundle(source, verified)).toMatchObject({ error: { code: 'invalid-spec' } })
     expect(backend.install).not.toHaveBeenCalled()
+  })
+
+  it('refuses to mutate the Profile when the desktop package backend is missing', async () => {
+    const { manager } = await fixture()
+    manager.ownerContext.get = name => name === 'hmr' ? {} : undefined
+    expect(await manager.installBundle('demo-plugin@2.0.0', verified)).toMatchObject({
+      application: 'failed',
+      error: { diagnostic: expect.stringContaining('package backend is unavailable') }
+    })
+    expect(manager.runPnpm).not.toHaveBeenCalled()
   })
 
   it.each([undefined, false])('fails closed for an unsupported backend (%s)', async supported => {

@@ -11,12 +11,19 @@ function deferred() {
 function fixture() {
   const events = new EventEmitter()
   const loads: ReturnType<typeof deferred>[] = []
-  const load = vi.fn(() => { const item = deferred(); loads.push(item); return item.promise })
+  const stops: Array<() => void> = []
+  const load = vi.fn((_url: string, _cancelled: () => boolean, registerStop: (stop: () => void) => void) => {
+    const item = deferred()
+    stops.push(() => undefined)
+    registerStop(stops.at(-1) as () => void)
+    loads.push(item)
+    return item.promise
+  })
   const error = vi.fn()
   const recovery = new RendererNavigationRecovery({ onError: error, load, cancelled: () => false, cooldownMs: 50, timeoutMs: 100, healthyMs: 200 })
   events.on('render-process-gone', () => recovery.rendererGone())
   events.on('did-fail-load', (url: string, code: number) => recovery.loadFailed(url, code))
-  return { events, loads, load, recovery, error }
+  return { events, loads, stops, load, recovery, error }
 }
 afterEach(() => vi.useRealTimers())
 describe('owned renderer navigation recovery', () => {
@@ -52,12 +59,66 @@ describe('owned renderer navigation recovery', () => {
       onDiagnostic: event => diagnostics.push(event), timeoutMs: 10, cooldownMs: 1
     })
     const result = expect(recovery.navigate('file:///splash.html')).rejects.toThrow('renderer')
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(100)
     await result
     expect(diagnostics.filter(event => event.phase === 'load-failed')).toHaveLength(4)
     expect(diagnostics.filter(event => event.phase === 'load-failed').every(event => event.code === 'RENDERER_LOAD_TIMEOUT')).toBe(true)
     expect(diagnostics.at(-1)).toMatchObject({ phase: 'exhausted', reloadCount: 3 })
     expect(vi.getTimerCount()).toBe(0)
+    recovery.dispose()
+  })
+
+  it('stops an in-flight navigation when the timeout budget expires', async () => {
+    vi.useFakeTimers()
+    const stop = vi.fn()
+    const recovery = new RendererNavigationRecovery({
+      load: (_url, _cancelled, registerStop) => {
+        registerStop(stop)
+        return new Promise(() => {})
+      }, cancelled: () => false, onError: vi.fn(), timeoutMs: 10, cooldownMs: 1
+    })
+    const result = expect(recovery.navigate('dsh-app://app/')).rejects.toThrow('renderer')
+    await vi.advanceTimersByTimeAsync(100)
+    await result
+    expect(stop).toHaveBeenCalled()
+    recovery.dispose()
+  })
+
+  it('consumes a late native load rejection after timeout without completing navigation', async () => {
+    vi.useFakeTimers()
+    let rejectLoad: ((error: Error) => void) | undefined
+    const stop = vi.fn()
+    const recovery = new RendererNavigationRecovery({
+      load: (_url, _cancelled, registerStop) => {
+        registerStop(stop)
+        return new Promise<void>((_resolve, reject) => { rejectLoad = reject })
+      }, cancelled: () => false, onError: vi.fn(), timeoutMs: 10, cooldownMs: 1
+    })
+    const result = recovery.navigate('dsh-app://app/')
+    const observed = result.catch(error => error)
+    await vi.advanceTimersByTimeAsync(100)
+    await expect(observed).resolves.toMatchObject({ message: expect.stringContaining('renderer') })
+    rejectLoad?.(Object.assign(new Error('aborted'), { code: 'ERR_ABORTED' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stop).toHaveBeenCalled()
+    recovery.dispose()
+  })
+
+  it('keeps timeout authoritative when stop synchronously aborts the native load', async () => {
+    vi.useFakeTimers()
+    const stop = vi.fn()
+    const diagnostics: import('../src/main/main-window-recovery').RendererRecoveryDiagnostic[] = []
+    const recovery = new RendererNavigationRecovery({
+      load: (_url, _cancelled, registerStop) => new Promise<void>((_resolve, reject) => {
+        registerStop(() => { stop(); reject(Object.assign(new Error('aborted'), { code: 'ERR_ABORTED' })) })
+      }), cancelled: () => false, onError: vi.fn(), onDiagnostic: event => diagnostics.push(event), timeoutMs: 10, cooldownMs: 1
+    })
+    const result = recovery.navigate('dsh-app://app/')
+    const observed = result.catch(error => error)
+    await vi.advanceTimersByTimeAsync(100)
+    await expect(observed).resolves.toMatchObject({ message: expect.stringContaining('renderer') })
+    expect(stop).toHaveBeenCalled()
+    expect(diagnostics.filter(event => event.phase === 'load-failed').every(event => event.code === 'RENDERER_LOAD_TIMEOUT')).toBe(true)
     recovery.dispose()
   })
 
@@ -103,7 +164,7 @@ describe('owned renderer navigation recovery', () => {
     await initial
     f.recovery.rendererGone('http://127.0.0.1/session/current')
     await vi.advanceTimersByTimeAsync(50)
-    expect(f.load).toHaveBeenLastCalledWith('http://127.0.0.1/session/current', expect.any(Function))
+    expect(f.load).toHaveBeenLastCalledWith('http://127.0.0.1/session/current', expect.any(Function), expect.any(Function))
     f.loads[1]?.resolve()
     await vi.advanceTimersByTimeAsync(0)
     f.recovery.dispose()

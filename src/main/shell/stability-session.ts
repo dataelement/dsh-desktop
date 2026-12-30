@@ -124,11 +124,11 @@ export function attachMainWindowRecovery(
 ): PageRecovery {
   const contents = window.webContents
   const recovery = new RendererNavigationRecovery({
-    load: (url, cancelled) => loadDesktopWindowAfterStop(window, url, cancelled),
+    load: (url, cancelled, registerStopCurrentNavigation) => loadDesktopWindowAfterStop(window, url, cancelled, 5_000, registerStopCurrentNavigation),
     cancelled: () => stability.blocksNavigation() || stability.isQuitting() || window.isDestroyed() || contents.isDestroyed(),
     onError: options.onError,
     onDiagnostic: diagnostic => {
-      options.note(`[desktop] renderer recovery: ${diagnostic.phase} reload=${String(diagnostic.reloadCount)}`)
+      options.note(`[desktop] renderer recovery: ${diagnostic.phase} reload=${String(diagnostic.reloadCount)} navigation=${String(diagnostic.navigationId)} load=${String(diagnostic.loadId)} elapsedMs=${String(diagnostic.elapsedMs)}${diagnostic.code === undefined ? '' : ` code=${String(diagnostic.code)}`}`)
     },
     ...(options.cooldownMs === undefined ? {} : { cooldownMs: options.cooldownMs }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
@@ -353,6 +353,7 @@ export interface HostFailureActions {
   recoverConfiguration: () => Promise<'retry' | 'continue'>
   restartHost: () => Promise<void>
   presentPluginRecovery: (failure: unknown) => Promise<boolean>
+  tryAutoRestart?: (failure: unknown) => Promise<boolean>
   reportFatal: (failure: unknown) => Promise<void>
   /**
    * End a harness-restart session before leaving the retry path.
@@ -382,6 +383,8 @@ export async function handleDesktopHostFailure(failure: unknown, actions: HostFa
     await actions.restartHost()
     return
   }
+  // Keep the resume URL until a retry has either navigated or been ruled out.
+  if (!actions.safeMode && await actions.tryAutoRestart?.(failure)) return
   actions.finishRestart?.()
   if (actions.safeMode) {
     await actions.reportFatal(failure)
