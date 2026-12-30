@@ -46,6 +46,7 @@
 - 删除已被上游吸收的 `dsh-session-persistence` 补丁。`dsh-session-persistence-jsonl` 只保留把身份不匹配的损坏日志包成 `SessionPersistenceCorruptionError`。
 - 新增 `dsh-client-input-trigger` 补丁。0.4.1 把控制器从 `dsh-client-ui-input-trigger` 拆出后，键盘/指针来源和删除前选中引用仍要保留。
 - `dsh-api-session-controller` 的桌面 `session/delete` 改走 `SessionPersistence.reserveDeletion()`。客户端 bundle 保留 0.4.1 的 `inbox` 快照，并继续提供桌面 `readFileHostPath`。不能把旧的 `pendingSubmissions` 快照带回来，否则输入框会因 `inbox.hasUnsettled` 崩溃。
+- `dsh-client-ui-model-selection` 保留 0.4.1 的 `readCatalog()` / `refreshCatalog()` / `catalogState`。不能把旧 bundle 重锚回来，否则设置里的模型页会停在加载文案。桌面仍不自动高亮第一项，方向键可从空选中开始移动，DeepSeek 提供方继续显示 Off。
 - `dsh-workspace` 继续保留 `forgetSession`。
 - `dsh-client-ui-workspace` 保留 0.4.1 的编辑工作区对话框，不把旧重命名对话框带回来。桌面 persist 仍会写入尚未保存的会话顺序。
 - 侧栏继续提供桌面 slot，并关掉 0.4.1 恢复的原生 `createScrollHandoff`，避免列表滚动互相带动。
