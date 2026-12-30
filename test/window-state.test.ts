@@ -229,6 +229,43 @@ describe('WindowStateManager', () => {
     expect(fake.setZoomLevel).not.toHaveBeenCalled()
   })
 
+  it('does not feed native size rounding back into the next launch', () => {
+    writeState({ width: 813, height: 673, x: 115, y: 115 })
+    for (let launch = 0; launch < 3; launch++) {
+      const manager = new WindowStateManager(tempDir)
+      const { width, height } = manager.getState()
+      const fake = createFakeWindow('dsh-app://app/', 0)
+      // At fractional Windows scaling, getNormalBounds can be larger than
+      // the constructor options before the first move or resize event.
+      fake.window.normalBounds = { x: 115, y: 115, width: width + 8, height: height + 8 }
+      manager.track(fake.window, { tracksZoom: tracksApplicationZoom })
+      fake.emit('resize')
+      fake.emit('close')
+    }
+    expect(readSaved()).toMatchObject({ width: 813, height: 673 })
+  })
+
+  it('records moves and real resizes without growing the untouched dimension', () => {
+    writeState({ width: 813, height: 673, x: 115, y: 115 })
+    const manager = new WindowStateManager(tempDir)
+    const fake = createFakeWindow('dsh-app://app/', 0)
+    fake.window.normalBounds = { x: 115, y: 115, width: 821, height: 681 }
+    manager.track(fake.window, { tracksZoom: tracksApplicationZoom })
+
+    fake.window.normalBounds.x = 155
+    fake.emit('move')
+    fake.window.normalBounds.width = 900
+    fake.emit('resize')
+    fake.emit('close')
+    expect(readSaved()).toMatchObject({ x: 155, width: 900, height: 673 })
+
+    fake.window.normalBounds.width = 821
+    fake.window.normalBounds.height = 700
+    fake.emit('resize')
+    fake.emit('close')
+    expect(readSaved()).toMatchObject({ x: 155, width: 821, height: 700 })
+  })
+
   it('flushes again on a later close and keeps the normal bounds while maximized', () => {
     const manager = new WindowStateManager(tempDir)
     const fake = createFakeWindow('dsh-app://app/', 0)
