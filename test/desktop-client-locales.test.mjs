@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { focusWithoutRing } from '@deepseek-ai/dsh-client-ui-primitives/src/client/focus.ts'
+import '@deepseek-ai/dsh-client-ui-primitives/src/client/input-modality.ts'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import { resolve } from 'node:path'
@@ -9,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 beforeEach(() => { globalThis.IS_REACT_ACT_ENVIRONMENT = true })
 afterEach(() => {
   document.body.replaceChildren()
+  document.documentElement.removeAttribute('data-input-modality')
   delete window.dshDesktop
   delete globalThis.IS_REACT_ACT_ENVIRONMENT
   vi.restoreAllMocks()
@@ -78,8 +81,8 @@ it('uses Harness locale for every desktop client action and keeps registrations 
 
 // Exercise the desktop slot with React. The public Menu primitive owns placement,
 // keyboard navigation and focus. Simulate only its conditional row lifecycle here.
-function Menu({ anchor, open, children, onClose, side, portal }) {
-  return React.createElement(React.Fragment, null, anchor, open && React.createElement('div', {
+function Menu({ anchor, open, children, onClose, side, portal, className }) {
+  return React.createElement('span', { className }, anchor, open && React.createElement('div', {
     role: 'menu', 'data-side': side, 'data-portal': portal,
     onKeyDown: event => { if (event.key === 'Escape') onClose() }
   }, children))
@@ -92,6 +95,7 @@ function MenuItemButton({ children, onSelect, disabled, separatorBefore }) {
 async function mountUtilities(bridge) {
   const openExternal = vi.fn()
   const openSettings = vi.fn()
+  const Tooltip = vi.fn(({ children }) => children)
   const source = await readFile(resolve('packages/dsh-desktop-client-ui/client.js'), 'utf8')
   let definition
   let active = 'zh'
@@ -106,7 +110,7 @@ async function mountUtilities(bridge) {
   })
   const plugin = definition.factory(id => {
     if (id === 'react') return React
-    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return { Menu, MenuItemButton, Tooltip: ({ children }) => children }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return { Menu, MenuItemButton, Tooltip }
     throw new Error(id)
   })
   plugin.apply({
@@ -144,6 +148,7 @@ async function mountUtilities(bridge) {
   }
   return {
     container, trigger, toggle, clickItem, openSettings, openExternal,
+    tooltip: () => Tooltip.mock.lastCall[0],
     async update(overrides) { Object.assign(props, overrides); await act(async () => { render() }) },
     async language(locale) { active = locale; await act(async () => { render() }) },
     clickRepair: () => clickItem('[data-dsh-repair-entry]'),
@@ -172,14 +177,18 @@ it.each([true, false])('groups launch actions under one gear without a synthetic
     expect(container.querySelectorAll('button')).toHaveLength(1)
     expect(trigger.getAttribute('aria-label')).toBe('设置')
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
-    expect(trigger.textContent).toBe('')
+    expect(trigger.textContent).toBe(wide ? '设置' : '')
+    expect(view.tooltip()).toMatchObject({ label: '设置', disabled: false, onlyWhenClipped: wide })
     expect(trigger.querySelector('svg')).not.toBeNull()
-    expect(window.getComputedStyle(trigger).width).toBe('36px')
+    expect(window.getComputedStyle(trigger.parentElement).width).toBe('100%')
+    expect(window.getComputedStyle(trigger).width).toBe(wide ? '100%' : '36px')
+    expect(window.getComputedStyle(trigger).height).toBe(wide ? '44px' : '36px')
     const other = document.createElement('button')
     container.append(other)
     expect(window.getComputedStyle(other).width).not.toBe('36px')
     await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(view.tooltip().disabled).toBe(true)
     const menu = container.querySelector('[role=menu]')
     expect(menu.dataset.side).toBe('top')
     expect(menu.dataset.portal).toBe('true')
@@ -202,6 +211,36 @@ it.each([true, false])('groups launch actions under one gear without a synthetic
     await view.update({ settingsOpen: true })
     expect(container.querySelector('[role=menu]')).toBeNull()
   } finally { await view.dispose() }
+})
+
+it('keeps the settings ring on keyboard focus return but not pointer focus return', async () => {
+  const theme = document.createElement('style')
+  theme.textContent = await readFile(resolve('node_modules/@deepseek-ai/dsh-client-ui-theme/src/styles/base.css'), 'utf8')
+  const view = await mountUtilities({ openRepairAgent: vi.fn() })
+  document.head.append(theme)
+  try {
+    const { trigger } = view
+    trigger.focus()
+    await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    const row = view.container.querySelector('[role=menuitem]')
+    row.focus()
+    await act(async () => { row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    // Menu restores the trigger with the Harness automatic-focus marker on Escape.
+    focusWithoutRing(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(view.tooltip().disabled).toBe(false)
+    expect(document.documentElement.dataset.inputModality).toBe('keyboard')
+    expect(trigger.matches('[data-dsh-automatic-focus]:focus')).toBe(true)
+    expect(getComputedStyle(trigger).outline).toContain('solid')
+    trigger.blur()
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))
+    focusWithoutRing(trigger)
+    expect(document.documentElement.dataset.inputModality).toBe('pointer')
+    expect(getComputedStyle(trigger).outline).toBe('none')
+  } finally {
+    theme.remove()
+    await view.dispose()
+  }
 })
 
 it('shows the repair mode name when the language changes with the gear menu open', async () => {
@@ -229,16 +268,21 @@ it('keeps live phone state ahead of a late snapshot and localizes the connected 
   })
   try {
     await act(async () => { notify({ connected: true }); finish({ connected: false }) })
-    expect(view.trigger.querySelector('[data-connected]')).not.toBeNull()
+    const badge = () => view.trigger.querySelector('[data-connected]')
+    expect(getComputedStyle(badge()).right).toBe('0px')
+    await view.update({ wide: false })
+    expect(getComputedStyle(badge()).right).toBe('-2px')
+    await view.update({ wide: true })
     await view.toggle()
     expect(view.container.querySelector('[data-dsh-mobile-entry]').textContent).toBe('管理手机连接已连接')
     expect(view.container.querySelector('[data-dsh-repair-entry]')).toBeNull()
     await view.language('en')
     expect(view.trigger.getAttribute('aria-label')).toBe('Settings')
+    expect(view.trigger.textContent).toBe('Settings')
     expect(view.container.querySelector('small').textContent).toBe('Connected')
     expect(view.container.querySelector('[data-dsh-team-entry]').textContent).toBe('Team deployment and support')
     await act(async () => { notify({ connected: false }) })
-    expect(view.trigger.querySelector('[data-connected]')).toBeNull()
+    expect(badge()).toBeNull()
     expect(view.container.querySelector('[data-dsh-mobile-entry]').textContent).toBe('Connect phone')
   } finally { await view.dispose() }
 })
@@ -260,6 +304,7 @@ it('reports a phone failure on the gear in the rail and keeps it off the repair 
     await view.toggle()
     await view.update({ wide: true })
     expect(view.container.querySelector('[role=alert]').textContent).toBe(message)
+    expect(view.tooltip()).toMatchObject({ label: message, disabled: false, onlyWhenClipped: false })
   } finally { await view.dispose() }
 })
 

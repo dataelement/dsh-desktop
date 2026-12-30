@@ -283,7 +283,9 @@ window.__ModuleLoader__.load({
       // Internal errors follow language changes. Keep external diagnostics verbatim.
       const message = error && (error.key ? t(error.key) : error.diagnostic)
       const label = menuText('settings')
-      const anchor = h(Tooltip, { label: message || label, side: 'top', portal: true },
+      const anchor = h(Tooltip, {
+        label: message || label, disabled: expanded, onlyWhenClipped: wide && !message, side: 'top', portal: true
+      },
         h('button', {
           type: 'button', 'data-dsh-settings-trigger': true, 'aria-label': label,
           'aria-haspopup': 'menu', 'aria-expanded': expanded, 'aria-keyshortcuts': settingsShortcut?.aria,
@@ -294,11 +296,13 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             setExpanded(true)
           }
-        }, launcherIcon('gear', 20), connected && h('span', { 'data-connected': true, 'aria-hidden': true })))
+        }, h('span', { 'data-dsh-launcher-icon': true },
+          launcherIcon('gear', wide ? 16 : 20), connected && h('span', { 'data-connected': true, 'aria-hidden': true })),
+        wide && h('span', { 'data-dsh-launcher-label': true }, label)))
       return h('div', { 'data-dsh-desktop-utilities': true, 'data-wide': wide },
         h(Menu, {
           anchor, open: expanded, onClose: close, portal: true, side: 'top', align: 'start',
-          autoFocus: true, listClassName: 'dsh-desktop-launcher-menu'
+          autoFocus: true, className: 'dsh-desktop-launcher-anchor', listClassName: 'dsh-desktop-launcher-menu'
         },
         h(MenuItemButton, { icon: launcherIcon('gear'), onSelect: () => { close(); openSettings() } }, label),
         typeof bridge.openMobilePairing === 'function' && h(MenuItemButton, {
@@ -732,21 +736,37 @@ window.__ModuleLoader__.load({
             position:relative; -webkit-app-region:no-drag;
           }
           [data-dsh-desktop-utilities][data-wide="false"] { flex:none; justify-content:center; }
+          [data-dsh-desktop-utilities][data-wide="true"] { margin-inline:2px; }
+          [data-dsh-desktop-utilities] .dsh-desktop-launcher-anchor { width:100%; min-width:0; }
           [data-dsh-settings-trigger] {
             display:inline-flex; align-items:center; justify-content:center; position:relative;
             width:36px; height:36px; padding:0; border:0; border-radius:8px; cursor:pointer;
             background:transparent; color:var(--dsw-alias-label-secondary);
           }
-          [data-dsh-settings-trigger]:hover, [data-dsh-settings-trigger][aria-expanded=true] {
-            background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary);
+          [data-dsh-desktop-utilities][data-wide="true"] [data-dsh-settings-trigger] {
+            width:100%; min-width:0; height:44px; padding:6px; box-sizing:border-box;
+            justify-content:flex-start; gap:8px; border-radius:var(--dsw-radius-md);
+            color:var(--dsw-alias-label-primary); font:inherit; font-size:14px;
           }
+          [data-dsh-launcher-icon] { position:relative; display:flex; flex:none; align-items:center; justify-content:center; }
+          [data-dsh-desktop-utilities][data-wide="true"] [data-dsh-launcher-icon] {
+            width:24px; height:24px; color:var(--dsw-alias-label-tertiary);
+          }
+          [data-dsh-launcher-label] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+          [data-dsh-settings-trigger]:hover, [data-dsh-settings-trigger][aria-expanded=true] {
+            background-color:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary);
+          }
+          /* Menu suppresses the automatic return ring even on Escape. Restore it only for keyboard input. */
+          html[data-input-modality="keyboard"] [data-dsh-settings-trigger][data-dsh-automatic-focus]:focus,
           [data-dsh-settings-trigger]:focus-visible {
             outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-2px;
           }
           [data-dsh-settings-trigger] [data-connected] {
-            width:7px; height:7px; border-radius:50%; position:absolute; top:5px; right:5px;
+            width:7px; height:7px; border-radius:50%; position:absolute; top:-2px; right:-2px;
             background:var(--dsw-alias-state-success-primary);
           }
+          /* onlyWhenClipped checks every descendant, so the badge must not overflow the wide icon. */
+          [data-dsh-desktop-utilities][data-wide="true"] [data-connected] { top:0; right:0; }
           .dsh-desktop-launcher-menu { min-width:min(224px, calc(100vw - 24px)); }
           .dsh-desktop-launcher-menu [data-dsh-team-entry], .dsh-desktop-launcher-menu [data-dsh-mobile-entry] {
             display:flex; align-items:center; gap:12px;
