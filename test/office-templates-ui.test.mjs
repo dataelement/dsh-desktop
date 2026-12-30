@@ -196,6 +196,26 @@ it('refreshes the unbound catalogue after a connection reset while preserving th
   expect(container.querySelectorAll('[data-office-template]')).toHaveLength(2)
 })
 
+it('removes the cancelled import control on reset before another session imports', async () => {
+  const f = await fixture({ remote: { mode: 'word' } })
+  const release = f.hold('import')
+  const start = id => act(async () => {
+    void f.store.libraryChange(id, 'import', { mode: 'word', fileName: 'example.docx', data: 'YQ==' })
+  })
+  await start('session-a')
+  expect(container.querySelector('.dso-import-status button')).not.toBeNull()
+  await f.reset()
+  expect(f.calls.find(call => call.endpoint === 'import').signal.aborted).toBe(true)
+  await f.switchSession('session-b')
+  await f.click('Word')
+  await start('session-b')
+  expect(container.querySelector('.dso-import-status button')).not.toBeNull()
+  await f.switchSession('session-a')
+  expect(container.querySelector('.dso-import-status')).toBeNull()
+  await release()
+  expect(f.store.snapshot('session-b').templates[0].id).toBe('personal-upload')
+})
+
 it('completes the current catalogue load when the connection resets during the first request', async () => {
   const f = await fixture({ bound: false, deferState: true })
   expect(f.store.snapshot().loading).toBe(true)
