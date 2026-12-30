@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -170,6 +170,44 @@ describe('DesktopStorageManager', () => {
     } finally {
       await removeTempDir(dir1)
       await removeTempDir(dir2)
+    }
+  })
+
+  it('keeps the latest session when a close races a background flush', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-storage-test-'))
+    try {
+      const manager = new DesktopStorageManager(directory)
+      manager.setItem('dsh.sessions.current', 'previous')
+      const pending = manager.flush()
+      manager.setItem('dsh.sessions.current', 'current')
+      manager.flushSync()
+      await pending
+
+      expect(new DesktopStorageManager(directory).getItem('dsh.sessions.current')).toBe('current')
+      expect(await readdir(directory)).toEqual([STORAGE_FILENAME])
+    } finally {
+      await removeTempDir(directory)
+    }
+  })
+
+  it('finishes saving the old profile before switching during a flush', async () => {
+    const first = await mkdtemp(join(tmpdir(), 'dsh-profile1-'))
+    const second = await mkdtemp(join(tmpdir(), 'dsh-profile2-'))
+    try {
+      const manager = new DesktopStorageManager(first)
+      manager.setItem('theme', 'dark')
+      const pending = manager.flush()
+      manager.switchProfile(second)
+      manager.setItem('theme', 'light')
+      manager.flushSync()
+      await pending
+
+      expect(new DesktopStorageManager(second).getItem('theme')).toBe('light')
+      expect(new DesktopStorageManager(first).getItem('theme')).toBe('dark')
+      expect(await readdir(first)).toEqual([STORAGE_FILENAME])
+    } finally {
+      await removeTempDir(first)
+      await removeTempDir(second)
     }
   })
 })
