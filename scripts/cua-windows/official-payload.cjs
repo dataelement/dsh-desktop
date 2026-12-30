@@ -1,4 +1,4 @@
-/** Files the published 0.3.0-rc.4 Windows helper must contain beside the provider executable. */
+/** Files the published 0.4.0-rc.2 Windows helper must contain beside the provider executable. */
 const officialWindowsPayloadFiles = [
   'CuaProtocol.dll',
   'CuaProtocol.pdb',
@@ -29,6 +29,9 @@ const officialWindowsPayloadFiles = [
   'de/System.CommandLine.resources.dll',
   'dsh-cua-windows.exe',
   'dsh-cua-windows.exe.config',
+  'dsh-app-cast-helper.exe',
+  'dsh-app-cast-helper.json',
+  'dsh-app-cast-helper.LICENSE',
   'es/System.CommandLine.resources.dll',
   'fr/System.CommandLine.resources.dll',
   'it/System.CommandLine.resources.dll',

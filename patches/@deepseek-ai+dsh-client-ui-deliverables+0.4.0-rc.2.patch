@@ -1,0 +1,72 @@
+diff --git a/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/locales.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/locales.d.ts
+index 5972530..eddb4f5 100644
+--- a/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/locales.d.ts
++++ b/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/locales.d.ts
+@@ -13,6 +13,7 @@ export declare const zh: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+@@ -77,6 +78,7 @@ export declare const ja: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+@@ -137,6 +139,7 @@ export declare const es: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+@@ -197,6 +200,7 @@ export declare const fr: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+@@ -257,6 +261,7 @@ export declare const de: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+@@ -317,6 +322,7 @@ export declare const ru: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+@@ -377,6 +383,7 @@ export declare const pt: {
+     'presented.hostError': string;
+     'presented.preview': string;
+     'presented.previewButton': string;
++    'presented.openFolder': string;
+     'presented.previewCard': string;
+     'presented.all': string;
+     'presented.expandAria': string;
+diff --git a/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/turn-deliverables.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/turn-deliverables.d.ts
+index d27567d..b2fea6f 100644
+--- a/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/turn-deliverables.d.ts
++++ b/node_modules/@deepseek-ai/dsh-client-ui-deliverables/lib/types/client/turn-deliverables.d.ts
+@@ -83,5 +83,5 @@ export { basename } from '../presented.ts';
+  * @returns The resolver MarkdownText consumes; the full path rides `title`,
+  * the same disambiguator the row's chips carry.
+  */
+-export declare function producedFileMentions(paths: readonly string[], openFile: (path: string) => void, label: (path: string) => string, operations?: readonly Pick<ProducedPath, 'path' | 'argumentPath'>[], getFileTriggerProps?: (path: string) => NonNullable<ReturnType<MarkdownFileMentions['resolve']>>['contextMenuProps']): MarkdownFileMentions;
++export declare function producedFileMentions(paths: readonly string[], openFile: (path: string, options?: { readonly line?: number; readonly revealInFileManager?: boolean }) => void, label: (path: string, kind?: 'file' | 'folder') => string, operations?: readonly Pick<ProducedPath, 'path' | 'argumentPath'>[]): MarkdownFileMentions;
+ //# sourceMappingURL=turn-deliverables.d.ts.map
+\ No newline at end of file

@@ -1,0 +1,37 @@
+diff --git a/node_modules/@deepseek-ai/dsh-session-persistence/lib/index.js b/node_modules/@deepseek-ai/dsh-session-persistence/lib/index.js
+index 1bca35e..f704f02 100644
+--- a/node_modules/@deepseek-ai/dsh-session-persistence/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence/lib/index.js
+@@ -336,6 +336,16 @@ var SessionPersistence = class extends Service {
+ 			this.ctx.logger.warn(`session-persistence/flush listener threw: ${String(error)}`);
+ 		}
+ 	}
++	/**
++	* Permanently remove one stored Session identity when the backend supports
++	* deletion. Backends that cannot delete keep this refusal.
++	* @param _id - the stored session to remove.
++	* @param _options - optional cancellation.
++	* @returns whether a durable artifact was removed.
++	*/
++	delete(_id, _options) {
++		return Promise.reject(/* @__PURE__ */ new Error("this session persistence backend does not support deletion"));
++	}
+ };
+ //#endregion
+ export { SESSION_FORK_INHERITED_COUNT_MISMATCH, SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionFormatUnsupportedError, SessionHandleClosedError, SessionOwnershipLostError, SessionPersistence, SessionPersistence as default, SessionPersistenceCorruptionError, SessionPersistenceNotFoundError, SessionPersistenceRevision, SessionReadOnlyError, assertContiguous, assertStoredId, assertVersion, checkForkSource, materializeAppendBatch, materializeCreateHeader, sessionFormatVersionRefusal, validateStoredEvents };
+diff --git a/node_modules/@deepseek-ai/dsh-session-persistence/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-session-persistence/lib/types/index.d.ts
+index e2dcbe5..37dfb0c 100644
+--- a/node_modules/@deepseek-ai/dsh-session-persistence/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence/lib/types/index.d.ts
+@@ -94,6 +94,11 @@ export interface SessionPersistenceStatOptions {
+     /** Optional cancellation for backend metadata reads. */
+     readonly signal?: AbortSignal;
+ }
++/** Options for {@link SessionPersistence.delete}. */
++export interface SessionPersistenceDeleteOptions {
++    /** Optional cancellation observed before backend work starts. */
++    readonly signal?: AbortSignal;
++}
+ /** Options for {@link SessionPersistence.list}. */
+ export interface SessionPersistenceListOptions {
+     /** Optional cancellation for backend listing work. */

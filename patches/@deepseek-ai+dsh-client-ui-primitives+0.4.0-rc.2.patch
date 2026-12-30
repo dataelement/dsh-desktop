@@ -1,0 +1,16 @@
+diff --git a/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/client/markdown/render.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/client/markdown/render.d.ts
+index c6196f6..5452771 100644
+--- a/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/client/markdown/render.d.ts
++++ b/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/types/client/markdown/render.d.ts
+@@ -76,6 +76,11 @@ export interface MarkdownFileMentions {
+         contextMenuProps?: Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'tabIndex'>;
+         label: string;
+         title: string;
++        /**
++         * `folder` draws the folder glyph and is opened by the owner outside the
++         * document preview. Absent or `file` keeps the extension glyph.
++         */
++        kind?: "file" | "folder";
+     } | undefined;
+ }
+ /**

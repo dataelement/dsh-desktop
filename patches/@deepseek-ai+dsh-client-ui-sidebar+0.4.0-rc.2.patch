@@ -1,0 +1,95 @@
+diff --git a/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/contract/slots.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/contract/slots.d.ts
+index 2a64fb3..f84131e 100644
+--- a/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/contract/slots.d.ts
++++ b/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/contract/slots.d.ts
+@@ -7,7 +7,7 @@
+  * `sidebar.settings` registrant's (ui-settings), followed by optional footer
+  * actions in `sidebar.footer.action`.
+  */
+-import type { RefCallback } from 'react';
++import type { ReactNode, RefCallback } from 'react';
+ import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots/client';
+ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
+ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client';
+@@ -70,6 +70,18 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+             scope: 'root';
+             owner: SidebarBrandNameOwnerProps;
+         };
++        /** Optional replacement for the native panel navigation; absence preserves the native rows and More menu. */
++        'sidebar.primaryNavigation': {
++            kind: 'single';
++            scope: 'root';
++            owner: SidebarPrimaryNavigationOwnerProps;
++        };
++        /** Compact mode switcher between New Session and panel navigation. */
++        'sidebar.quickSwitcher': {
++            kind: 'single';
++            scope: 'root';
++            owner: SidebarQuickSwitcherOwnerProps;
++        };
+         /**
+          * Global panel icons. Each list id addresses the matching main panel;
+          * the sidebar owns the button and resolves its label from list metadata.
+@@ -102,9 +114,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+          * The workspace/session browsing region: section header, search, the
+          * grouped/flat session list, and every workspace dialog. Declared by this
+          * package's 'sidebar' entry (declaring is claiming); ui-workspace
+-         * registers the browser. The section renders inside the sidebar viewport,
+-         * which is a size container one viewport tall and a scroll-state container,
+-         * and binds its own vertical scroller through `useSectionScroller`.
++         * registers the browser. The section occupies its own bounded grid row,
++         * separate from the workbench list row. Its vertical scroller is
++         * independent of that row: a wheel over one list must not move the other.
+          */
+         'sidebar.workspaces': {
+             kind: 'single';
+@@ -181,6 +193,29 @@ export interface SidebarPanelMetadata {
+     /** Row title and accessible name: resolved label, or the id when omitted. */
+     label: string;
+ }
++/** Sidebar state and native New Session action supplied to the switcher. */
++export interface SidebarQuickSwitcherOwnerProps {
++    wide: boolean;
++    startSession: (workspaceId?: WorkspaceId) => void;
++}
++/** One action rendered with the shell's native panel-row geometry. */
++export interface SidebarNavigationActionProps {
++    id: string;
++    label: string;
++    active?: boolean;
++    icon?: ReactNode;
++    /** Presence makes the row a menu trigger, even when false. */
++    expanded?: boolean;
++    onClick: () => void;
++}
++/** Public navigation seat between New Session/quick switcher and workspaces. */
++export interface SidebarPrimaryNavigationOwnerProps extends SidebarQuickSwitcherOwnerProps {
++    panels: readonly SidebarPanelMetadata[];
++    selectPanel: (id: MainPanelId) => void;
++    expandSidebar: () => void;
++    renderAction: (props: SidebarNavigationActionProps) => ReactNode;
++    renderPanelIcon: (id: MainPanelId) => ReactNode;
++}
+ /** One customizable panel launcher listed in the More menu. */
+ export interface SidebarPanelActionEntry {
+     /** Panel id. */
+@@ -303,5 +338,5 @@ export type SidebarRootInjected = {
+  * render shares, this package's injected callbacks, and the standard locale
+  * seat. Panel metadata arrives through an injected observable.
+  */
+-export type SidebarRootComponentProps = PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.brand.mark' | 'sidebar.brand.name' | 'sidebar.toggle.badge' | 'sidebar.panellist.actions' | 'sidebar.workspaces' | 'sidebar.settings' | 'sidebar.footer.action' | 'sidebar.session.action'> & PropsRenderFactories & InjectFace<SidebarRootInjected> & PropsLocale<'sidebar'>;
++export type SidebarRootComponentProps = PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.brand.mark' | 'sidebar.brand.name' | 'sidebar.toggle.badge' | 'sidebar.quickSwitcher' | 'sidebar.primaryNavigation' | 'sidebar.panellist.actions' | 'sidebar.workspaces' | 'sidebar.settings' | 'sidebar.footer.action' | 'sidebar.session.action'> & PropsRenderFactories & InjectFace<SidebarRootInjected> & PropsLocale<'sidebar'>;
+ //# sourceMappingURL=slots.d.ts.map
+\ No newline at end of file
+diff --git a/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/index.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/index.d.ts
+index 0fcc18d..0fad86a 100644
+--- a/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/types/client/index.d.ts
+@@ -1,6 +1,6 @@
+ import type { Context as ClientContext } from '@deepseek-ai/cordis';
+ import { type SidebarKey } from './locales.ts';
+-export type { SidebarBrandMarkOwnerProps, SidebarBrandNameOwnerProps, SidebarFooterActionOwnerProps, SidebarPanelActionEntry, SidebarPanelActionsOwnerProps, SidebarPanelIconOwnerProps, SidebarPanelMetadata, SidebarRootComponentProps, SidebarRootInjected, SidebarSectionOwnerProps, SidebarSessionActionOwnerProps, SidebarSettingsOwnerProps, SectionScroller, SidebarSectionHookContext, SidebarSectionInjected, UseSectionScroller, } from './contract/slots.ts';
++export type { SidebarBrandMarkOwnerProps, SidebarBrandNameOwnerProps, SidebarFooterActionOwnerProps, SidebarPanelActionEntry, SidebarPanelActionsOwnerProps, SidebarPanelIconOwnerProps, SidebarQuickSwitcherOwnerProps, SidebarPrimaryNavigationOwnerProps, SidebarNavigationActionProps, SidebarPanelMetadata, SidebarRootComponentProps, SidebarRootInjected, SidebarSectionOwnerProps, SidebarSessionActionOwnerProps, SidebarSettingsOwnerProps, SectionScroller, SidebarSectionHookContext, SidebarSectionInjected, UseSectionScroller, } from './contract/slots.ts';
+ export type { SidebarKey } from './locales.ts';
+ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+     interface LocaleNamespaceMap {
