@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, protocol } from 'electron'
+import { openAfterSplash } from '../../src/main/shell/splash-page'
 import { DESKTOP_IPC } from '../../src/main/shell/window/ipc'
 
 const root = process.env.DSH_PRELOAD_FIXTURE_ROOT
@@ -44,11 +45,53 @@ async function open(host = 'app'): Promise<BrowserWindow> {
   return window
 }
 
+async function checkSplashHistory(): Promise<void> {
+  const window = new BrowserWindow({ show: false })
+  const splash = join(app.getPath('userData'), 'splash.html')
+  writeFileSync(splash, '<title>Waiting</title>')
+  await window.loadFile(splash, { query: { productName: 'Desktop' } })
+  const loadApp = async (): Promise<boolean> => {
+    await window.loadURL('dsh-app://app/index.html')
+    await evaluate(window, "document.querySelector('input').value = 'draft'")
+    return true
+  }
+  const history = window.webContents.navigationHistory
+  assert.equal(await openAfterSplash(window, splash, loadApp, () => false), true)
+  assert.equal(history.canGoBack(), false, 'Back must not return to the splash page')
+  assert.equal(await evaluate(window, "document.querySelector('input').value"), 'draft')
+
+  // A failed load or superseded restart must leave navigation to the current owner.
+  await window.loadFile(splash)
+  assert.equal(await openAfterSplash(window, splash, async () => false, () => false), false)
+  assert.equal(history.canGoBack(), true)
+  assert.equal(await openAfterSplash(window, splash, loadApp, () => true), false)
+  assert.equal(history.canGoBack(), true)
+
+  // The restarted app can push a route before the initial load resolves.
+  await window.loadFile(splash)
+  await openAfterSplash(window, splash, async () => {
+    await loadApp()
+    await evaluate(window, "history.pushState(null, '', '#chat')")
+    return true
+  }, () => false)
+  assert.equal(history.length(), 2)
+  history.goBack()
+  await waitFor(window, "location.href === 'dsh-app://app/index.html'")
+  assert.equal(history.canGoBack(), false)
+  assert.equal(history.canGoForward(), true)
+  assert.equal(await evaluate(window, "document.querySelector('input').value"), 'draft')
+  history.goForward()
+  await waitFor(window, "location.hash === '#chat'")
+  window.destroy()
+  console.log('PASS splash-history')
+}
+
 async function run(): Promise<void> {
   await app.whenReady()
   protocol.handle('dsh-app', () => new Response('<!doctype html><html><body><input id=app-input></body></html>', { headers: { 'content-type': 'text/html' } }))
   protocol.handle('dsh-desktop', () => new Response('<!doctype html><title>Safe Mode fixture</title>', { headers: { 'content-type': 'text/html' } }))
   assert.match(process.versions.electron ?? '', /^44\./)
+  await checkSplashHistory()
   const window = await open()
   assert.equal(await evaluate(window, 'typeof navigation.addEventListener'), 'function')
   console.log('PASS electron-44-navigation-api', process.versions.electron)
