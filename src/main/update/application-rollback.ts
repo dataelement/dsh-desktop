@@ -19,7 +19,7 @@ export interface ApplicationRollbackStatus {
   reason?: string
 }
 
-/** App installation history only. This never restores or rewrites Profile data. */
+/** App installation history only. Storage restore for a rollback lives in profile/storage-downgrade. */
 export class ApplicationRollback {
   private record?: RollbackRecord
   private loaded = false

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -28,7 +28,7 @@ const version3 = JSON.stringify({
 })
 
 describe('backupStorageBeforeUpgrade', () => {
-  it('copies version 2 workspace and schedule files once and never replaces that copy', async () => {
+  it('copies version 2 files and refreshes that copy while the current file is still readable', async () => {
     const dir = await home()
     await writeFile(join(dir, 'storages', 'workspace.json'), version2)
     await writeFile(join(dir, 'storages', 'schedule.json'), JSON.stringify({ version: 2, tasks: [] }))
@@ -40,13 +40,43 @@ describe('backupStorageBeforeUpgrade', () => {
     const backup = join(dir, 'storages', `workspace.json${STORAGE_BACKUP_SUFFIX}`)
     expect(await readFile(backup, 'utf8')).toBe(version2)
 
-    await writeFile(join(dir, 'storages', 'workspace.json'), version2.replace('w1', 'w2'))
     expect(await backupStorageBeforeUpgrade(dir, line => notes.push(line))).toEqual({
       backedUp: [],
       kept: ['workspace.json', 'schedule.json']
     })
     expect(await readFile(backup, 'utf8')).toBe(version2)
-    expect(notes).toHaveLength(2)
+
+    const updated = version2.replace('w1', 'w2')
+    await writeFile(join(dir, 'storages', 'workspace.json'), updated)
+    expect(await backupStorageBeforeUpgrade(dir, line => notes.push(line))).toEqual({
+      backedUp: ['workspace.json'],
+      kept: ['schedule.json']
+    })
+    expect(await readFile(backup, 'utf8')).toBe(updated)
+    expect(notes).toHaveLength(3)
+    expect((await readdir(join(dir, 'storages'))).filter(name => name.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('refreshes a damaged backup while the current file is still readable', async () => {
+    const dir = await home()
+    const workspace = join(dir, 'storages', 'workspace.json')
+    const backup = `${workspace}${STORAGE_BACKUP_SUFFIX}`
+    await writeFile(workspace, version2)
+    await writeFile(backup, '{damaged')
+    expect(await backupStorageBeforeUpgrade(dir, () => {})).toEqual({
+      backedUp: ['workspace.json'],
+      kept: []
+    })
+    expect(await readFile(backup, 'utf8')).toBe(version2)
+  })
+
+  it('does not replace a backup after the current file has been upgraded', async () => {
+    const dir = await home()
+    await writeFile(join(dir, 'storages', 'workspace.json'), version2)
+    await backupStorageBeforeUpgrade(dir, () => {})
+    await writeFile(join(dir, 'storages', 'workspace.json'), version3)
+    expect(await backupStorageBeforeUpgrade(dir, () => {})).toEqual({ backedUp: [], kept: [] })
+    expect(await readFile(join(dir, 'storages', `workspace.json${STORAGE_BACKUP_SUFFIX}`), 'utf8')).toBe(version2)
   })
 
   it('skips files already upgraded and copies damaged files unchanged', async () => {

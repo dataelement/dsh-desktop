@@ -13,6 +13,8 @@ import { FATAL_REPORT_NAME, recordFatalFailure, redactFatalText } from '../recov
 import { restoreLegacyModelLists } from '../profile/legacy-model-list'
 import { migrateWebProfile } from '../profile/profile-rename'
 import { backupStorageBeforeUpgrade } from '../profile/storage-upgrade-backup'
+import { discardStaleStorageDowngradeSnapshots, inspectStorageDowngrade, prepareStorageDowngrade, recoverInterruptedStorageDowngrade, undoStorageDowngrade } from '../profile/storage-downgrade'
+import { compareVersions } from '../update/version-catalog'
 import { migrateLegacyAgentPresets, rewriteSessionModePresets } from '../profile/legacy-preset-migration'
 import { installationDirectoryEnvironment } from './installation-directory'
 import { desktopDiagnostics, initializeDesktopService } from '../desktop-service'
@@ -859,6 +861,7 @@ async function main(): Promise<void> {
     if (imported !== 'not-offered') await showSplash(window, splashPage)
   }
   await migrateWebProfile(dshHome)
+  await recoverInterruptedStorageDowngrade(dshHome)
   await backupStorageBeforeUpgrade(dshHome, (line) => {
     console.warn(line)
     harnessLog.note(line)
@@ -1212,6 +1215,7 @@ async function main(): Promise<void> {
   if (app.isPackaged) {
     startUpdateManager({
       canCheckAutomatically: () => hostReady && !quitting && !safeMode,
+      rollbackCompatibility: targetVersion => inspectStorageDowngrade(dshHome, targetVersion),
       prepareToInstall: async () => {
         crashUpload.markCleanExit()
         quitConfirmation.dispose()
@@ -1228,12 +1232,22 @@ async function main(): Promise<void> {
             throw new Error('Unable to stop background services before replacing DSH Desktop.')
           }
         }
+        const targetVersion = getUpdateStatus().availableVersion
+        if (typeof targetVersion === 'string' && compareVersions(targetVersion, app.getVersion()) < 0) {
+          await prepareStorageDowngrade(dshHome, targetVersion)
+        }
         installingUpdate = true
       },
       installFailed: async () => {
         installingUpdate = false
         quitting = false
         quitConfirmation = createQuitConfirmation()
+        await undoStorageDowngrade(dshHome)
+        const restarted = await restartDesktop()
+        if (!restarted && !quitting && !window.isDestroyed() && backend.state.phase !== 'ready') {
+          console.error('[desktop] host restart after failed install did not finish')
+          await retryHost()
+        }
         await dialog.showMessageBox({
           type: 'error',
           message: desktopDailyText(menuLocale, 'appInstallFailed'),
@@ -1848,6 +1862,7 @@ async function main(): Promise<void> {
   })) return
   hostReady = true
   backendReady = true
+  await discardStaleStorageDowngradeSnapshots(dshHome)
   if (app.isPackaged) startAutomaticUpdateChecks(() => hostReady && !quitting && !safeMode)
   if (hostUrl() === undefined) throw new Error('Desktop Host is unavailable')
   if (mobileBridge !== undefined) {

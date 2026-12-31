@@ -23,8 +23,8 @@
 
 处理：
 
-- 普通启动和 Safe Mode 在 Host 之前运行 [storage-upgrade-backup.ts](../../src/main/profile/storage-upgrade-backup.ts)。两份文件只要还是旧版本，就复制成 `*.pre-0.4.1-backup`。已有备份不覆盖。备份失败则停止启动。
-- 不做自动降级。手动回退：退出应用，把两份备份拷回原文件名，再安装旧版。升级后新建的工作区会丢失；升级后聊过的会话旧版打不开。
+- 普通启动和 Safe Mode 在 Host 之前运行 [storage-upgrade-backup.ts](../../src/main/profile/storage-upgrade-backup.ts)。两份文件只要还是旧版本，就写成 `*.pre-0.4.1-backup`。当前文件仍是旧版本时刷新备份；已经升到新版本后不改备份。刷新先写临时文件并核对。备份失败则停止启动。启动时先恢复未完成的回退；Host 启动成功后再丢掉 `*.pre-downgrade`。
+- 应用内回退和关于页安装低于 `0.18.0` 的历史版本时，先停 Host，再按 [storage-downgrade.ts](../../src/main/profile/storage-downgrade.ts) 准备旧版数据：优先恢复字段仍能被 0.17 读取的 `*.pre-0.4.1-backup`，没有可用备份时把版本 3 反向写成版本 2。只恢复旧版会读的 `profiles/web/cordis.patch.yml`。回退副本先写临时文件再替换。安装失败按 `*.pre-downgrade` 写回，并重新拉起 Host；重启失败时再重试 Host。用户自行重装旧安装包仍需手工恢复备份。升级后新建的工作区在恢复备份后不会出现在旧版；升级后聊过的会话旧版打不开。
 - 网页版导入发生在备份之前。版本 2 和版本 3 的真实 `{ unit, global, tables }` 文件都能计数和导入。
 - 旧数据演练使用临时目录，不使用真实 `DSH_HOME`。回归入口是 `test/host/storage-upgrade-rehearsal.test.ts`。
 
@@ -47,9 +47,9 @@
 - 新增 `dsh-client-input-trigger` 补丁。0.4.1 把控制器从 `dsh-client-ui-input-trigger` 拆出后，键盘/指针来源和删除前选中引用仍要保留。
 - `dsh-api-session-controller` 的桌面 `session/delete` 改走 `SessionPersistence.reserveDeletion()`。客户端 bundle 保留 0.4.1 的 `inbox` 快照，并继续提供桌面 `readFileHostPath`。不能把旧的 `pendingSubmissions` 快照带回来，否则输入框会因 `inbox.hasUnsettled` 崩溃。
 - `dsh-client-ui-model-selection` 保留 0.4.1 的 `readCatalog()` / `refreshCatalog()` / `catalogState`。不能把旧 bundle 重锚回来，否则设置里的模型页会停在加载文案。桌面仍不自动高亮第一项，方向键可从空选中开始移动，DeepSeek 提供方继续显示 Off。
-- `dsh-workspace` 继续保留 `forgetSession`。
+- `dsh-workspace` 继续保留 `forgetSession`。0.4.1 只保留 `headers` 索引，删除时同时清掉归档和置顶；不能再写已经不存在的 `sessionPaths` / `invalidSessionPaths`。
 - `dsh-client-ui-workspace` 保留 0.4.1 的编辑工作区对话框，不把旧重命名对话框带回来。桌面 persist 仍会写入尚未保存的会话顺序。
-- 侧栏继续提供桌面 slot，并关掉 0.4.1 恢复的原生 `createScrollHandoff`，避免列表滚动互相带动。
+- 侧栏继续提供桌面 slot，并关掉 0.4.1 恢复的原生 `createScrollHandoff`，避免列表滚动互相带动。宽侧栏品牌行继续带 `data-dsh-sidebar-brand-identity`，桌面样式据此隐藏 logo。macOS 和 Windows 标题栏继续沿用 0.17 的做法，不渲染 logo 行；Windows 的收起按钮仍放在标题栏，避免空出一段高度把「新会话」顶下去。
 - `dsh-app-boot` 按 Cordis 4.3 用 `isReady` 判断激活，并保留重载等待、卡住标记和有限清理。
 - `dsh-web-frontend` 保留桌面启动时限、卡住入口审计、挂载检查和清理超时。
 - `dsh` 补丁里的版本串改为 `0.4.1-alpha.1`。生成时仍需 `--exclude 'a^'`。
@@ -71,7 +71,7 @@
 - `pi-ai-1-11-model-catalog`：已保存模型不会自动替换。用户若仍选中被移除的模型，需要在设置里重选。
 - `subagent-parent-options`：本仓无调用。
 - `workspace-client-environments`：工作区补丁按编辑对话框重锚。手机桥处理 `replace`、`environment`、`environmentRemoved`。
-- `workspace-environment`：存储升到版本 3。启动前备份。`forgetSession` 仍由桌面补丁提供。
+- `workspace-environment`：存储升到版本 3。启动前备份。`forgetSession` 仍由桌面补丁提供，并按 0.4.1 的 `headers` 索引清理。
 - `workspace-identity-by-id`：工作区和定时任务改用 id。工作台创建仍按路径调用 `workspaces.create`，由上游按目录登记。
 
 ### v0.4.0-alpha.2
@@ -187,7 +187,7 @@ Markdown 排版、失败提示本地化、子智能体选模型、按预设开�
 - `node scripts/check-upstream-baseline.mjs`：`upstream baseline 0.4.1-alpha.1 与锁文件一致，已登记模块都在仓库里`。
 - `npm run typecheck` 通过。
 - `npm run build` 通过。
-- `npm test`：`Test Files  459 passed | 4 skipped (463)`，`Tests  4508 passed | 19 skipped (4527)`。
+- `npm test`：`Test Files  459 passed | 4 skipped (463)`，`Tests  4514 passed | 19 skipped (4533)`。
 - `git diff --check` 通过。
 - `npm run package:dir` 通过，产出 `dist/mac-arm64/DSH Desktop.app`。`CFBundleShortVersionString` 为 `0.12.1`，`CFBundleIdentifier` 为 `io.dsh.desktop`。asar 内 `@deepseek-ai/dsh` 版本是 `0.4.1-alpha.1`。afterPack 通过：打包注册表元数据、Harness / bootstrap / 原生模块 / 终端 / 778 依赖清单、Office 插件激活、Office 编写与 PDF 转换。CUA `dsh-cua-macos` 的 darwin-arm64 与 darwin-x64 `current.json` 在包内，`office-runtime` 也在。本机用 Developer ID 签名；`notarize` 显式为 `false`，公证跳过。
 
