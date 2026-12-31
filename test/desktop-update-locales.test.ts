@@ -25,6 +25,7 @@ describe('daily update and About translations', () => {
     expect(aboutDetail('1.0.0', undefined, locale)).toContain(updateText(locale, 'unknown'))
     expect(presentedUpdateMessage('Desktop update service is unavailable', locale)).toBe(updateText(locale, 'serviceUnavailable'))
     expect(updateText(locale, 'downgradeConfirm', { version: '1', current: '2' })).not.toMatch(/\{\w+\}/)
+    expect(presentedUpdateMessage('storage-downgrade-unavailable', locale)).toBe(updateText(locale, 'downgradeBlocked'))
   })
   it.each(locales)('uses the supplied product identity while retaining Harness in %s', locale => {
     const name = 'Product $& <Dev>'

@@ -424,6 +424,18 @@ async function installSpecificVersionOwned(version: unknown, owner?: symbol): Pr
   if (checkPromise || ['checking', 'downloading', 'downloaded'].includes(status.phase)) {
     return getUpdateStatus()
   }
+  if (rollbackCompatibility) {
+    try {
+      const compatibility = await rollbackCompatibility(version)
+      if (!compatibility.compatible) {
+        transition({ type: 'error', message: compatibility.reason ?? 'storage-downgrade-unavailable' }, true)
+        return getUpdateStatus()
+      }
+    } catch (error) {
+      transition({ type: 'error', message: errorMessage(error) }, true)
+      return getUpdateStatus()
+    }
+  }
 
   manualCheck = true
   status.presentationId = ++presentationId

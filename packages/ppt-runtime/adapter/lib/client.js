@@ -680,9 +680,11 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 			});
 		}
 		/** Selected template pinned under the opening user message after PPT starts. */
-		function OfficePptOpeningTemplateCard({ client, mode, sessionId, leading, t }) {
+		function OfficePptOpeningTemplateCard(props) {
+			const { client, mode, sessionId, leading, t } = props;
 			ensureOpeningTemplateStyles();
 			const state = useMode(mode, sessionId);
+			const chat = chatComposer(props);
 			const bindingRef = (0, react.useRef)({ client, sessionId });
 			bindingRef.current = { client, sessionId };
 			const catalogRevision = mode.revision(sessionId);
@@ -738,7 +740,7 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 				}
 				if (openedRef.current) buttonRef.current?.focus();
 			}, [open]);
-			if (leading !== true || selected === void 0) return null;
+			if (chat || leading !== true || selected === void 0) return null;
 			const closePreview = () => {
 				setOpen(false);
 			};
@@ -825,9 +827,13 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 				})]
 			})] });
 		}
+		/** Chat mode has no file tools, so the PPT composer stays off that preset. */
+		function chatComposer(props) {
+			return typeof props.useProjection === "function" && props.useProjection("agentPreset") === "chat";
+		}
 		/** Selected-template reference shown only while the standard Session is blank. */
 		function OfficePptStandardInputAccessory(props) {
-			if (props.session == null || !props.session.blank) return null;
+			if (chatComposer(props) || props.session == null || !props.session.blank) return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OfficePptInputAccessory, { ...props });
 		}
 		/** Monochrome presentation screen used by both PPT mode controls. */
@@ -1066,7 +1072,7 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 		}
 		/** Standard Composer chooser rendered in normal flow below the resident input card. */
 		function OfficePptStandardComposerDock(props) {
-			if (props.session != null && props.session.blank !== true) return null;
+			if (chatComposer(props) || (props.session != null && props.session.blank !== true)) return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OfficePptChooser, {
 				...props,
 				placement: "fixed",
@@ -1076,8 +1082,9 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
 		/** PPT mode control in the native session-scoped hero options. */
 		function OfficePptStandardModeAction(props) {
             const state = useMode(props.mode, props.sessionId);
+            const chat = chatComposer(props);
             (0, react.useEffect)(() => {
-                if (!props.client?.bound) return;
+                if (chat || !props.client?.bound) return;
                 let active = true;
                 props.mode.adopt(props.sessionId, props.client).then(result => {
                     if (active && ['applied', 'partial'].includes(result) && props.mode.snapshot(props.sessionId).activeMode === 'ppt') announcePptMode(props.sessionId);
@@ -1085,7 +1092,8 @@ button[data-desktop-ppt]:focus-visible{outline:2px solid var(--dsw-alias-label-p
                     if (active) props.mode.setError(props.sessionId, reason instanceof Error ? reason.message : String(reason));
                 });
                 return () => { active = false; };
-            }, [props.client, props.mode, props.sessionId]);
+            }, [chat, props.client, props.mode, props.sessionId]);
+            if (chat) return null;
             return (0, react_jsx_runtime.jsxs)(react.Fragment, { children: [
                 (0, react_jsx_runtime.jsx)(OfficePptChooser, { ...props, placement: "trigger" }),
                 state.error && state.activeMode === null ? (0, react_jsx_runtime.jsx)("span", { role: "alert", children: state.error }) : null,

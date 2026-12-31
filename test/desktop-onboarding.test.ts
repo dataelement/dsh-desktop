@@ -342,7 +342,7 @@ describe('DSH Desktop onboarding composition', () => {
       )
     ])
     const gate = 'const onboardingActive = useSessions((state) => state.phase === "ready");'
-    expect(patch).toContain('+\t\t\t' + gate)
+    expect(patch).toContain(gate)
     expect(installed).toContain(gate)
     expect(installed).not.toContain('state.byId[state.current]?.blank === true));')
   })

@@ -28,7 +28,7 @@ Windows 构建排除 WASM 包里的四个原始 `assets/dsoffice.*` 文件。`af
 
 当前锁定的 LibreOffice Kit 0.2.5 在 Linux 上优先探测开发用的 native glibc 引擎，没有安装兼容 native 包时使用它正式声明的 `wasm` 引擎；这不是调用系统 `soffice` 的兜底。其 worker 实现提供 PDF 转换、表格重算和图片渲染，但源码具有实现不等于目标机器已验收。发布包必须携带 `@deepseek-ai/libreoffice-kit-wasm` 的 loader / wasm / data / metadata，且与 native 引擎一样从 ASAR 外的物理目录解析。只携带 Python 不足以启用 Office/PPT 预览。`dsh-office-kit` 和 PPT 运行时解析到同一份 kit。
 
-LibreOffice Kit 0.2.5 的 API、CLI 和 editor，以及 `dsh-office-kit` 的引擎解析，仍用 `!== undefined` 判断安装目录。Electron 对 ASAR 中不存在的路径返回 `null`，普通 Node 返回 `undefined`。补丁 [libreoffice-kit](../patches/@deepseek-ai+libreoffice-kit+0.2.5.patch) 和 [dsh-office-kit](../patches/@deepseek-ai+dsh-office-kit+0.3.0-rc.4.patch) 改为 `!= null`。kit 补丁另外保留 `renderImages` 的第三参数 `onImage(image, pageCount)`：原生 PNG 写完并校验后通知，WASM 路径按结果顺序通知。上游同时处理 `null` 和逐页通知后可以去掉这些补丁。真实存在但丢失 package.json 的 native 目录、无效 manifest 仍须 fail closed 并保留原始 cause。
+LibreOffice Kit 0.2.5 的 API、CLI 和 editor，以及 `dsh-office-kit` 的引擎解析，仍用 `!== undefined` 判断安装目录。Electron 对 ASAR 中不存在的路径返回 `null`，普通 Node 返回 `undefined`。补丁 [libreoffice-kit](../patches/@deepseek-ai+libreoffice-kit+0.2.5.patch) 和 [dsh-office-kit](../patches/@deepseek-ai+dsh-office-kit+0.4.1-alpha.1.patch) 改为 `!= null`。kit 补丁另外保留 `renderImages` 的第三参数 `onImage(image, pageCount)`：原生 PNG 写完并校验后通知，WASM 路径按结果顺序通知。上游同时处理 `null` 和逐页通知后可以去掉这些补丁。真实存在但丢失 package.json 的 native 目录、无效 manifest 仍须 fail closed 并保留原始 cause。
 
 [真实 ASAR 回归](../test/office-engine-asar.test.ts) 使用 Electron Node 模式、实际 kit 的 index.js / cli.js 两份 engine selection 源码及真实 ASAR 文件，覆盖未安装 native 时解析 unpacked WASM、损坏 native 目录、无效 native manifest；不替代完整 WASM 转换/PPT 门禁或重打包验收。该测试已登记 Windows serial；Windows 原生执行结果仍需独立验证。
 
@@ -46,7 +46,7 @@ alpha.3 将普通文档制作技能合并为 `office`，普通 PPT 可按其指�
 
 旧版通过 `skills/invocation` 在模板模式中关闭独立的 `office-pptx` 模型调用。alpha.3 已撤销这一独立技能，因此 Desktop 不再保留该禁用监听器；由当前会话的 PPT 模式提示限定演示文稿流程。Web opt-in 策略在现有 Agent 作用域内保留统一 `office` 的原始调用权限、正文和资源来源，只追加 PPT 路由说明。Word/Excel 及 document 工具激活仍可用，退出模式或卸载后解除作用域覆盖。
 
-通用动态技能策略补丁仍服务于其他按会话筛选的技能，不能仅因 Office 合并就整体删除。回归覆盖缓存命中、直接模型加载、模式反复切换、会话隔离、冷会话和真实发布的统一 Office 技能；实际模型创作和界面预览仍需独立验收。
+通用动态技能策略补丁仍服务于其他按会话筛选的技能，不能仅因 Office 合并就整体删除。聊天模式通过同一 `skills/invocation` 接缝关闭 `office`、`gov-doc-writing` 和 `data-viz-gen` 的用户与模型调用，智能体模式保持原权限。聊天策略回归覆盖模式切换、并行会话隔离、冷会话目录、会话查询失败，以及只注入 `skills` 的 Cordis 作用域。通用补丁原有的缓存命中、直接模型加载和真实发布技能回归仍然保留；实际模型创作和界面预览仍需独立验收。
 
 ## Word 原生模板制作与交付
 

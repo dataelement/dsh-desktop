@@ -55,6 +55,7 @@ async function settingsShell() {
     effect() {},
     locale: { bind: () => key => key },
     get: () => ({}),
+    reflect: { provide: () => () => {} },
     remote: { $host: { isLoopback: false } },
     remoteAccess: { whenAccess: (_name, callback) => callback() },
     shortcuts: { register: () => () => {} }

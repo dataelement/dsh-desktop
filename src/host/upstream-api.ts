@@ -85,7 +85,8 @@ type ActivationFallback = (entryName: string, entryId: string) => PluginActivati
 
 function activeRow(entry: DesktopEntry, fallback?: ActivationFallback): PluginActivation | undefined {
   const { _dshOwner: owner, _dshEntryId: entryId, _dshInitGeneration: generation } = entry
-  if (entry.fiber?.state !== 2 || !entryId || generation === undefined || !entry._dshLoadCurrent?.(generation)) return undefined
+  // Cordis 4.3 recommends isReady over the numeric ACTIVE state.
+  if (entry.fiber?.isReady !== true || !entryId || generation === undefined || !entry._dshLoadCurrent?.(generation)) return undefined
   const name = entry.options.name
   const resolved = owner?.packageName && owner.shipped === false && owner.version
     ? { packageName: owner.packageName, pluginVersion: owner.version }
@@ -100,7 +101,7 @@ export function watchPluginActivations(ctx: Context, recovered: (row: PluginActi
   const pending = new WeakMap<Entry, number>()
   ctx.on('internal/status', fiber => {
     const entry: DesktopEntry | undefined = fiber.entry
-    if (!entry || fiber.state !== 2 || !pending.has(entry)) return
+    if (!entry || fiber.isReady !== true || !pending.has(entry)) return
     // A synchronous apply can emit ACTIVE before registry.plugin returns the fiber to the Loader.
     queueMicrotask(() => {
       if (entry.fiber?.ctx.fiber !== fiber || pending.get(entry) !== entry._dshInitGeneration) return
@@ -139,7 +140,7 @@ export function runHostProfile(
 
 /** Register the private credential with Authentication and retain the owner peer for each document. */
 export async function authenticateDesktopHost(ctx: Context, secret: string): Promise<() => readonly unknown[]> {
-  await ctx.plugin({
+  await ctx.use({
     name: 'desktop-parent-authentication',
     inject: ['connection', 'connection.authentication'],
     apply(scope: Context) {
@@ -173,10 +174,11 @@ export function disposeWithContext(ctx: PluginOperationHost, dispose: () => Prom
   ctx.effect(() => async () => { await dispose() })
 }
 
-/** A session file address. Absolute addresses are not draggable. */
+/** A session file address. Absolute addresses and files on another execution
+ * host are not draggable: the shell can only stage files from this machine. */
 export function sessionDragAddress(address: string): { readonly sessionId: SessionIdentity, readonly path: string } | undefined {
   const parsed = parseFileAddress(address)
-  if (parsed?.scope !== 'session') return undefined
+  if (parsed?.scope !== 'session' || parsed.hostId !== undefined) return undefined
   return { sessionId: SessionId(parsed.sessionId), path: parsed.path }
 }
 

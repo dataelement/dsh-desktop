@@ -642,9 +642,13 @@ window.__ModuleLoader__.load({
 				})
 			});
 		}
+		/** Chat mode has no file tools, so the PPT composer stays off that preset. */
+		function chatComposer(props) {
+			return typeof props.useProjection === "function" && props.useProjection("agentPreset") === "chat";
+		}
 		/** Selected-template reference shown only while the standard Session is blank. */
 		function OfficePptStandardInputAccessory(props) {
-			if (props.session == null || !props.session.blank) return null;
+			if (chatComposer(props) || props.session == null || !props.session.blank) return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OfficePptInputAccessory, { ...props });
 		}
 		/** PPT option and template chooser shared by both Composer layouts. */
@@ -861,7 +865,7 @@ window.__ModuleLoader__.load({
 		}
 		/** Standard Composer chooser rendered in normal flow below the resident input card. */
 		function OfficePptStandardComposerDock(props) {
-			if (props.session != null && props.session.blank !== true) return null;
+			if (chatComposer(props) || (props.session != null && props.session.blank !== true)) return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OfficePptChooser, {
 				...props,
 				placement: "fixed",
@@ -871,10 +875,12 @@ window.__ModuleLoader__.load({
 		/** PPT mode control in the native session-scoped hero options. */
 		function OfficePptStandardModeAction(props) {
             const state = useMode(props.mode, props.sessionId);
+            const chat = chatComposer(props);
             (0, react.useEffect)(() => {
-                if (!props.client?.bound) return;
+                if (chat || !props.client?.bound) return;
                 props.mode.adopt(props.sessionId, props.client);
-            }, [props.client, props.mode, props.sessionId]);
+            }, [chat, props.client, props.mode, props.sessionId]);
+            if (chat) return null;
             return (0, react_jsx_runtime.jsxs)(react.Fragment, { children: [
                 (0, react_jsx_runtime.jsx)(OfficePptChooser, { ...props, placement: "trigger" }),
                 state.notice && state.activeMode !== null ? (0, react_jsx_runtime.jsx)("span", {

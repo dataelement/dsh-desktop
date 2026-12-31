@@ -14,7 +14,7 @@ async function fixture() {
   cleanup.push(() => rm(dir, { recursive: true, force: true }))
   await writeFile(join(dir, 'cordis.yml'), '[]')
   const ctx = new Context()
-  const loader = ctx.plugin(Loader, { baseUrl: pathToFileURL(dir + '/').href })
+  const loader = ctx.use(Loader, { baseUrl: pathToFileURL(dir + '/').href })
   await loader
   cleanup.push(() => loader.dispose())
   ctx.loader.builtins.noop = { apply() {} }
@@ -30,11 +30,11 @@ test('runtime overlays share the root Include and survive public base recomposit
   await ctx.profileRuntimeLayers.set('overlay', [{ id: 'base', disabled: true }, { insert: [{ id: 'extra', name: 'cordis:noop' }] }], ['extra'])
   expect(entry('extra').parent).toBe(entry('base').parent)
   await reconcileProfilePatches(ctx, [...base, { insert: [{ id: 'user', name: 'cordis:noop' }] }], 'test')
-  expect(entry('extra').fiber.state).toBe(2)
+  expect(entry('extra').fiber.isReady).toBe(true)
   await ctx.profileRuntimeLayers.remove('overlay')
   expect(entry('extra')).toBeUndefined()
-  expect(entry('base').fiber.state).toBe(2)
-  expect(entry('user').fiber.state).toBe(2)
+  expect(entry('base').fiber.isReady).toBe(true)
+  expect(entry('user').fiber.isReady).toBe(true)
 })
 
 test('failed activation restores the prior composition and preserves original failure identity', async () => {
@@ -47,7 +47,7 @@ test('failed activation restores the prior composition and preserves original fa
   expect(failure).toBeDefined()
   expect(failure.cause.errors).toContain(cause)
   expect(entry('bad')).toBeUndefined()
-  expect(entry('base').fiber.state).toBe(2)
+  expect(entry('base').fiber.isReady).toBe(true)
 })
 
 test('owner disposal inside root reconciliation never deadlocks and removes only owned layers', async () => {
@@ -63,8 +63,8 @@ test('owner disposal inside root reconciliation never deadlocks and removes only
   await ctx.profileRuntimeLayers.remove('barrier')
   expect(entry('owner')).toBeUndefined()
   expect(entry('owned')).toBeUndefined()
-  expect(entry('base').fiber.state).toBe(2)
-  expect(entry('unrelated').fiber.state).toBe(2)
+  expect(entry('base').fiber.isReady).toBe(true)
+  expect(entry('unrelated').fiber.isReady).toBe(true)
   await expect(layers.set('stale', [])).rejects.toThrow(/disposed/)
 })
 

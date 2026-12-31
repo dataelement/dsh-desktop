@@ -1,0 +1,78 @@
+diff --git a/node_modules/@deepseek-ai/dsh-workspace/lib/index.js b/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
+index 9fef23b..7ea2493 100644
+--- a/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
+@@ -1041,6 +1041,25 @@ var WorkspaceRegistry = class WorkspaceRegistry extends Service {
+ 			return candidates;
+ 		});
+ 	}
++	/** Remove a permanently deleted Session from Workspace and archive state. */
++	forgetSession(sessionId) {
++		return this.enqueueOperation(async () => {
++			for (const [workspaceId, record] of this.requireTable().entries()) {
++				if (!record.sessionIds.includes(sessionId)) continue;
++				const entity = this.entities.get(workspaceId);
++				if (entity === void 0) throw new Error(`cannot forget session '${sessionId}': workspace '${workspaceId}' is not published`);
++				await entity.detachSession(sessionId);
++				break;
++			}
++			const state = this.requireState();
++			if (state.archivedSessionIds.includes(sessionId) || state.pinnedSessionIds.includes(sessionId)) await this.setState({
++				...state,
++				archivedSessionIds: state.archivedSessionIds.filter((id) => id !== sessionId),
++				pinnedSessionIds: state.pinnedSessionIds.filter((id) => id !== sessionId)
++			});
++			this.headers.delete(sessionId);
++		});
++	}
+ 	/**
+ 	* Unarchive one session durably by dropping it from the registry-global
+ 	* archive set; the accounting slot was never touched, so the session
+diff --git a/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.d.ts
+index 3b3615d..f374bfe 100644
+--- a/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.d.ts
+@@ -365,6 +365,8 @@ export declare class WorkspaceRegistry extends Service {
+      * @returns resolution after durability, any stop requests, and follow-up admission.
+      */
+     archiveSession(sessionId: SessionId, options?: ArchiveSessionOptions): Promise<void>;
++    /** Remove a permanently deleted Session from Workspace and archive state. */
++    forgetSession(sessionId: SessionId): Promise<void>;
+     /**
+      * Archive every unarchived Session the Workspace accounts, in one durable
+      * write that also drops those Sessions' pins. Archived members, the Workspace
+diff --git a/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js b/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js
+index 080472f..d11cde4 100644
+--- a/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js
++++ b/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js
+@@ -512,6 +512,30 @@ export class WorkspaceRegistry extends Service {
+             return candidates;
+         });
+     }
++    /** Remove a permanently deleted Session from Workspace and archive state. */
++    forgetSession(sessionId) {
++        return this.enqueueOperation(async () => {
++            for (const [workspaceId, record] of this.requireTable().entries()) {
++                if (!record.sessionIds.includes(sessionId))
++                    continue;
++                const entity = this.entities.get(workspaceId);
++                if (entity === undefined) {
++                    throw new Error(`cannot forget session '${sessionId}': workspace '${workspaceId}' is not published`);
++                }
++                await entity.detachSession(sessionId);
++                break;
++            }
++            const state = this.requireState();
++            if (state.archivedSessionIds.includes(sessionId) || state.pinnedSessionIds.includes(sessionId)) {
++                await this.setState({
++                    ...state,
++                    archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
++                    pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
++                });
++            }
++            this.headers.delete(sessionId);
++        });
++    }
+     /**
+      * Unarchive one session durably by dropping it from the registry-global
+      * archive set; the accounting slot was never touched, so the session

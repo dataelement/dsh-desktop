@@ -146,39 +146,39 @@ describe('plugin skip records', () => {
     await rememberPluginSkip(dshHome, {
       packageName: 'my-bundle',
       pluginVersion: '1.0.0',
-      dshVersion: '0.3.0-rc.4',
+      dshVersion: '0.4.1-alpha.1',
       reason: 'crash'
     })
     const versions = new Map([['my-bundle', '1.0.0']])
-    expect(await activePluginSkips(dshHome, versions, '0.3.0-rc.4')).toEqual([
+    expect(await activePluginSkips(dshHome, versions, '0.4.1-alpha.1')).toEqual([
       expect.objectContaining({ packageName: 'my-bundle', reason: 'crash' })
     ])
-    expect(skipEnvironment(await activePluginSkips(dshHome, versions, '0.3.0-rc.4'))).toBe(
+    expect(skipEnvironment(await activePluginSkips(dshHome, versions, '0.4.1-alpha.1'))).toBe(
       JSON.stringify([{ packageName: 'my-bundle' }])
     )
-    expect(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.1']]), '0.3.0-rc.4')).toEqual([])
+    expect(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.1']]), '0.4.1-alpha.1')).toEqual([])
     expect(await readPluginSkipRecords(dshHome)).toEqual([])
   })
 
   it('records a hang only after two consecutive stuck launches and skips that row', async () => {
     const dshHome = await home()
-    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar')
+    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1', 'sidebar')
     const versions = new Map([['my-bundle', '1.0.0']])
-    expect(await activePluginSkips(dshHome, versions, '0.3.0-rc.4')).toEqual([])
-    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar')
-    expect(skipEnvironment(await activePluginSkips(dshHome, versions, '0.3.0-rc.4'))).toBe(
+    expect(await activePluginSkips(dshHome, versions, '0.4.1-alpha.1')).toEqual([])
+    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1', 'sidebar')
+    expect(skipEnvironment(await activePluginSkips(dshHome, versions, '0.4.1-alpha.1'))).toBe(
       JSON.stringify([{ packageName: 'my-bundle', entryId: 'sidebar' }])
     )
-    await rememberRetriedPlugin(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar')
-    expect(await activePluginSkips(dshHome, versions, '0.3.0-rc.4')).toEqual([])
+    await rememberRetriedPlugin(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1', 'sidebar')
+    expect(await activePluginSkips(dshHome, versions, '0.4.1-alpha.1')).toEqual([])
   })
 
   it('keeps a hang skip while that row is listed in the launch skip environment', async () => {
     const dshHome = await home()
-    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar')
-    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar')
+    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1', 'sidebar')
+    await notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1', 'sidebar')
     const versions = new Map([['my-bundle', '1.0.0']])
-    const active = await activePluginSkips(dshHome, versions, '0.3.0-rc.4')
+    const active = await activePluginSkips(dshHome, versions, '0.4.1-alpha.1')
     expect(skipEnvironment(active)).toBe(JSON.stringify([{ packageName: 'my-bundle', entryId: 'sidebar' }]))
     expect(await readPluginSkipRecords(dshHome)).toEqual([
       expect.objectContaining({ packageName: 'my-bundle', entryId: 'sidebar', hangCount: 2 })
@@ -191,14 +191,14 @@ describe('plugin skip records', () => {
     const old = JSON.stringify([{
       packageName: 'my-bundle',
       pluginVersion: '1.0.0',
-      dshVersion: '0.3.0-rc.4',
+      dshVersion: '0.4.1-alpha.1',
       entryId: 'my-webserver',
       reason: 'hang',
       hangCount: 2,
       wholePackage: true
     }])
     await writeFile(path, old)
-    expect(skipEnvironment(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.0']]), '0.3.0-rc.4'))).toBe(
+    expect(skipEnvironment(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.0']]), '0.4.1-alpha.1'))).toBe(
       JSON.stringify([{ packageName: 'my-bundle', entryId: 'my-webserver' }])
     )
     expect(await readFile(path, 'utf8')).toBe(old)
@@ -217,7 +217,7 @@ describe('plugin skip records', () => {
     await writeFile(path, '[]')
     await chmod(path, 0o444)
     try {
-      await expect(tryPluginSkipWrite(() => notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4', 'sidebar'))).resolves.toBe(false)
+      await expect(tryPluginSkipWrite(() => notePluginHang(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1', 'sidebar'))).resolves.toBe(false)
       expect(await readFile(path, 'utf8')).toBe('[]')
     } finally {
       await chmod(path, 0o644)
@@ -229,13 +229,13 @@ describe('plugin skip records', () => {
     await rememberPluginSkip(dshHome, {
       packageName: 'my-bundle',
       pluginVersion: '1.0.0',
-      dshVersion: '0.3.0-rc.4',
+      dshVersion: '0.4.1-alpha.1',
       reason: 'crash'
     })
     await chmod(join(dshHome, 'desktop-plugin-skips.json'), 0o444)
     await chmod(dshHome, 0o555)
     try {
-      await expect(activePluginSkips(dshHome, new Map([['my-bundle', '2.0.0']]), '0.3.0-rc.4')).resolves.toEqual([])
+      await expect(activePluginSkips(dshHome, new Map([['my-bundle', '2.0.0']]), '0.4.1-alpha.1')).resolves.toEqual([])
     } finally {
       await chmod(dshHome, 0o755)
       await chmod(join(dshHome, 'desktop-plugin-skips.json'), 0o644)
@@ -247,13 +247,13 @@ describe('plugin skip records', () => {
     await rememberPluginSkip(dshHome, {
       packageName: 'my-bundle',
       pluginVersion: '1.0.0',
-      dshVersion: '0.3.0-rc.4',
+      dshVersion: '0.4.1-alpha.1',
       reason: 'crash'
     })
     await chmod(join(dshHome, 'desktop-plugin-skips.json'), 0o444)
     try {
-      await expect(tryPluginSkipWrite(() => rememberRetriedPlugin(dshHome, 'my-bundle', '1.0.0', '0.3.0-rc.4'))).resolves.toBe(false)
-      expect(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.0']]), '0.3.0-rc.4')).toEqual([
+      await expect(tryPluginSkipWrite(() => rememberRetriedPlugin(dshHome, 'my-bundle', '1.0.0', '0.4.1-alpha.1'))).resolves.toBe(false)
+      expect(await activePluginSkips(dshHome, new Map([['my-bundle', '1.0.0']]), '0.4.1-alpha.1')).toEqual([
         expect.objectContaining({ packageName: 'my-bundle', reason: 'crash' })
       ])
     } finally {

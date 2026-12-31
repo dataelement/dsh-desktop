@@ -148,5 +148,6 @@ export function presentedUpdateMessage(message: string | undefined, locale: Upda
   if (message === 'Updates are available in installed macOS and Windows builds.' || message === 'Update checks are only available in installed macOS and Windows builds.') return updateText(locale, 'buildUnsupported')
   if (message === 'Selected version is not in the release history' || message === '在更新源未找到该版本') return updateText(locale, 'versionsError')
   if (message === 'Update archive does not match the selected version' || message === 'downloaded-version-mismatch' || message === 'downloaded-update-changed-during-install' || message === 'updater-not-initialized') return updateText(locale, 'actionFailed')
+  if (message === 'storage-downgrade-unavailable') return updateText(locale, 'downgradeBlocked')
   return message
 }

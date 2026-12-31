@@ -15,7 +15,7 @@ it('keeps the Office plugin import and built-ins usable when the personal-librar
     const plugin = await import(pathToFileURL(join(root, 'index.js')).href)
     const warnings = []
     let registered = false
-    await plugin.apply({ plugin: async () => {}, skills: { registerProvider() {} }, logger: { warn: text => warnings.push(text) }, inject() { registered = true } }, {
+    await plugin.apply({ plugin: async () => {}, skills: { registerProvider() {} }, logger: { warn: text => warnings.push(text) }, on() {}, inject() { registered = true } }, {
       resources: resolve('.build/office-runtime'), cli: resolve('build/office-cli.mjs')
     })
     expect(registered).toBe(true)

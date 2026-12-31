@@ -33,7 +33,7 @@ export async function recoverStartupConfiguration(ops: ConfigRecoveryOperations)
         await ops.stop()
         const backup = await repairStartupConfig(ops.dshHome, problem)
         changed = true
-        ops.note(`[desktop] configuration recovery auto-migrated legacy-workflow to workflow-ptc; backup: ${backup}`)
+        ops.note(`[desktop] configuration recovery disabled a removed workflow package; backup: ${backup}`)
         continue
       } catch (error) {
         ops.note(`[desktop] configuration recovery auto-migration failed: ${error instanceof Error ? error.message : String(error)}`)

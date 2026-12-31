@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { expect, it, vi } from 'vitest'
 import { DesktopQuitConfirmation } from '../../src/main/shell/quit-confirmation'
 import { runQuitSteps } from '../../src/main/shell/quit-steps'
+import { compareVersions } from '../../src/main/update/version-catalog'
 
 const source = readFileSync(new URL('../../src/main/shell/app.ts', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('app.ts', source, ts.ScriptTarget.Latest, true)
@@ -53,11 +54,12 @@ interface QuitControls {
 }
 
 /** Execute the production callbacks rather than a second implementation of their event sequencing. */
-function harness() {
+function harness(options: { availableVersion?: string } = {}) {
   const emitter = new EventEmitter()
   let allowedQuits = 0
   const app = {
     on: emitter.on.bind(emitter),
+    getVersion: () => '0.18.0',
     quit() {
       const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
       emitter.emit('before-quit', event)
@@ -72,6 +74,11 @@ function harness() {
   const stop = vi.fn(async () => {})
   const markCleanExit = vi.fn()
   const flush = vi.fn()
+  const prepareStorageDowngrade = vi.fn(async () => {})
+  const undoStorageDowngrade = vi.fn(async () => {})
+  const restartDesktop = vi.fn(async () => true)
+  const retryHost = vi.fn(async () => true)
+  const backend = { state: { phase: 'ready' }, close, stop }
   let update: UpdateCallbacks | undefined
   const selected = [
     ...['quitting', 'skipQuitConfirmation', 'sessionEnding', 'createQuitConfirmation', 'quitConfirmation', 'quitCleanupComplete', 'installingUpdate', 'finishQuit'].map(declaration),
@@ -83,7 +90,7 @@ function harness() {
   // The VM runs trusted repository code; its only native collaborators are these explicitly scoped test doubles.
   const controls = runInNewContext(javascript, {
     app, DesktopQuitConfirmation, runQuitSteps, console, setTimeout, clearTimeout,
-    menuLocale: 'en', desktopHost: { inspectQuit: inspect }, backend: { state: { phase: 'ready' }, close, stop },
+    menuLocale: 'en', desktopHost: { inspectQuit: inspect }, backend,
     window: { isDestroyed: () => false }, showMainWindow: vi.fn(),
     dialog: { showMessageBox: (...args: { type?: string }[]) => {
       if (args.some(arg => arg.type === 'error')) return Promise.resolve({ response: 0 })
@@ -98,10 +105,21 @@ function harness() {
     disposeDesktopProduct: vi.fn(async () => {}),
     startUpdateManager: (callbacks: UpdateCallbacks) => { update = callbacks },
     hostReady: true, safeMode: false, appBundlePathFromExecutable: () => undefined,
-    process: { execPath: '/fixture/electron' }, desktopDailyText: () => 'Installation failed', updateText: () => 'OK'
+    process: { execPath: '/fixture/electron' }, desktopDailyText: () => 'Installation failed', updateText: () => 'OK',
+    dshHome: '/fixture/harness', compareVersions,
+    getUpdateStatus: () => ({ availableVersion: options.availableVersion ?? '0.19.0' }),
+    inspectStorageDowngrade: async () => ({ compatible: true }),
+    prepareStorageDowngrade,
+    undoStorageDowngrade,
+    restartDesktop,
+    retryHost
   }) as QuitControls
   if (update === undefined) throw new Error('Production update callbacks were not installed')
-  return { app, controls, dialogs, inspect, close, stop, cleanup, update, markCleanExit, flush, allowedQuits: () => allowedQuits }
+  return {
+    app, controls, dialogs, inspect, close, stop, cleanup, update, markCleanExit, flush,
+    prepareStorageDowngrade, undoStorageDowngrade, restartDesktop, retryHost, backend,
+    allowedQuits: () => allowedQuits
+  }
 }
 
 it('cancels without cleanup, merges confirmation and blocks repeated quit until production cleanup finishes', async () => {
@@ -176,6 +194,7 @@ it('restores task confirmation after Host stop rejects during installation prepa
   expect(h.app.quit()).toBe(true)
   expect(h.allowedQuits()).toBe(0)
   await h.update.installFailed()
+  expect(h.restartDesktop).toHaveBeenCalledOnce()
   expect(h.controls.state()).toMatchObject({ quitting: false, installing: false })
   expect(h.app.quit()).toBe(true)
   await vi.waitFor(() => expect(h.dialogs).toHaveLength(1))
@@ -183,6 +202,25 @@ it('restores task confirmation after Host stop rejects during installation prepa
   await new Promise<void>(resolve => setImmediate(resolve))
   expect(h.close).not.toHaveBeenCalled()
   expect(h.allowedQuits()).toBe(0)
+})
+
+it('prepares legacy storage before a downgrade install and undoes it if installation fails', async () => {
+  const h = harness({ availableVersion: '0.17.0' })
+  await h.update.prepareToInstall()
+  expect(h.prepareStorageDowngrade).toHaveBeenCalledWith('/fixture/harness', '0.17.0')
+  await h.update.installFailed()
+  expect(h.undoStorageDowngrade).toHaveBeenCalledWith('/fixture/harness')
+  expect(h.restartDesktop).toHaveBeenCalledOnce()
+  expect(h.retryHost).not.toHaveBeenCalled()
+})
+
+it('retries the Host after a failed install if the desktop restart does not bring it back', async () => {
+  const h = harness({ availableVersion: '0.17.0' })
+  h.restartDesktop.mockResolvedValueOnce(false)
+  await h.update.prepareToInstall()
+  h.backend.state.phase = 'stopped'
+  await h.update.installFailed()
+  expect(h.retryHost).toHaveBeenCalledOnce()
 })
 
 it('update installation bypasses confirmation and failure restores a fresh decision without accepting old approval', async () => {

@@ -28,12 +28,21 @@ export function templateContext(template) {
   ].join('\n')
 }
 
+function chatAgent(ctx, agent) {
+  // Cordis throws on ctx.agentPresets unless this plugin injected the service.
+  const presets = typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined
+  if (!presets || !agent?.session) return false
+  const recorded = typeof presets.presetForSession === 'function' ? presets.presetForSession(agent.session) : null
+  const composed = typeof presets.composedPreset === 'function' ? presets.composedPreset(agent.ctx) : undefined
+  return (recorded ?? composed) === 'chat'
+}
+
 export function registerOfficeContext(ctx, library, modes) {
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
     const state = await modes.state(agent.id)
-    const mode = state.documentMode
+    const mode = chatAgent(ctx, agent) ? undefined : state.documentMode
     const template = selectedTemplate(library, state)
     if (state.selectedDocumentTemplate && !template && ['word', 'excel'].includes(mode)) throw new Error('Selected Office template revision requires a new selection')
     const names = ['word', 'excel'].includes(mode)

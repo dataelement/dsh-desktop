@@ -101,13 +101,18 @@ export function describePluginFailure(
   locale: PluginRecoveryLocale
 ): FailureDescription {
   const text = latestAttemptText(logs)
-  if (text.includes('@deepseek-ai/dsh-workflow-worker-thread')) {
+  if (
+    text.includes('@deepseek-ai/dsh-workflow-worker-thread') ||
+    text.includes('@deepseek-ai/dsh-workflow-ptc') ||
+    text.includes('@deepseek-ai/dsh-tool-workflow') ||
+    text.includes('@deepseek-ai/dsh-tool-ralph')
+  ) {
     return locale === 'zh' ? {
-      title: '插件引用了旧版工作流组件',
-      detail: '当前 Harness 已改用 workflow-ptc。请升级该插件以适配新版工作流引擎。'
+      title: '插件引用了已移除的工作流组件',
+      detail: '当前 Harness 已移除 workflow 和 Ralph。请升级该插件，改用 subagent 委派任务。'
     } : {
-      title: 'A plugin references the removed workflow implementation',
-      detail: 'Current Harness uses workflow-ptc. Update the owning plugin to support the new workflow engine.'
+      title: 'A plugin references a removed workflow package',
+      detail: 'Current Harness removed workflow and Ralph. Update the owning plugin to delegate with subagent.'
     }
   }
   const duplicateRoute = text.match(/duplicate prefix route ["']([^"']+)["']/i)?.[1]

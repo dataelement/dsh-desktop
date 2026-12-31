@@ -11,15 +11,19 @@ const Service = { tracker: Symbol('service-tracker') }
 const source = await readFile(new URL('../node_modules/@deepseek-ai/dsh-client-ui-workspace/lib/client.js', import.meta.url), 'utf8')
 const workbenchSource = await readFile(new URL('../packages/dsh-desktop-workbenches/client.js', import.meta.url), 'utf8')
 const syntax = ts.createSourceFile('workspace-client.js', source, ts.ScriptTarget.Latest, true)
-let serviceClass, recentFunction
+let serviceClass, recentFunction, sessionCreateErrorOf, creationFailureMessage
 function visit(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(syntax) === 'UiWorkspaceService' && node.initializer && ts.isClassExpression(node.initializer)) serviceClass = node.initializer
   if (ts.isFunctionDeclaration(node) && node.name?.text === 'recentWorkspace') recentFunction = node
+  if (ts.isFunctionDeclaration(node) && node.name?.text === 'sessionCreateErrorOf') sessionCreateErrorOf = node
+  if (ts.isFunctionDeclaration(node) && node.name?.text === 'creationFailureMessage') creationFailureMessage = node
   ts.forEachChild(node, visit)
 }
 visit(syntax)
-if (!serviceClass || !recentFunction) throw new Error('Workspace service extraction failed; check the installed Harness navigation module.')
+if (!serviceClass || !recentFunction || !sessionCreateErrorOf || !creationFailureMessage) throw new Error('Workspace service extraction failed; check the installed Harness navigation module.')
 const UiWorkspaceService = vm.runInNewContext(`(() => {
+  ${sessionCreateErrorOf.getText(syntax)}
+  ${creationFailureMessage.getText(syntax)}
   ${recentFunction.getText(syntax)}
   return (${serviceClass.getText(syntax)})
 })()`, { _deepseek_ai_cordis: { Service: class {} }, AbortController, AbortSignal, console, setTimeout, clearTimeout })
@@ -84,7 +88,11 @@ function fixture() {
     beginNavigation: vi.fn(() => { navigation.abort(); navigation = new AbortController(); return navigation.signal }),
     selectPanel: vi.fn(() => navigation.abort())
   } }
-  service.workspaces = { list: { getSnapshot: () => workspaceState, subscribe }, delete: vi.fn(async () => {}) }
+  service.workspaces = {
+    list: { getSnapshot: () => workspaceState, subscribe },
+    environments: { getSnapshot: () => [] },
+    delete: vi.fn(async () => {})
+  }
   service.sessions = {
     list: { getSnapshot: () => sessionState, subscribe },
     create: vi.fn(async ({ workspaceId, sessionId }) => {
@@ -118,6 +126,7 @@ function fixture() {
       return { sessionId: id, release: vi.fn(() => count(-1)) }
     }),
     refreshSubagents: vi.fn(),
+    refreshProjections: vi.fn(async () => {}),
     subagentAddress: vi.fn(() => undefined)
   }
   return { service, sessionState, workspaceState, listeners }

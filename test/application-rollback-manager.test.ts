@@ -77,6 +77,18 @@ it('keeps recovery downgrade closed without a verified data compatibility policy
   await expect(manager.rollbackApplication()).rejects.toThrow('data-compatibility-unverified')
   expect(mocks.updater.downloadUpdate).not.toHaveBeenCalled()
 })
+it('refuses recovery rollback and history install when current data cannot be prepared', async () => {
+  manager.startUpdateManager({
+    prepareToInstall: async () => {},
+    rollbackCompatibility: async () => ({ compatible: false, reason: 'storage-downgrade-unavailable' })
+  })
+  expect(await manager.getApplicationRollbackStatus()).toMatchObject({ available: false, reason: 'storage-downgrade-unavailable' })
+  await expect(manager.rollbackApplication()).rejects.toThrow('storage-downgrade-unavailable')
+  await manager.installSpecificVersion('0.11.2')
+  expect(manager.getUpdateStatus()).toMatchObject({ phase: 'error', message: 'storage-downgrade-unavailable' })
+  expect(mocks.updater.checkForUpdates).not.toHaveBeenCalled()
+  expect(mocks.updater.downloadUpdate).not.toHaveBeenCalled()
+})
 it.each(['darwin', 'win32'] as const)('downloads only the actual pre-upgrade version and invokes the existing verified installer on %s', async platform => {
   await usePlatform(platform)
   manager.startUpdateManager({ prepareToInstall: async () => {}, rollbackCompatibility: async () => ({ compatible: true }) })

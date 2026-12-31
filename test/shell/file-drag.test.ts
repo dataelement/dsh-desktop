@@ -33,4 +33,11 @@ describe('file drag', () => {
     await expect(localDragResource(ctx, 'dsh-resource://file/absolute/tmp/secret')).rejects.toThrow('Session')
     await expect(localDragResource(ctx, sessionFileAddress('session-1', 'notes/a.txt'))).rejects.toThrow('File access unavailable')
   })
+
+  it('refuses a session file that lives on another execution host', async () => {
+    const ctx = new Context()
+    // The local filesystem cannot stage a remote file, so the address is rejected
+    // before any Host service is consulted.
+    await expect(localDragResource(ctx, sessionFileAddress('session-1', '/srv/notes/a.txt', 'exec-host-1'))).rejects.toThrow('Session')
+  })
 })

@@ -66,7 +66,7 @@ describe('Plugin Manager switch preflight', () => {
     try {
       const layers = () => readProfilePatches('dsh', profile)
       ctx = await boot('dsh', config, layers())
-      const active = () => [...ctx.loader.entries()].filter(row => row.fiber?.state === 2 && row.options.id !== 'include').map(row => row.options.id).sort()
+      const active = () => [...ctx.loader.entries()].filter(row => row.fiber?.isReady === true && row.options.id !== 'include').map(row => row.options.id).sort()
       expect(active()).toEqual(expected)
       // Recompose real Profile layers and Loader rows; the fixture has no module files to replace.
       const hmr = {

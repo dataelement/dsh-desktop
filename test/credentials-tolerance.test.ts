@@ -44,7 +44,7 @@ describe('Credentials Local strict document boundary', () => {
     await writeFile(filename, text, { mode: 0o600 })
     const fiber = ctx.plugin(CredentialsLocal, { path: filename, watch: false })
     try {
-      await expect(fiber).rejects.toThrow('credential key')
+      await expect(fiber).rejects.toThrow('"<scope>/<id>"')
       expect(await readFile(filename, 'utf8')).toBe(text)
     } finally {
       await fiber.dispose()
@@ -76,9 +76,9 @@ describe('Credentials Local strict document boundary', () => {
       await expect.poll(() => warnings.some(line => line.includes('keeping the last good document'))).toBe(true)
       expect(await credentials.resolve(ref)).toEqual({ value: 'watched-ref', source: 'file' })
       expect(await credentials.readRecord(key)).toEqual({ kind: 'api-key', key: 'original-record' })
-      await expect(credentials.set(ref, 'replacement-ref')).rejects.toThrow('credential key')
+      await expect(credentials.set(ref, 'replacement-ref')).rejects.toThrow('"<scope>/<id>"')
       const mutate = vi.fn(async () => ({ kind: 'api-key' as const, key: 'replacement-record' }))
-      await expect(credentials.modifyRecord(key, mutate)).rejects.toThrow('credential key')
+      await expect(credentials.modifyRecord(key, mutate)).rejects.toThrow('"<scope>/<id>"')
       expect(mutate).not.toHaveBeenCalled()
       expect(await readFile(filename, 'utf8')).toBe(invalid)
       await writeFile(filename, validDocument.replace('original-ref', 'repaired-ref'), { mode: 0o600 })

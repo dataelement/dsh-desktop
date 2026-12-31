@@ -18,7 +18,14 @@ export interface StartupConfigProblem {
   blocking?: boolean
 }
 
-const LEGACY_WORKER = '@deepseek-ai/dsh-workflow-worker-thread'
+const REMOVED_WORKFLOW_PACKAGES = new Set([
+  '@deepseek-ai/dsh-workflow-worker-thread',
+  '@deepseek-ai/dsh-workflow-ptc',
+  '@deepseek-ai/dsh-workflow',
+  '@deepseek-ai/dsh-tool-workflow',
+  '@deepseek-ai/dsh-tool-ralph',
+  '@deepseek-ai/dsh-client-ui-workflow-run'
+])
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -114,23 +121,12 @@ function analyzeYaml(path: string, text: string, action?: StartupConfigProblem['
       const name = node.get('name')
       const owner = name === '@deepseek-ai/dsh-agent-preset' ||
         (typeof id === 'string' && id.startsWith('preset-')) ? node : preset
-      if (name === LEGACY_WORKER) {
+      if (typeof name === 'string' && REMOVED_WORKFLOW_PACKAGES.has(name)) {
         const ownerId = isMap(owner) ? owner.get('id') : id
         problem('legacy-workflow', typeof ownerId === 'string' ? `${source}; owner=${ownerId}` : source,
-          'Removed workflow-worker-thread reference; replace with workflow-ptc', 'replace-legacy')
+          'Removed workflow package; disable the row because Harness 0.4 no longer ships it', 'disable-legacy')
         if (action === 'replace-legacy' || action === 'disable-legacy') {
-          node.set('name', '@deepseek-ai/dsh-workflow-ptc')
-          if (node.get('id') === 'workflow-worker-thread') {
-            node.set('id', 'workflow-ptc')
-          }
-          const config = node.get('config', true)
-          if (isMap(config)) {
-            if (!config.has('provider')) config.set('provider', 'spawn')
-          } else {
-            node.set('config', { provider: 'spawn' })
-          }
-          if (isMap(owner) && owner.get('disabled') === true) owner.delete('disabled')
-          if (node.get('disabled') === true) node.delete('disabled')
+          node.set('disabled', true)
           changed = true
         }
         return
@@ -210,6 +206,7 @@ async function assertRecoveryPath(dshHome: string, path: string): Promise<void> 
     throw new Error('Configuration recovery path is not an owned regular file')
   }
   if (!(await startupConfigPaths(dshHome)).includes(path) &&
+    !(await startupConfigPaths(dshHome, 'desktop')).includes(path) &&
     !(await startupConfigPaths(dshHome, 'desktop-safe-mode')).includes(path)) {
     throw new Error('Configuration recovery target is not a known startup file')
   }

@@ -111,7 +111,7 @@ it.each(['DeepSeekModelsEditor', 'ModelListEditor'])('%s expands options and edi
   const buttons = flatten(render()).filter(node => node.type === 'button' && flatten(node).some(child => Array.isArray(child.props?.children) && child.props.children.includes('addModel')))
   expect(buttons).toHaveLength(1)
   buttons[0].props.onClick()
-  expect(models.at(-1)).toEqual({ id: '' })
+  expect(models.at(-1)).toEqual(editorName === 'DeepSeekModelsEditor' ? { id: '', inputModalities: ['text', 'image'] } : { id: '' })
 })
 
 it.each(['loading', 'missing-key', 'ready', 'error'])('onboarding handles %s without an undefined readiness state', async status => {

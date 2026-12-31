@@ -90,12 +90,13 @@ describe('0.2.3 workbench patch slots', () => {
       usePanels: () => panels, useEntryPins: () => unpinned, useEntryActions: () => hasActions,
       useRemoteAccess: () => true,
       useShortcuts: () => [], usePanelInfo: selector => selector({ activePanelId: 'schedules' }), t: key => key,
+      renderFactorySlot: () => null,
       renderSlot: (name, owner, options) => {
         rendered.push({ name, owner })
         if (name === 'sidebar.quickSwitcher') return React.createElement('span', null, 'Workbench switcher')
         if (name === 'sidebar.settings') return React.createElement('button', null, 'Settings contribution')
         if (name === 'sidebar.footer.action') return React.createElement('button', null, 'Recovery contribution')
-        return options?.fallback ?? null
+        return options?.children ?? options?.fallback ?? null
       }
     }))
     expect(markup.match(/data-dsh-sidebar-new-session=""/g)).toHaveLength(1)

@@ -70,6 +70,7 @@ function loadModelSelect() {
       }]
     },
     useMemo: fn => fn(),
+    useCallback: fn => fn,
     useEffect() {},
     useLayoutEffect() {},
     useId: () => 'model-select',
@@ -152,6 +153,9 @@ function createView(current) {
   }
   const props = {
     available: true,
+    useProjection(_name, select) {
+      return select(undefined)
+    },
     useMobile: () => false,
     useDocumentPortal: () => ({ children }) => children,
     directory: {
@@ -249,4 +253,13 @@ it('keeps the installed bundle from treating the first model as active', () => {
   expect(client).toContain('const index=highlightedIndex??currentVisibleIndex;return index<0||visibleModels.length===0?-1')
   expect(client).toContain('activeModelIndex<0?event.key===`ArrowDown`?0:visibleModels.length-1:')
   expect(client).toContain('onMouseMove:busy||index===activeModelIndex?void 0:()=>{if(showSearch)setHighlightedIndex(index)')
+})
+
+it('keeps the 0.4.1 model catalog methods on the patched client', () => {
+  const client = readFileSync(clientPath, 'utf8')
+  // Settings Models calls modelDirectories.readCatalog(). Replaying an older
+  // bundle drops that method and leaves the Models page on its loading copy.
+  expect(client).toContain('readCatalog(){return this.catalog.read()}')
+  expect(client).toContain('refreshCatalog(){return this.catalog.refresh()}')
+  expect(client).toContain('get catalogState(){return this.catalog.store}')
 })

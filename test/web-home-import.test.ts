@@ -363,6 +363,28 @@ describe('web home import', () => {
     expect(await readFile(join(webHome, 'settings.yaml'), 'utf8')).toBe('locale:\n  preference: zh\n')
   })
 
+  it.each([
+    ['version 2', {
+      unit: { name: 'workspace', version: 2 },
+      global: { initialized: true, workspaceIds: ['w1', 'w2'] },
+      tables: { workspaces: { w1: { path: '/tmp/a' }, w2: { path: '/tmp/b' } } }
+    }],
+    ['version 3', {
+      unit: { name: 'workspace', version: 3 },
+      global: { initialized: true, workspaceIds: ['w1', 'w2'] },
+      tables: { workspaces: { w1: { title: 'A' }, w2: { title: 'B' } }, environments: {} }
+    }]
+  ] as const)('counts and copies a %s workspace registry', async (_label, registry) => {
+    const webHome = await createWebHome()
+    await writeFile(join(webHome, 'storages', 'workspace.json'), JSON.stringify(registry))
+    const dest = join(await createRoot('dsh-desktop-import-'), 'harness')
+    const preview = await previewWebHome(webHome)
+    expect(preview.workspaceCount).toBe(2)
+    await importWebHome({ source: webHome, dest })
+    expect(JSON.parse(await readFile(join(dest, 'storages', 'workspace.json'), 'utf8'))).toEqual(registry)
+    expect((await workspaceRegistryDigest(dest)).count).toBe(2)
+  })
+
   it('builds bilingual preview copy for the import page', () => {
     const model = buildWebImportViewModel({
       locale: 'zh',

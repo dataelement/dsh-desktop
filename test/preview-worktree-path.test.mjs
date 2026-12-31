@@ -39,10 +39,10 @@ function bundledFunction(source, name) {
 async function helpers() {
   const chat = await readFile(new URL('../node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js', import.meta.url), 'utf8')
   const preview = await readFile(new URL('../node_modules/@deepseek-ai/dsh-client-ui-sidebar-documentpreview/lib/client.js', import.meta.url), 'utf8')
-  const functions = ['encodeSegment', 'encodePath', 'sessionFileAddress', 'isWindowsStylePath', 'isAbsoluteWorkspacePath', 'fileAddressFor']
+  const functions = ['encodeSegment', 'encodePath', 'sessionFileAddress', 'isWindowsStylePath', 'isAbsoluteWorkspacePath', 'resolveWorkspacePath', 'fileAddressFor']
     .map(name => bundledFunction(chat, name)).join('\n')
   return new Function('const FILE_ADDRESS_PREFIX = "dsh-resource://file/";\n' + functions + '\n'
-    + bundledFunction(preview, 'isDriveSegment') + '\n' + bundledFunction(preview, 'parseFileAddress')
+    + bundledFunction(preview, 'isDriveSegment') + '\n' + bundledFunction(preview, 'parseHostQuery') + '\n' + bundledFunction(preview, 'parseFileAddress')
     + '\nreturn { fileAddressFor, parseFileAddress };')()
 }
 
@@ -65,12 +65,12 @@ describe('file preview after changing Agent working directory', () => {
     } finally { await rm(root, { recursive: true, force: true }) }
   })
 
-  it('keeps genuinely relative links relative and still binds them to the owning session', async () => {
+  it('resolves relative links against the live working directory and still binds them to the owning session', async () => {
     const { fileAddressFor, parseFileAddress } = await helpers()
     expect(parseFileAddress(fileAddressFor('a/session', '/repo', './artifacts/models.json')))
-      .toEqual({ scope: 'session', sessionId: 'a/session', path: 'artifacts/models.json' })
+      .toEqual({ scope: 'session', sessionId: 'a/session', path: '/repo/artifacts/models.json' })
     expect(parseFileAddress(fileAddressFor('session', '/repo', '../sibling/file.json')).path)
-      .toBe('../sibling/file.json')
+      .toBe('/repo/../sibling/file.json')
   })
 
   it.each([

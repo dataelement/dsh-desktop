@@ -1,10 +1,10 @@
-import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { launchDetached } from '@deepseek-ai/dsh-native-command'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectRoot } from './patch-path'
@@ -36,14 +36,14 @@ async function installedLauncher(artifact: 'bundle' | 'module'): Promise<Launche
     return resolver.launchDetachedApp as Launcher
   }
   // The production bundle keeps this helper private. Execute its installed
-  // implementation with the real spawn and shared scrub, rather than a copy.
+  // implementation with the real detached launcher and shared scrub, rather than a copy.
   const source = await readFile(join(packageRoot, 'lib/index.js'), 'utf8')
   const start = source.indexOf('const launchDetachedApp = ')
   const end = source.indexOf('function resolveInternals(', start)
   expect(start).toBeGreaterThan(-1)
   expect(end).toBeGreaterThan(start)
-  return new Function('spawn', 'scrubbedParentEnv', `${source.slice(start, end)}\nreturn launchDetachedApp;`)(
-    spawn, scrubbedParentEnv
+  return new Function('launchDetached', 'scrubbedParentEnv', `${source.slice(start, end)}\nreturn launchDetachedApp;`)(
+    launchDetached, scrubbedParentEnv
   ) as Launcher
 }
 

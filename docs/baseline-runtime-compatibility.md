@@ -49,7 +49,7 @@ collapsed sidebar, caption buttons) are still required.
 
 ## 桌面普通 Profile 的插件兼容策略
 
-目标：`dsh-app-boot` 和 `dsh-plugin-manager` 的 `0.3.0-rc.4` 补丁。
+目标：`dsh-app-boot` 和 `dsh-plugin-manager` 的 `0.4.1-alpha.1` 补丁。
 桌面普通 Host 为自己的 Profile 选择试运行策略，独立 CLI、配置编辑器和安全模式不继承该策略。已装插件版本声明不匹配时允许尝试加载和重新启用，列表保留真实行及运行状态，不以声明告警替代实际运行错误。
 本次不改桌面新装时的告警策略，也不引入自动豁免；更新仍要求兼容版本。提示中的更新、停用和详情由桌面自有插件调用官方管理接口，重试仅清除跳过状态。
 告警表示兼容性未经确认，不能当作实际加载成功；不修改第三方 manifest 或自动写入版本豁免。

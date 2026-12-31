@@ -6,7 +6,7 @@ const flatten = node => !node || typeof node !== 'object' ? [] : Array.isArray(n
   ? node.flatMap(flatten) : [node, ...flatten(node.props?.children)]
 const evaluate = node => typeof node.type === 'function' ? node.type(node.props) : node
 
-async function sidebar({ collapsed = false, panels = [], unpinned = [], contribution } = {}) {
+async function sidebar({ collapsed = false, panels = [], unpinned = [], contribution, darwinDesktop = false, windowsTitlebar = false } = {}) {
   let plugin
   let registration
   let Root
@@ -16,7 +16,7 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
     let current = initial
     return { getSnapshot: () => current, set: value => { current = value }, subscribe: () => () => {} }
   }
-  const primitives = { Tooltip: 'Tooltip', Menu: 'Menu', useModalLayer() {}, isDarwinDesktop: () => false }
+  const primitives = { Tooltip: 'Tooltip', Menu: 'Menu', useModalLayer() {}, isDarwinDesktop: () => darwinDesktop }
   const dependencies = {
     react: { useState: value => [value, () => {}], useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {}, useMemo: value => value(), useCallback: fn => fn, useId: () => 'sidebar-test' },
     'react/jsx-runtime': { jsx, jsxs: jsx },
@@ -27,7 +27,7 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
   const sandbox = { window: { __ModuleLoader__: { load({ factory }) { plugin = factory(id => dependencies[id]) } } } }
   // Capture the public slot registration from the actual unchanged factory.
   vm.runInNewContext(await readFile(new URL('../node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js', import.meta.url), 'utf8'), sandbox)
-  sandbox.document = { documentElement: { hasAttribute: () => false } }
+  sandbox.document = { documentElement: { hasAttribute: name => windowsTitlebar && name === 'data-windows-titlebar' } }
   const startSession = vi.fn()
   const selectPanel = vi.fn()
   const toggleSidebar = vi.fn()
@@ -49,6 +49,10 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
     useEntryActions: select => select(true), useShortcuts: select => select([]),
     usePanelInfo: select => select({ activePanelId: 'plugins' }), useRemoteAccess: () => true,
     t: key => key,
+    renderFactorySlot(name, owner, options) {
+      calls.push({ name, owner, options })
+      return { type: 'factory-slot', props: { name, owner, options } }
+    },
     renderSlot(name, owner, options) {
       calls.push({ name, owner, options })
       if (name === 'sidebar.primaryNavigation') return contribution ? contribution(owner) : options.fallback
@@ -118,5 +122,24 @@ describe('sidebar primary navigation public slot', () => {
     expect(flatten(empty.render()).filter(node => node.type === 'nav')).toHaveLength(0)
     const custom = await sidebar({ contribution: () => ({ type: 'custom-navigation', props: {} }) })
     expect(flatten(custom.render()).filter(node => node.type === 'custom-navigation')).toHaveLength(1)
+  })
+
+  it('omits the macOS logo row so 新会话 stays under the traffic-light strip', async () => {
+    const web = await sidebar()
+    const mac = await sidebar({ darwinDesktop: true })
+    const classNames = tree => flatten(tree).map(node => node.props?.className).filter(Boolean)
+    expect(classNames(web.render()).some(name => String(name).includes('logoRow'))).toBe(true)
+    expect(classNames(mac.render()).some(name => String(name).includes('logoRow'))).toBe(false)
+    expect(classNames(mac.render()).some(name => String(name).includes('topStrip'))).toBe(true)
+    expect(flatten(mac.render()).some(node => node.props?.['data-dsh-sidebar-new-session'] !== undefined || node.props?.className?.includes?.('newSession'))).toBe(true)
+  })
+
+  it('keeps the Windows titlebar toggle and skips the logo row', async () => {
+    const windows = await sidebar({ windowsTitlebar: true })
+    const tree = windows.render()
+    const classNames = flatten(tree).map(node => node.props?.className).filter(Boolean)
+    expect(classNames.some(name => String(name).includes('logoRow'))).toBe(false)
+    expect(flatten(tree).some(node => node.props?.['data-sidebar-toggle'] !== undefined)).toBe(true)
+    expect(flatten(tree).some(node => node.props?.['data-dsh-sidebar-new-session'] !== undefined || node.props?.className?.includes?.('newSession'))).toBe(true)
   })
 })

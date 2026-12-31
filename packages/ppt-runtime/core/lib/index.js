@@ -2736,9 +2736,17 @@ function registerPptTools(ctx, service) {
 		text: DSH_PPT_PROMPT
 	});
 	// Resolve the persisted composer state for this assembly, never a process-wide toggle.
+	const chatAgent = (agent) => {
+		// Cordis throws on ctx.agentPresets unless this plugin injected the service.
+		const presets = typeof ctx.get === "function" ? ctx.get("agentPresets") : undefined;
+		if (!presets || agent === void 0) return false;
+		const recorded = typeof presets.presetForSession === "function" ? presets.presetForSession(agent.session) : null;
+		const composed = typeof presets.composedPreset === "function" ? presets.composedPreset(agent.ctx) : undefined;
+		return (recorded ?? composed) === "chat";
+	};
 	ctx.on("system-prompt/assemble", async (_assembly, { agent }, next) => {
 		const state = agent !== void 0 ? await service.state(agent.id) : undefined;
-		const active = state?.presentationMode === "ppt";
+		const active = !chatAgent(agent) && state?.presentationMode === "ppt";
 		const assembly = await next();
 		const selection = state?.templates.find(template => template.id === state.selectedTemplateId);
 		if (active && isPptMasterTemplate(selection)) return {
@@ -2758,7 +2766,7 @@ function registerPptTools(ctx, service) {
 		const decision = await next();
 		if (decision.kind === "reject" || signal.aborted) return decision;
 		const currentState = await service.state(agent.id);
-		const context = pptComposerContext(currentState);
+		const context = chatAgent(agent) ? void 0 : pptComposerContext(currentState);
 		const masterMode = isPptMasterTemplate(currentState.templates.find(template => template.id === currentState.selectedTemplateId));
 		if (signal.aborted) return decision;
 		if (context === void 0) {
