@@ -29,7 +29,8 @@ export function templateContext(template) {
 }
 
 function chatAgent(ctx, agent) {
-  const presets = ctx.agentPresets ?? ctx.get?.('agentPresets')
+  // Cordis throws on ctx.agentPresets unless this plugin injected the service.
+  const presets = typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined
   if (!presets || !agent?.session) return false
   const recorded = typeof presets.presetForSession === 'function' ? presets.presetForSession(agent.session) : null
   const composed = typeof presets.composedPreset === 'function' ? presets.composedPreset(agent.ctx) : undefined

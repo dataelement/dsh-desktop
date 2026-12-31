@@ -8,6 +8,7 @@ const definitions = [
   { name: 'gov-doc-writing', description: '公文写作：按单位、文种、角色和当前材料生成通知、报告、请示等文稿，配合 office 制作可编辑 Word。' },
   { name: 'data-viz-gen', description: '数据图表：按数据类型和业务问题选择图表与标注，配合 office 保留原生公式和图表。' }
 ]
+export const BUSINESS_SKILL_NAMES = definitions.map(item => item.name)
 
 /** Business methods share the official file-authoring skills and runtime. */
 export function registerBusinessSkills(ctx, root = fileURLToPath(new URL('../business-skills/', import.meta.url))) {

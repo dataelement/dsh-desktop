@@ -46,6 +46,7 @@ async function fixture(existingRoot) {
     async apply(pluginCtx) {
       const host = {
     provide() {},
+        get agentPresets() { throw new Error('cannot get property "agentPresets" without inject') },
         workingDirectory: { ensure: async () => currentDirectory, host: () => undefined },
         sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: root }) },
         // The plugin scopes its webServer work under ctx.inject(['webServer'])
@@ -152,6 +153,26 @@ describe('PPT instructions follow the session composer button', () => {
     await f.toggle(template, false)
     expect(renderPrompt(await f.assemble(template))).not.toContain('create and edit presentations with this PPTD')
     expect(isModelInvocable(await f.ctx.skills.get('office', { scope: template }))).toBe(true)
+  })
+
+  it('does not inject PPT instructions for a chat preset session', async () => {
+    const f = await fixture()
+    let preset = 'chat'
+    await f.ctx.plugin({
+      name: 'fixture-agent-presets',
+      apply(ctx) {
+        ctx.provide('agentPresets', { presetForSession: () => preset, composedPreset: () => preset })
+      }
+    })
+    const agent = await f.agent()
+    await f.toggle(agent, true)
+    expect(renderPrompt(await f.assemble(agent))).not.toContain('create and edit presentations with this PPTD')
+    await f.preStep(agent)
+    expect(automaticMessages(agent)).toEqual([])
+    preset = 'ptc'
+    expect(renderPrompt(await f.assemble(agent))).toContain('create and edit presentations with this PPTD')
+    await f.preStep(agent)
+    expect(automaticMessages(agent).length).toBeGreaterThan(0)
   })
 
   it('keeps the plugin/tools installed without changing an inactive custom preset or global assembly', async () => {

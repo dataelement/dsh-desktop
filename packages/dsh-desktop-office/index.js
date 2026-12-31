@@ -3,6 +3,7 @@ import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependenc
 import { createTemplateLibrary } from './lib/templates.js'
 import { registerBusinessSkills } from './lib/business-skills.js'
 import { registerOfficeContext, registerOfficeRoutes } from './lib/modes.js'
+import { registerChatOfficeSkillPolicy } from './lib/chat-skill-policy.js'
 import { templateTool } from './lib/template-tool.js'
 import { createDocxWorkflow, docxWriteTool, registerDocxDelivery } from './lib/docx-workflow.js'
 
@@ -10,6 +11,7 @@ export const name = 'desktop-office'
 export const inject = ['skills']
 
 async function registerOfficeWorkflows(ctx, config, { modes, runtimeReady }) {
+  registerChatOfficeSkillPolicy(ctx)
   registerBusinessSkills(ctx, join(config.resources, 'business-skills'))
   const builtins = await createTemplateLibrary(join(config.resources, 'templates'))
   const home = process.env.DSH_HOME

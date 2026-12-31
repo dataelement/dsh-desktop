@@ -2737,7 +2737,8 @@ function registerPptTools(ctx, service) {
 	});
 	// Resolve the persisted composer state for this assembly, never a process-wide toggle.
 	const chatAgent = (agent) => {
-		const presets = ctx.get?.("agentPresets") ?? ctx.agentPresets;
+		// Cordis throws on ctx.agentPresets unless this plugin injected the service.
+		const presets = typeof ctx.get === "function" ? ctx.get("agentPresets") : undefined;
 		if (!presets || agent === void 0) return false;
 		const recorded = typeof presets.presetForSession === "function" ? presets.presetForSession(agent.session) : null;
 		const composed = typeof presets.composedPreset === "function" ? presets.composedPreset(agent.ctx) : undefined;

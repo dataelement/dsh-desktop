@@ -310,17 +310,53 @@ it('restores selected Office context after compaction and retires it when switch
   expect(changed.messages[0].source.cwd).toBe(current)
   session.append('user/message', changed.messages[0])
   expect((await run()).messages).toHaveLength(0)
-  ctx.agentPresets = { presetForSession: () => 'chat', composedPreset: () => 'chat' }
+  ctx.get = name => name === 'agentPresets' ? { presetForSession: () => 'chat', composedPreset: () => 'chat' } : undefined
   const chat = await run()
   expect(chat.messages).toHaveLength(0)
   expect([...surface.nodes].some(seq => events.get(seq)?.data?.source?.plugin === 'dsh-desktop-office-composer')).toBe(false)
-  ctx.agentPresets = { presetForSession: () => 'ptc', composedPreset: () => 'ptc' }
+  ctx.get = name => name === 'agentPresets' ? { presetForSession: () => 'ptc', composedPreset: () => 'ptc' } : undefined
   expect((await run()).messages[0].content[0].text).toContain('office_template')
   surface.nodes.clear(); expect((await run()).messages).toHaveLength(1)
   surface.nodes.add(1); await f.modes.select(id, 'excel')
   const switched = await run(); expect(switched.messages[0].content[0].text).toContain('Excel XLSX')
   expect(switched.messages[0].content[0].text).toContain('Official or business content: office')
   expect(surface.nodes.has(1)).toBe(false)
+})
+
+it('reads chat presets through ctx.get on the injected Office scope', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const f = await modesFixture(), id = 'session-cordis-chat'
+  await f.modes.select(id, 'word')
+  const root = new Context()
+  try {
+    root.provide('skills', { get: async name => ({ name, provider: 'test', content: `Official or business content: ${name}` }) })
+    root.provide('tools', {})
+    root.provide('workingDirectory', { ensure: async () => f.root, host: () => undefined })
+    let preset = 'ptc'
+    await root.plugin({
+      name: 'fixture-agent-presets',
+      apply(ctx) {
+        ctx.provide('agentPresets', { presetForSession: () => preset, composedPreset: () => preset })
+      }
+    })
+    await root.plugin({
+      name: 'fixture-office-scope',
+      inject: ['skills'],
+      apply(ctx) {
+        ctx.inject(['tools', 'skills', 'workingDirectory'], scoped => {
+          registerOfficeContext(scoped, library, f.modes)
+        })
+      }
+    })
+    const session = { header: { cwd: f.root }, surface: { nodes: new Set() }, eventAt: () => undefined, append() {} }
+    const agent = { id, session, ctx: root }
+    const run = () => root.waterfall('agent/pre-step', { agent, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+    expect((await run()).messages[0].content[0].text).toContain('当前输出格式：Word DOCX')
+    preset = 'chat'
+    expect((await run()).messages).toHaveLength(0)
+    preset = 'ptc'
+    expect((await run()).messages[0].content[0].text).toContain('当前输出格式：Word DOCX')
+  } finally { await root.fiber.dispose() }
 })
 
 
