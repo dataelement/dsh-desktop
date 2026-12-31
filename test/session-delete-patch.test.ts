@@ -6,6 +6,7 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionSeq } from '@deepseek-ai/dsh-
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import '@deepseek-ai/dsh-session-persistence'
+import { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { describe, expect, it } from 'vitest'
 import { patchPath } from './patch-path'
 
@@ -20,7 +21,7 @@ const patchedPackages = [
   {
     name: 'dsh-workspace',
     file: 'lib/index.js',
-    markers: ['forgetSession(sessionId)', 'archivedSessionIds: state.archivedSessionIds.filter']
+    markers: ['forgetSession(sessionId)', 'archivedSessionIds: state.archivedSessionIds.filter', 'this.headers.delete(sessionId)']
   },
   {
     name: 'dsh-api-session-controller',
@@ -55,6 +56,34 @@ describe('permanent session deletion dependency patches', () => {
       expect(patch).toContain(marker)
       expect(installed).toContain(marker)
     }
+  })
+
+  it('forgets a deleted session against the 0.4.1 header index', async () => {
+    const sessionId = SessionId('session-forget-041')
+    const registry = Object.create(WorkspaceRegistry.prototype) as {
+      headers: Map<string, { id: string }>
+      entities: Map<string, unknown>
+      enqueueOperation: (operation: () => Promise<void>) => Promise<void>
+      requireTable: () => Map<string, unknown>
+      requireState: () => { archivedSessionIds: Array<typeof sessionId>; pinnedSessionIds: Array<typeof sessionId> }
+      setState: (state: { archivedSessionIds: Array<typeof sessionId>; pinnedSessionIds: Array<typeof sessionId> }) => Promise<void>
+      forgetSession: (id: string) => Promise<void>
+    }
+    registry.headers = new Map([[sessionId, { id: sessionId }]])
+    registry.entities = new Map()
+    registry.enqueueOperation = (operation) => operation()
+    registry.requireTable = () => new Map()
+    let state = { archivedSessionIds: [sessionId], pinnedSessionIds: [sessionId] }
+    registry.requireState = () => state
+    registry.setState = async (next) => {
+      state = next
+    }
+
+    // 0.4.1 keeps only the header index. The old forgetSession still deleted
+    // sessionPaths/invalidSessionPaths and threw before persistence removal.
+    await expect(registry.forgetSession(sessionId)).resolves.toBeUndefined()
+    expect(registry.headers.has(sessionId)).toBe(false)
+    expect(state).toEqual({ archivedSessionIds: [], pinnedSessionIds: [] })
   })
 
   it('keeps the 0.4.1 session inbox snapshot on the patched client', async () => {

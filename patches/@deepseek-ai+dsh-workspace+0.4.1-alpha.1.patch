@@ -1,8 +1,8 @@
 diff --git a/node_modules/@deepseek-ai/dsh-workspace/lib/index.js b/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
-index 9fef23b..14d5b78 100644
+index 9fef23b..7ea2493 100644
 --- a/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
-@@ -1041,6 +1041,26 @@ var WorkspaceRegistry = class WorkspaceRegistry extends Service {
+@@ -1041,6 +1041,25 @@ var WorkspaceRegistry = class WorkspaceRegistry extends Service {
  			return candidates;
  		});
  	}
@@ -17,13 +17,12 @@ index 9fef23b..14d5b78 100644
 +				break;
 +			}
 +			const state = this.requireState();
-+			if (state.archivedSessionIds.includes(sessionId)) await this.setState({
++			if (state.archivedSessionIds.includes(sessionId) || state.pinnedSessionIds.includes(sessionId)) await this.setState({
 +				...state,
-+				archivedSessionIds: state.archivedSessionIds.filter((id) => id !== sessionId)
++				archivedSessionIds: state.archivedSessionIds.filter((id) => id !== sessionId),
++				pinnedSessionIds: state.pinnedSessionIds.filter((id) => id !== sessionId)
 +			});
 +			this.headers.delete(sessionId);
-+			this.sessionPaths.delete(sessionId);
-+			this.invalidSessionPaths.delete(sessionId);
 +		});
 +	}
  	/**
@@ -43,10 +42,10 @@ index 3b3615d..f374bfe 100644
       * Archive every unarchived Session the Workspace accounts, in one durable
       * write that also drops those Sessions' pins. Archived members, the Workspace
 diff --git a/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js b/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js
-index 080472f..cd415ac 100644
+index 080472f..d11cde4 100644
 --- a/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js
 +++ b/node_modules/@deepseek-ai/dsh-workspace/lib/types/index.js
-@@ -512,6 +512,31 @@ export class WorkspaceRegistry extends Service {
+@@ -512,6 +512,30 @@ export class WorkspaceRegistry extends Service {
              return candidates;
          });
      }
@@ -64,15 +63,14 @@ index 080472f..cd415ac 100644
 +                break;
 +            }
 +            const state = this.requireState();
-+            if (state.archivedSessionIds.includes(sessionId)) {
++            if (state.archivedSessionIds.includes(sessionId) || state.pinnedSessionIds.includes(sessionId)) {
 +                await this.setState({
 +                    ...state,
 +                    archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
++                    pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
 +                });
 +            }
 +            this.headers.delete(sessionId);
-+            this.sessionPaths.delete(sessionId);
-+            this.invalidSessionPaths.delete(sessionId);
 +        });
 +    }
      /**
