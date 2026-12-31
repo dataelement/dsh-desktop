@@ -310,6 +310,12 @@ it('restores selected Office context after compaction and retires it when switch
   expect(changed.messages[0].source.cwd).toBe(current)
   session.append('user/message', changed.messages[0])
   expect((await run()).messages).toHaveLength(0)
+  ctx.agentPresets = { presetForSession: () => 'chat', composedPreset: () => 'chat' }
+  const chat = await run()
+  expect(chat.messages).toHaveLength(0)
+  expect([...surface.nodes].some(seq => events.get(seq)?.data?.source?.plugin === 'dsh-desktop-office-composer')).toBe(false)
+  ctx.agentPresets = { presetForSession: () => 'ptc', composedPreset: () => 'ptc' }
+  expect((await run()).messages[0].content[0].text).toContain('office_template')
   surface.nodes.clear(); expect((await run()).messages).toHaveLength(1)
   surface.nodes.add(1); await f.modes.select(id, 'excel')
   const switched = await run(); expect(switched.messages[0].content[0].text).toContain('Excel XLSX')

@@ -99,6 +99,11 @@ window.__ModuleLoader__.load({ id: 'dsh-desktop-office', factory: require => {
     React.useEffect(() => { void store.load(sessionId) }, [store, sessionId])
     return state
   }
+  // Chat mode has no file tools; keep Word/Excel off the composer until the session leaves chat.
+  function useChatMode(props) {
+    const preset = typeof props.useProjection === 'function' ? props.useProjection('agentPreset') : undefined
+    return preset === 'chat'
+  }
   const titleOf = (item, t) => t('preview') === en.preview ? item.titleEn ?? item.title : item.title
 
   function Thumbnail({ item }) {
@@ -208,16 +213,20 @@ window.__ModuleLoader__.load({ id: 'dsh-desktop-office', factory: require => {
         choose ? h('button', { type: 'button', className: 'dso-use', disabled: busy || !!error || !preview, onClick: async () => { if (await choose(item) && active.current) close() } }, busy ? t('loading') : t('use')) : null))
   }
 
-  function ModeActions({ store, sessionId, t }) {
+  function ModeActions(props) {
+    const { store, sessionId, t } = props
     const state = useOffice(store, sessionId)
+    if (useChatMode(props)) return null
     return h(React.Fragment, null, ['word', 'excel'].map(mode => h('button', { key: mode, type: 'button', className: 'dso-mode-action', 'data-office-mode': mode,
       'aria-pressed': state.mode === mode, 'aria-expanded': state.mode === mode, disabled: state.loading || state.busy, onClick: () => store.mutate(sessionId, 'mode', { mode: state.mode === mode ? null : mode }) }, h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: mode === 'word' ? 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h6' : 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 9h18M3 15h18M9 3v18M15 3v18' })), mode === 'word' ? 'Word' : 'Excel')),
       state.error && !state.mode ? h('span', { role: 'alert' }, errorText(state.error, t), h('button', { type: 'button', onClick: () => store.load(sessionId, true) }, t('retry'))) : null)
   }
-  function Dock({ store, sessionId, session, t }) {
+  function Dock(props) {
+    const { store, sessionId, session, t } = props
     const state = useOffice(store, sessionId), [opened, setOpened] = React.useState(null), [management, setManagement] = React.useState(null), [name, setName] = React.useState(''), [description, setDescription] = React.useState('')
-    const root = React.useRef(), panel = React.useRef(), input = React.useRef(), visible = !!state.mode && (session == null || session.blank === true)
+    const chat = useChatMode(props)
+    const root = React.useRef(), panel = React.useRef(), input = React.useRef(), visible = !chat && !!state.mode && (session == null || session.blank === true)
     useDockGeometry(root, panel, visible)
     React.useEffect(() => { setOpened(null); setManagement(null) }, [sessionId, state.mode])
     React.useEffect(() => { if (opened && state.templates.find(item => item.id === opened.id)?.revision !== opened.revision) setOpened(null) }, [state.templates, opened])
@@ -249,21 +258,25 @@ window.__ModuleLoader__.load({ id: 'dsh-desktop-office', factory: require => {
       opened ? h(Preview, { key: `${sessionId}:${opened.id}`, item: opened, store, sessionId, t, close: () => setOpened(null), busy: state.busy, actionError: state.error,
         choose: item => store.mutate(sessionId, 'select', { templateId: item.id, revision: item.revision }) }) : null))
   }
-  function Accessory({ store, sessionId, session, t }) {
+  function Accessory(props) {
+    const { store, sessionId, session, t } = props
     const state = useOffice(store, sessionId), [opened, setOpened] = React.useState(false)
+    const chat = useChatMode(props)
     React.useEffect(() => setOpened(false), [sessionId, state.selectedTemplateId, session?.blank])
     const item = state.templates.find(item => item.id === state.selectedTemplateId && item.mode === state.mode)
-    if (session?.blank !== true || !item) return null
+    if (chat || session?.blank !== true || !item) return null
     return h('div', { className: 'dso-selected', 'data-office-selected': item.id },
       h('span', { className: 'dso-selected-frame' }, h('button', { type: 'button', className: 'dso-selected-preview', 'aria-label': `${t('preview')} ${titleOf(item, t)}`, onClick: () => setOpened(true) }, h(Thumbnail, { item })),
       h('button', { type: 'button', className: 'dso-selected-remove', disabled: state.busy, 'aria-label': t('remove'), onClick: () => store.mutate(sessionId, 'deselect', {}) }, '×')),
       opened ? h(Preview, { item, store, sessionId, t, close: () => setOpened(false), busy: state.busy }) : null)
   }
-  function OpeningTemplate({ store, sessionId, leading, t }) {
+  function OpeningTemplate(props) {
+    const { store, sessionId, leading, t } = props
     const state = useOffice(store, sessionId), [opened, setOpened] = React.useState(false)
+    const chat = useChatMode(props)
     const item = state.templates.find(item => item.id === state.selectedTemplateId && item.mode === state.mode)
     React.useEffect(() => setOpened(false), [sessionId, state.selectedTemplateId, leading])
-    if (leading !== true || !item) return null
+    if (chat || leading !== true || !item) return null
     return h(React.Fragment, null,
       h('div', { className: 'dso-opening-row', 'data-office-opening-template': item.id, 'data-mode': item.mode },
         h('svg', { className: 'dso-opening-file', width: 22, height: 26, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
